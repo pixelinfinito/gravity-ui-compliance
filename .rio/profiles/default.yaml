@@ -1,0 +1,57 @@
+# Gravity UI Compliance Engine — Rio review profile.
+# Hosted pull request reviews read this file at the PR's merge base, so it
+# declares the endpoint model routes and publication policy explicitly.
+version: 1
+name: gravity-ui-compliance
+extends: rio/openrouter
+models:
+  default: openai/custom-node-openai/gpt-6.2-astra
+  verifier: openai/custom-node-anthropic/claude-opus-5-5
+# Post the rio/review check run and review comments automatically on every push.
+# Use `ask` for the check run only, or `never` to suppress GitHub publication.
+publish: auto
+steps:
+  - id: prepare
+    uses: rio/prepare@0.1.0
+    with: { exclude: [] }
+  - id: checks
+    uses: rio/checks@0.1.0
+    needs: [prepare]
+    parallel: true
+    # Keep only the offline secrets scan enabled on the hosted runner:
+    # the sandbox does not install npm dependencies and cannot reach api.osv.dev,
+    # so typecheck, lint, coverage, and dependency audit would skip and mark
+    # reviews incomplete. CI workflows handle those deterministic checks.
+    with:
+      typecheck: false
+      lint: false
+      secrets: true
+      coverage: false
+      dependencies: false
+      baseline: true
+      trust_installed_dependencies: false
+  - id: graph
+    uses: rio/graph@0.1.0
+    needs: [prepare]
+    parallel: true
+    with: { hops: 2, max_nodes: 2000 }
+  - id: triage
+    uses: rio/triage@0.1.0
+    needs: [checks, graph]
+    rules: []
+  - id: agents
+    uses: rio/agents@0.1.0
+    needs: [triage]
+    with: { parts: 8 }
+    agents:
+      - correctness: { model: default }
+  - id: security
+    uses: rio/security@0.2.0
+    needs: [triage]
+    with: { enabled: false }
+  - id: verify
+    uses: rio/verify@0.1.0
+    needs: [agents, security]
+  - id: report
+    uses: rio/report@0.1.0
+    needs: [checks, graph, verify]
