@@ -2,32 +2,64 @@
   "schemaVersion": "1.0.0",
   "spike": "spike-d-rollback-safety",
   "truecanvasVersion": "0.7.2",
-  "generatedAt": "2026-11-28T21:35:49.545Z",
+  "generatedAt": "2026-11-28T22:19:49.053Z",
   "verdict": {
     "truecanvasUndoDestroysInterveningHumanEdit": true,
-    "naiveWholeFileSnapshotOverwritesHumanEdit": true,
-    "threeWayMergeSnapshotPreservesHumanEditWithoutCorruption": true,
-    "recommendation": "Never call Truecanvas MCP `undo` for compliance rollback (it pops the intervening human edit from the LIFO stack). Use hash-guarded snapshot rollback with 3-way merge fallback (git merge-file / hunk reverse-patch) when concurrent edits occur, and fail closed with conflict report if hunks overlap."
+    "nonOverlappingThreeWayMergePreservesRealEditorHumanEdit": true,
+    "adjacentLineConflictFailsClosedPreservingHumanEdit": true,
+    "sameNodeOverlapConflictFailsClosedPreservingHumanEdit": true,
+    "recommendation": "Never call Truecanvas MCP `undo` for compliance rollback (it pops real in-editor human edits from the LIFO stack). Use hash-guarded snapshot rollback with `git merge-file` 3-way merge for non-overlapping hunks, and fail closed without writing when adjacent or overlapping hunks conflict—preserving the human edit and surfacing a structured conflict diagnostic."
   },
   "tests": {
-    "test1_truecanvasUndo": {
-      "agentEditPresentBeforeUndo": true,
+    "test1_truecanvasUndoAfterRealEditorEdit": {
+      "humanEditPath": "POST /api/command (ws.run with user actor)",
+      "editorCommandLabel": "Changed Text text to “Real Editor Human Edit 1”",
       "humanEditPresentBeforeUndo": true,
-      "undoToolResponse": "✓ Undid “Edited in code”",
+      "undoToolResponse": "✓ Undid “Changed Text text to “Real Editor Human Edit 1””",
       "humanEditDestroyedByUndo": true,
       "agentEditStillPresentAfterUndo": true
     },
-    "test2a_naiveSnapshot": {
-      "agentEditReverted": true,
-      "humanEditPreserved": false,
-      "editorHealthyAfterRestore": true
-    },
-    "test2b_threeWayMergeSnapshot": {
-      "concurrentEditDetected": true,
-      "threeWayMergeClean": true,
+    "test2_realEditorNonOverlappingThreeWayMerge": {
+      "humanEditPath": "POST /api/command (ws.run with user actor)",
+      "rollback": {
+        "action": "three-way-merge-restore",
+        "concurrentEditDetected": true,
+        "conflict": false,
+        "written": true
+      },
       "agentEditReverted": true,
       "humanEditPreserved": true,
       "editorHealthyAfterRestore": true
+    },
+    "test3_realEditorAdjacentLineConflict": {
+      "humanEditPath": "POST /api/command (ws.run with user actor, set_props size=\"l\" on adjacent line N above line N+1 text)",
+      "rollback": {
+        "action": "fail-closed-conflict",
+        "concurrentEditDetected": true,
+        "conflict": true,
+        "written": false,
+        "mergeExitCode": 1,
+        "diagnostic": "Concurrent human edit overlaps or is adjacent to agent hunk; rollback refused to preserve human edit."
+      },
+      "conflictDetectedAndFailedClosed": true,
+      "noConflictMarkersWritten": true,
+      "humanEditPreservedIntact": true,
+      "editorHealthyAfterFailClosed": true
+    },
+    "test4_realEditorSameNodeOverlapConflict": {
+      "humanEditPath": "POST /api/command (ws.run with user actor, exact same Button node)",
+      "rollback": {
+        "action": "fail-closed-conflict",
+        "concurrentEditDetected": true,
+        "conflict": true,
+        "written": false,
+        "mergeExitCode": 1,
+        "diagnostic": "Concurrent human edit overlaps or is adjacent to agent hunk; rollback refused to preserve human edit."
+      },
+      "conflictDetectedAndFailedClosed": true,
+      "noConflictMarkersWritten": true,
+      "humanEditPreservedIntact": true,
+      "editorHealthyAfterFailClosed": true
     }
   }
 }

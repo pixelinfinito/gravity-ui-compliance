@@ -1,6 +1,6 @@
 # ADR 0004: Native HTML `<table>` Policy and `<input type="date|time">` Mapping
 
-- **Status:** Accepted (Phase 0 verified against `@gravity-ui/uikit@7.51.1`, `@gravity-ui/uikit@8.3.0`, `@gravity-ui/table@2.0.0`, and `@gravity-ui/date-components@5.0.0`)
+- **Status:** Proposed (Phase 0 verified against `@gravity-ui/uikit@7.51.1`, `@gravity-ui/uikit@8.3.0`, `@gravity-ui/table@2.0.0`, and `@gravity-ui/date-components@5.0.0`; awaiting stakeholder sign-off)
 - **Date:** 2026-11-28
 - **Evidence:** [`spikes/phase-0/outputs/registry-gravity-v7.json`](../../spikes/phase-0/outputs/registry-gravity-v7.json), [`spikes/phase-0/outputs/registry-gravity-v8.json`](../../spikes/phase-0/outputs/registry-gravity-v8.json), [`spikes/phase-0/outputs/base-tools-verification.json`](../../spikes/phase-0/outputs/base-tools-verification.json)
 

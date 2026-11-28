@@ -1,6 +1,6 @@
 # ADR 0003: Exception & Waiver UX (Structured Inline Comments vs. Manifest)
 
-- **Status:** Accepted (Phase 0 recommendation; stakeholder policy sign-off tracked in `docs/phase-0-findings.md`)
+- **Status:** Proposed (awaiting stakeholder sign-off — see `docs/phase-0-findings.md` §6)
 - **Date:** 2026-11-28
 - **Evidence:** Phase 1 `exception-governance` requirements and `no-eslint-disable` bypass-resistance analysis.
 

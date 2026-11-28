@@ -25,11 +25,11 @@ The registry subsystem SHALL classify installed `@gravity-ui/*` packages so only
 - **THEN** the registry indexes `@gravity-ui/uikit` components and tokens and excludes `@gravity-ui/eslint-config`, `@gravity-ui/nodekit`, and `@gravity-ui/uikit-themer` from component exports
 
 ### Requirement: Multi-kit root, subpath, and icon metadata extraction
-The registry subsystem SHALL inspect every installed UI `@gravity-ui/*` kit across root and public React subpath exports (`./react`, `./uikit`, `./atoms`, `./view`, `./pages/*`, skipping internal `./_/*`), fall back to `types`/`main` scanning when `package.json#exports` is absent (`navigation`, `illustrations`, `onboarding`, `react-data-table`), and ingest `@gravity-ui/icons/metadata.json` when present.
+The registry subsystem SHALL inspect every installed UI `@gravity-ui/*` kit across root and public React subpath exports (`./react`, `./uikit`, `./atoms`, `./view`, `./pages/*`, skipping internal `./_/*`), fall back to `types`/`main` scanning when `package.json#exports` is absent (`navigation`, `illustrations`, `onboarding`, `react-data-table`), extract declared prop name sets for polymorphic-generic components (including `@gravity-ui/uikit` `Button`) whose generic prop signatures bypass TypeScript excess-property checks, and ingest `@gravity-ui/icons/metadata.json` when present.
 
-#### Scenario: Extracting from missing-exports and subpath-export UI kits
-- **WHEN** the registry runs in a repository installing `@gravity-ui/navigation`, `@gravity-ui/illustrations`, `@gravity-ui/normalized-list`, `@gravity-ui/aikit`, and `@gravity-ui/icons`
-- **THEN** it extracts root and subpath React component names and structured icon metadata from `@gravity-ui/icons/metadata.json` without hardcoding package paths
+#### Scenario: Extracting from missing-exports, subpath-export, and polymorphic-prop UI kits
+- **WHEN** the registry runs in a repository installing `@gravity-ui/uikit`, `@gravity-ui/navigation`, `@gravity-ui/illustrations`, `@gravity-ui/normalized-list`, `@gravity-ui/aikit`, and `@gravity-ui/icons`
+- **THEN** it extracts root and subpath React component names, declared prop names for polymorphic-generic components such as `Button`, and structured icon metadata from `@gravity-ui/icons/metadata.json` without hardcoding package paths
 
 ### Requirement: Per-kit CSS token and internal class-prefix extraction
 The registry subsystem SHALL scan built stylesheets of every installed UI `@gravity-ui/*` kit to extract declared CSS custom properties, CSS variable prefixes, and internal BEM class prefixes (including `.g-*`, `.gn-*`, `.pc-*`, `.bc-*`, `.dk-*`, `.g-aikit-*`, `.g-md-*`, `.g-date-*`, and `--pc-*`).

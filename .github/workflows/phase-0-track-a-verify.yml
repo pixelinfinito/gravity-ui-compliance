@@ -1,0 +1,61 @@
+name: Phase 0 Track A Verification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  track-a-probes:
+    name: Re-run Track A Gravity v7/v8 probes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Track A v7 sandbox (--ignore-scripts)
+        working-directory: spikes/phase-0/gravity-v7
+        run: npm ci --ignore-scripts
+
+      - name: Install Track A v8 sandbox (--ignore-scripts)
+        working-directory: spikes/phase-0/gravity-v8
+        run: npm ci --ignore-scripts
+
+      - name: Install Truecanvas Vite sandbox for TS 6.0.x interop (--ignore-scripts)
+        working-directory: spikes/phase-0/truecanvas-vite
+        run: npm ci --ignore-scripts
+
+      - name: Re-run lazy registry extraction probes with cache verification
+        run: |
+          node spikes/phase-0/scripts/probe-registry.mjs \
+            --sandbox spikes/phase-0/gravity-v7 \
+            --out spikes/phase-0/outputs/registry-gravity-v7.json \
+            --test-cache
+          node spikes/phase-0/scripts/probe-registry.mjs \
+            --sandbox spikes/phase-0/gravity-v8 \
+            --out spikes/phase-0/outputs/registry-gravity-v8.json \
+            --test-cache
+
+      - name: Re-run CSS variable classification probes
+        run: |
+          node spikes/phase-0/scripts/probe-css-vars.mjs \
+            --sandbox spikes/phase-0/gravity-v7 \
+            --out spikes/phase-0/outputs/css-vars-gravity-v7.json
+          node spikes/phase-0/scripts/probe-css-vars.mjs \
+            --sandbox spikes/phase-0/gravity-v8 \
+            --out spikes/phase-0/outputs/css-vars-gravity-v8.json
+
+      - name: Re-run 23-kit peer compatibility probe
+        run: node spikes/phase-0/scripts/probe-peer-compat.mjs
+
+      - name: Re-run base-tool (tsc, ESLint, Stylelint, TS 6.0 interop) verification
+        run: node spikes/phase-0/scripts/probe-base-tools.mjs
+
+      - name: Validate all Phase 0 probe outputs and artifacts
+        run: node spikes/phase-0/scripts/verify-phase-0-exit.mjs

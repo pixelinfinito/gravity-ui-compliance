@@ -71,6 +71,20 @@ class McpHttpClient {
   }
 }
 
+async function runEditorHumanCommand(tcPort, cmd) {
+  // Exercises Truecanvas's exact in-editor human edit path: POST /api/command -> ws.run(cmd, { kind: "user" })
+  const res = await fetch(`http://localhost:${tcPort}/api/command`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(cmd),
+  });
+  const body = await res.json();
+  if (!res.ok) {
+    throw new Error(`POST /api/command failed (${res.status}): ${JSON.stringify(body)}`);
+  }
+  return body;
+}
+
 function sha256(str) {
   return crypto.createHash('sha256').update(str, 'utf8').digest('hex');
 }
@@ -87,16 +101,52 @@ function merge3WayRevert(baseText, postAgentText, currentText) {
     fs.writeFileSync(fBase, baseText, 'utf8');
     // merge-file <current> <base=postAgent> <other=base> applies (postAgent -> base) onto current
     const res = spawnSync('git', ['merge-file', '-p', fCurrent, fPostAgent, fBase], { encoding: 'utf8' });
-    return { clean: res.status === 0, merged: res.stdout };
+    return { clean: res.status === 0, exitCode: res.status, merged: res.stdout };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
-function findFirstButtonId(outlineText) {
-  // Outline lines look like: <Button view="action" size="m">Action Button</Button> [13:12]
-  const m = outlineText.match(/<Button\b[^\n]*\[(\d+:\d+)\]/);
-  return m ? m[1] : null;
+function guardedRollback(canvasFile, baseText, postAgentText) {
+  const postAgentHash = sha256(postAgentText);
+  const currentText = fs.readFileSync(canvasFile, 'utf8');
+  const concurrentEditDetected = sha256(currentText) !== postAgentHash;
+  if (!concurrentEditDetected) {
+    fs.writeFileSync(canvasFile, baseText, 'utf8');
+    return { action: 'direct-restore', concurrentEditDetected: false, conflict: false, written: true };
+  }
+  const merged = merge3WayRevert(baseText, postAgentText, currentText);
+  if (merged.clean) {
+    fs.writeFileSync(canvasFile, merged.merged, 'utf8');
+    return { action: 'three-way-merge-restore', concurrentEditDetected: true, conflict: false, written: true };
+  }
+  // Fail closed: do NOT overwrite disk or inject conflict markers; preserve human edit intact
+  return {
+    action: 'fail-closed-conflict',
+    concurrentEditDetected: true,
+    conflict: true,
+    written: false,
+    mergeExitCode: merged.exitCode,
+    diagnostic: 'Concurrent human edit overlaps or is adjacent to agent hunk; rollback refused to preserve human edit.',
+  };
+}
+
+function findNodeIds(outlineText) {
+  const lightFrameStart = outlineText.indexOf('frame "Light Frame"');
+  const darkFrameStart = outlineText.indexOf('frame "Dark Frame"');
+  const lightSection = outlineText.slice(lightFrameStart, darkFrameStart);
+  const darkSection = outlineText.slice(darkFrameStart);
+
+  const pick = (section, tag) => {
+    const m = section.match(new RegExp(`<${tag}\\b[^\\n]*\\[(\\d+:\\d+)\\]`));
+    return m ? m[1] : null;
+  };
+  return {
+    lightTextId: pick(lightSection, 'Text'),
+    lightButtonId: pick(lightSection, 'Button'),
+    darkTextId: pick(darkSection, 'Text'),
+    darkButtonId: pick(darkSection, 'Button'),
+  };
 }
 
 async function main() {
@@ -110,10 +160,6 @@ async function main() {
     ['dev', '--no-open', '--no-next', '--port', String(tcPort), '--app', 'http://localhost:5179'],
     { cwd: sandboxDir, stdio: ['ignore', 'pipe', 'pipe'] },
   );
-
-  let logs = '';
-  tcProc.stdout.on('data', (d) => (logs += d.toString()));
-  tcProc.stderr.on('data', (d) => (logs += d.toString()));
 
   try {
     await waitHttp(`http://localhost:${tcPort}/api/canvases`, 25000);
@@ -136,13 +182,20 @@ async function main() {
         .map((t) => ({ name: t.name, title: t.title ?? null, description: t.description ?? null }))
         .sort((a, b) => a.name.localeCompare(b.name)),
     };
-    const toolsOutPath = path.resolve('spikes/phase-0/truecanvas-0.7.2-tools.json');
-    fs.writeFileSync(toolsOutPath, JSON.stringify(toolsSnapshot, null, 2) + '\n', 'utf8');
+    fs.writeFileSync(
+      path.resolve('spikes/phase-0/truecanvas-0.7.2-tools.json'),
+      JSON.stringify(toolsSnapshot, null, 2) + '\n',
+      'utf8',
+    );
 
     // Re-verify Gaps 1-5 directly on installed truecanvas@0.7.2 files + live MCP tools
     const tcDist = path.join(sandboxDir, 'node_modules/truecanvas/dist');
     const editorMain = fs.readFileSync(
-      path.join(tcDist, 'editor/assets', fs.readdirSync(path.join(tcDist, 'editor/assets')).find((f) => f.startsWith('main-') && f.endsWith('.js'))),
+      path.join(
+        tcDist,
+        'editor/assets',
+        fs.readdirSync(path.join(tcDist, 'editor/assets')).find((f) => f.startsWith('main-') && f.endsWith('.js')),
+      ),
       'utf8',
     );
     const chunkFiles = fs.readdirSync(tcDist).filter((f) => f.startsWith('chunk-') && f.endsWith('.js'));
@@ -164,7 +217,8 @@ async function main() {
         gap1_install_library: {
           presentInMcp: toolNames.includes('install_library'),
           status: 'unchanged-from-0.7.0',
-          detail: 'install_library is still exposed over MCP and installs only Lucide/Tabler/Phosphor/Heroicons/Radix (not @gravity-ui/icons). Must be blocked in compliance MCP proxy.',
+          detail:
+            'install_library is still exposed over MCP and installs only Lucide/Tabler/Phosphor/Heroicons/Radix (not @gravity-ui/icons). Must be blocked in compliance MCP proxy.',
         },
         gap2_add_shadcn_components: {
           presentInMcp: toolNames.includes('add_shadcn_components'),
@@ -198,98 +252,135 @@ async function main() {
       'utf8',
     );
 
-    // --- SPIKE (d): Live concurrent-edit rollback safety test ---
-    // Helper to reset canvas and wait for Truecanvas file watcher to settle
+    // --- SPIKE (d): Live concurrent-edit rollback safety tests ---
+    // Uses real Truecanvas editor API (POST /api/command -> ws.run(cmd, user)) for human edits!
     async function resetCanvas() {
       fs.writeFileSync(canvasFile, originalCanvas, 'utf8');
       await new Promise((r) => setTimeout(r, 700));
     }
 
-    // Test 1: Truecanvas MCP `undo` after an intervening human edit
+    // Test 1: Truecanvas MCP `undo` after a REAL editor human edit (`POST /api/command`)
     await resetCanvas();
-    const docBefore1 = await mcp.callTool('get_canvas', { canvas: 'main' });
-    const btnId1 = findFirstButtonId(docBefore1.content[0].text);
-    if (!btnId1) throw new Error(`Could not find Button id in outline:\n${docBefore1.content[0].text}`);
-
-    await mcp.callTool('set_text', { canvas: 'main', id: btnId1, text: 'Agent Edit 1' });
+    const ids1 = findNodeIds((await mcp.callTool('get_canvas', { canvas: 'main' })).content[0].text);
+    await mcp.callTool('set_text', { canvas: 'main', id: ids1.lightButtonId, text: 'Agent Edit 1' });
     await new Promise((r) => setTimeout(r, 400));
-    const afterAgent1 = fs.readFileSync(canvasFile, 'utf8');
-    // Intervening human edit on a separate line (Light Frame header text)
-    const afterHuman1 = afterAgent1.replace('Gravity UI Light', 'Human Edit 1');
-    fs.writeFileSync(canvasFile, afterHuman1, 'utf8');
-    // Wait for Truecanvas fs.watch debounce to register externalChange on undo stack
-    await new Promise((r) => setTimeout(r, 900));
+    // Re-read fresh node IDs after agent edit (Truecanvas node IDs are line:col)
+    const ids1AfterAgent = findNodeIds((await mcp.callTool('get_canvas', { canvas: 'main' })).content[0].text);
+    const editorCmd1 = await runEditorHumanCommand(tcPort, {
+      op: 'set_text',
+      canvas: 'main',
+      id: ids1AfterAgent.darkTextId,
+      text: 'Real Editor Human Edit 1',
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    const afterHuman1 = fs.readFileSync(canvasFile, 'utf8');
 
-    // Agent calls Truecanvas `undo`
     const undoRes = await mcp.callTool('undo', { canvas: 'main' });
     await new Promise((r) => setTimeout(r, 400));
     const afterUndo1 = fs.readFileSync(canvasFile, 'utf8');
 
-    const test1_truecanvasUndo = {
-      agentEditPresentBeforeUndo: afterAgent1.includes('Agent Edit 1'),
-      humanEditPresentBeforeUndo: afterHuman1.includes('Human Edit 1'),
+    const test1_truecanvasUndoAfterRealEditorEdit = {
+      humanEditPath: 'POST /api/command (ws.run with user actor)',
+      editorCommandLabel: editorCmd1.label,
+      humanEditPresentBeforeUndo: afterHuman1.includes('Real Editor Human Edit 1'),
       undoToolResponse: undoRes.content?.[0]?.text ?? null,
-      humanEditDestroyedByUndo: !afterUndo1.includes('Human Edit 1'),
+      humanEditDestroyedByUndo: !afterUndo1.includes('Real Editor Human Edit 1'),
       agentEditStillPresentAfterUndo: afterUndo1.includes('Agent Edit 1'),
     };
 
-    // Test 2a: Naive whole-file snapshot rollback after intervening human edit
+    // Test 2: Non-overlapping concurrent edit via REAL editor API (separate frames) -> 3-way merge succeeds
     await resetCanvas();
-    const snapBase2a = fs.readFileSync(canvasFile, 'utf8');
-    const docBefore2a = await mcp.callTool('get_canvas', { canvas: 'main' });
-    const btnId2a = findFirstButtonId(docBefore2a.content[0].text);
-    await mcp.callTool('set_text', { canvas: 'main', id: btnId2a, text: 'Agent Edit 2a' });
+    const base2 = fs.readFileSync(canvasFile, 'utf8');
+    const ids2 = findNodeIds((await mcp.callTool('get_canvas', { canvas: 'main' })).content[0].text);
+    await mcp.callTool('set_text', { canvas: 'main', id: ids2.lightButtonId, text: 'Agent NonOverlap Edit' });
     await new Promise((r) => setTimeout(r, 400));
-    const afterAgent2a = fs.readFileSync(canvasFile, 'utf8');
-    const afterHuman2a = afterAgent2a.replace('Gravity UI Light', 'Human Edit 2a');
-    fs.writeFileSync(canvasFile, afterHuman2a, 'utf8');
-    await new Promise((r) => setTimeout(r, 700));
-    // Naive snapshot restore
-    fs.writeFileSync(canvasFile, snapBase2a, 'utf8');
-    await new Promise((r) => setTimeout(r, 700));
-    const afterRestore2a = fs.readFileSync(canvasFile, 'utf8');
-    const liveDoc2a = await mcp.callTool('get_canvas', { canvas: 'main' });
+    const postAgent2 = fs.readFileSync(canvasFile, 'utf8');
+    const ids2AfterAgent = findNodeIds((await mcp.callTool('get_canvas', { canvas: 'main' })).content[0].text);
+    await runEditorHumanCommand(tcPort, {
+      op: 'set_text',
+      canvas: 'main',
+      id: ids2AfterAgent.darkTextId,
+      text: 'Real Editor Human NonOverlap',
+    });
+    await new Promise((r) => setTimeout(r, 400));
 
-    const test2a_naiveSnapshot = {
-      agentEditReverted: !afterRestore2a.includes('Agent Edit 2a'),
-      humanEditPreserved: afterRestore2a.includes('Human Edit 2a'),
-      editorHealthyAfterRestore: !liveDoc2a.isError && liveDoc2a.content[0].text.includes('Action Button'),
+    const rb2 = guardedRollback(canvasFile, base2, postAgent2);
+    await new Promise((r) => setTimeout(r, 700));
+    const afterRb2 = fs.readFileSync(canvasFile, 'utf8');
+    const liveDoc2 = await mcp.callTool('get_canvas', { canvas: 'main' });
+
+    const test2_realEditorNonOverlappingThreeWayMerge = {
+      humanEditPath: 'POST /api/command (ws.run with user actor)',
+      rollback: rb2,
+      agentEditReverted: !afterRb2.includes('Agent NonOverlap Edit') && afterRb2.includes('Action Button'),
+      humanEditPreserved: afterRb2.includes('Real Editor Human NonOverlap'),
+      editorHealthyAfterRestore:
+        !liveDoc2.isError &&
+        liveDoc2.content[0].text.includes('Real Editor Human NonOverlap') &&
+        liveDoc2.content[0].text.includes('Action Button'),
     };
 
-    // Test 2b: Hash-checked + 3-way-merge snapshot rollback after intervening human edit
+    // Test 3: True adjacent-line concurrent edit via REAL editor API (line N Button prop vs line N+1 Button text)
     await resetCanvas();
-    const snapBase2b = fs.readFileSync(canvasFile, 'utf8');
-    const docBefore2b = await mcp.callTool('get_canvas', { canvas: 'main' });
-    const btnId2b = findFirstButtonId(docBefore2b.content[0].text);
-    await mcp.callTool('set_text', { canvas: 'main', id: btnId2b, text: 'Agent Edit 2b' });
+    const base3 = fs.readFileSync(canvasFile, 'utf8');
+    const ids3 = findNodeIds((await mcp.callTool('get_canvas', { canvas: 'main' })).content[0].text);
+    await mcp.callTool('set_text', { canvas: 'main', id: ids3.lightButtonId, text: 'Agent Adjacent Edit' });
     await new Promise((r) => setTimeout(r, 400));
-    const postAgent2b = fs.readFileSync(canvasFile, 'utf8');
-    const postAgentHash2b = sha256(postAgent2b);
+    const postAgent3 = fs.readFileSync(canvasFile, 'utf8');
+    const ids3AfterAgent = findNodeIds((await mcp.callTool('get_canvas', { canvas: 'main' })).content[0].text);
+    // Human changes prop on line N (<Button ...>) directly adjacent to agent's text edit on line N+1
+    await runEditorHumanCommand(tcPort, {
+      op: 'set_props',
+      canvas: 'main',
+      id: ids3AfterAgent.lightButtonId,
+      props: { size: 'l' },
+    });
+    await new Promise((r) => setTimeout(r, 400));
 
-    // Intervening human edit on separate line
-    const afterHuman2b = postAgent2b.replace('Gravity UI Light', 'Human Edit 2b');
-    fs.writeFileSync(canvasFile, afterHuman2b, 'utf8');
+    const rb3 = guardedRollback(canvasFile, base3, postAgent3);
     await new Promise((r) => setTimeout(r, 700));
+    const afterRb3 = fs.readFileSync(canvasFile, 'utf8');
+    const liveDoc3 = await mcp.callTool('get_canvas', { canvas: 'main' });
 
-    const currentBeforeRollback = fs.readFileSync(canvasFile, 'utf8');
-    const concurrentEditDetected = sha256(currentBeforeRollback) !== postAgentHash2b;
-    const mergedResult = merge3WayRevert(snapBase2b, postAgent2b, currentBeforeRollback);
-    if (mergedResult.clean) {
-      fs.writeFileSync(canvasFile, mergedResult.merged, 'utf8');
-    }
+    const test3_realEditorAdjacentLineConflict = {
+      humanEditPath: 'POST /api/command (ws.run with user actor, set_props size="l" on adjacent line N above line N+1 text)',
+      rollback: rb3,
+      conflictDetectedAndFailedClosed: rb3.conflict === true && rb3.written === false,
+      noConflictMarkersWritten: !afterRb3.includes('<<<<<<<'),
+      humanEditPreservedIntact: afterRb3.includes('size="l"'),
+      editorHealthyAfterFailClosed:
+        !liveDoc3.isError && liveDoc3.content[0].text.includes('size="l"'),
+    };
+
+    // Test 4: Same-node overlapping conflict via REAL editor API (human edits the exact same Button as agent)
+    await resetCanvas();
+    const base4 = fs.readFileSync(canvasFile, 'utf8');
+    const ids4 = findNodeIds((await mcp.callTool('get_canvas', { canvas: 'main' })).content[0].text);
+    await mcp.callTool('set_text', { canvas: 'main', id: ids4.lightButtonId, text: 'Agent Overlap Edit' });
+    await new Promise((r) => setTimeout(r, 400));
+    const postAgent4 = fs.readFileSync(canvasFile, 'utf8');
+    const ids4AfterAgent = findNodeIds((await mcp.callTool('get_canvas', { canvas: 'main' })).content[0].text);
+    await runEditorHumanCommand(tcPort, {
+      op: 'set_text',
+      canvas: 'main',
+      id: ids4AfterAgent.lightButtonId,
+      text: 'Real Editor Same-Node Human Edit',
+    });
+    await new Promise((r) => setTimeout(r, 400));
+
+    const rb4 = guardedRollback(canvasFile, base4, postAgent4);
     await new Promise((r) => setTimeout(r, 700));
-    const afterRestore2b = fs.readFileSync(canvasFile, 'utf8');
-    const liveDoc2b = await mcp.callTool('get_canvas', { canvas: 'main' });
+    const afterRb4 = fs.readFileSync(canvasFile, 'utf8');
+    const liveDoc4 = await mcp.callTool('get_canvas', { canvas: 'main' });
 
-    const test2b_threeWayMergeSnapshot = {
-      concurrentEditDetected,
-      threeWayMergeClean: mergedResult.clean,
-      agentEditReverted: !afterRestore2b.includes('Agent Edit 2b') && afterRestore2b.includes('Action Button'),
-      humanEditPreserved: afterRestore2b.includes('Human Edit 2b'),
-      editorHealthyAfterRestore:
-        !liveDoc2b.isError &&
-        liveDoc2b.content[0].text.includes('Human Edit 2b') &&
-        liveDoc2b.content[0].text.includes('Action Button'),
+    const test4_realEditorSameNodeOverlapConflict = {
+      humanEditPath: 'POST /api/command (ws.run with user actor, exact same Button node)',
+      rollback: rb4,
+      conflictDetectedAndFailedClosed: rb4.conflict === true && rb4.written === false,
+      noConflictMarkersWritten: !afterRb4.includes('<<<<<<<'),
+      humanEditPreservedIntact: afterRb4.includes('Real Editor Same-Node Human Edit'),
+      editorHealthyAfterFailClosed:
+        !liveDoc4.isError && liveDoc4.content[0].text.includes('Real Editor Same-Node Human Edit'),
     };
 
     const spikeDReport = {
@@ -298,21 +389,30 @@ async function main() {
       truecanvasVersion: '0.7.2',
       generatedAt: new Date().toISOString(),
       verdict: {
-        truecanvasUndoDestroysInterveningHumanEdit: test1_truecanvasUndo.humanEditDestroyedByUndo,
-        naiveWholeFileSnapshotOverwritesHumanEdit: !test2a_naiveSnapshot.humanEditPreserved,
-        threeWayMergeSnapshotPreservesHumanEditWithoutCorruption:
-          test2b_threeWayMergeSnapshot.concurrentEditDetected &&
-          test2b_threeWayMergeSnapshot.threeWayMergeClean &&
-          test2b_threeWayMergeSnapshot.agentEditReverted &&
-          test2b_threeWayMergeSnapshot.humanEditPreserved &&
-          test2b_threeWayMergeSnapshot.editorHealthyAfterRestore,
+        truecanvasUndoDestroysInterveningHumanEdit:
+          test1_truecanvasUndoAfterRealEditorEdit.humanEditDestroyedByUndo,
+        nonOverlappingThreeWayMergePreservesRealEditorHumanEdit:
+          test2_realEditorNonOverlappingThreeWayMerge.agentEditReverted &&
+          test2_realEditorNonOverlappingThreeWayMerge.humanEditPreserved &&
+          test2_realEditorNonOverlappingThreeWayMerge.editorHealthyAfterRestore,
+        adjacentLineConflictFailsClosedPreservingHumanEdit:
+          test3_realEditorAdjacentLineConflict.conflictDetectedAndFailedClosed &&
+          test3_realEditorAdjacentLineConflict.noConflictMarkersWritten &&
+          test3_realEditorAdjacentLineConflict.humanEditPreservedIntact &&
+          test3_realEditorAdjacentLineConflict.editorHealthyAfterFailClosed,
+        sameNodeOverlapConflictFailsClosedPreservingHumanEdit:
+          test4_realEditorSameNodeOverlapConflict.conflictDetectedAndFailedClosed &&
+          test4_realEditorSameNodeOverlapConflict.noConflictMarkersWritten &&
+          test4_realEditorSameNodeOverlapConflict.humanEditPreservedIntact &&
+          test4_realEditorSameNodeOverlapConflict.editorHealthyAfterFailClosed,
         recommendation:
-          'Never call Truecanvas MCP `undo` for compliance rollback (it pops the intervening human edit from the LIFO stack). Use hash-guarded snapshot rollback with 3-way merge fallback (git merge-file / hunk reverse-patch) when concurrent edits occur, and fail closed with conflict report if hunks overlap.',
+          'Never call Truecanvas MCP `undo` for compliance rollback (it pops real in-editor human edits from the LIFO stack). Use hash-guarded snapshot rollback with `git merge-file` 3-way merge for non-overlapping hunks, and fail closed without writing when adjacent or overlapping hunks conflict—preserving the human edit and surfacing a structured conflict diagnostic.',
       },
       tests: {
-        test1_truecanvasUndo,
-        test2a_naiveSnapshot,
-        test2b_threeWayMergeSnapshot,
+        test1_truecanvasUndoAfterRealEditorEdit,
+        test2_realEditorNonOverlappingThreeWayMerge,
+        test3_realEditorAdjacentLineConflict,
+        test4_realEditorSameNodeOverlapConflict,
       },
     };
     fs.writeFileSync(
@@ -323,8 +423,8 @@ async function main() {
 
     console.log('=== SPIKE D VERDICT ===');
     console.log(JSON.stringify(spikeDReport.verdict, null, 2));
-    console.log('=== SPIKE E SUMMARY ===');
-    console.log(JSON.stringify({ toolCount: spikeEReport.toolCount, gaps: spikeEReport.gaps }, null, 2));
+    console.log('=== SPIKE D TESTS ===');
+    console.log(JSON.stringify(spikeDReport.tests, null, 2));
   } finally {
     fs.writeFileSync(canvasFile, originalCanvas, 'utf8');
     tcProc.kill('SIGTERM');

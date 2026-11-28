@@ -1,6 +1,6 @@
 # ADR 0005: Repository & Package Layout (Core vs. Truecanvas Companion)
 
-- **Status:** Accepted (Phase 0 verified)
+- **Status:** Proposed (Phase 0 verified; awaiting stakeholder sign-off on publishing registry — see `docs/phase-0-findings.md` §6)
 - **Date:** 2026-11-28
 - **Evidence:** Live `truecanvas@0.7.2` peer/dependency analysis (`Node >=22`, `React >=19`, `typescript ^6.0.3`) vs. core Gravity UI v7/v8 compatibility (`Node >=20`, `React 18/19`, `uikit 7/8`).
 

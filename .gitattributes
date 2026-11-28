@@ -1,0 +1,4 @@
+spikes/phase-0/*/package-lock.json linguist-generated=true
+spikes/phase-0/outputs/**/*.json linguist-generated=true
+spikes/phase-0/truecanvas-0.7.2-tools.json linguist-generated=true
+spikes/phase-0/truecanvas-*/**/truecanvas-gravity.css linguist-generated=true

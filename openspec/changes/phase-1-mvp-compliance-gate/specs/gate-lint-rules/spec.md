@@ -36,11 +36,11 @@ The compliance gate SHALL block direct imports of competing UI, icon, date-picke
 - **THEN** the compliance gate reports zero violations
 
 ### Requirement: Type-safe component prop enforcement without escape casts
-The compliance gate SHALL pair `tsc --noEmit` with `@typescript-eslint/ban-ts-comment` and `@typescript-eslint/no-explicit-any` plus `@typescript-eslint/no-unsafe-*` scoped to props passed to `@gravity-ui/*` components so undeclared props cannot be smuggled through casts or spreads.
+The compliance gate SHALL pair `tsc --noEmit` with `@typescript-eslint/ban-ts-comment`, `@typescript-eslint/no-explicit-any` plus `@typescript-eslint/no-unsafe-*` scoped to props passed to `@gravity-ui/*` components, and a targeted pure-AST ESLint rule checking JSX attributes on polymorphic-generic Gravity components (specifically `<Button>`, whose `<T, P extends ButtonProps<T>>` signature suppresses TypeScript excess-property checking in both v7 and v8) against their registry-declared prop sets.
 
-#### Scenario: Attempting to pass undeclared props via any cast or spread
-- **WHEN** source code passes an undeclared prop to any `@gravity-ui/*` UI component directly, via `as any`, or via an unsafe object spread
-- **THEN** the gate fails either in `tsc --noEmit` or the scoped ESLint unsafe-prop checks
+#### Scenario: Attempting to pass undeclared props via any cast, spread, or polymorphic Button
+- **WHEN** source code passes an undeclared prop to any `@gravity-ui/*` UI component directly, via `as any`, via an unsafe object spread, or directly on `<Button nonExistentProp="bad">` in v7 or v8
+- **THEN** the gate fails in `tsc --noEmit`, the scoped ESLint unsafe-prop checks, or the Phase 1 polymorphic-component declared-prop ESLint rule
 
 ### Requirement: Hardcoded color gating across styling stacks
 The `no-hardcoded-colors` rule SHALL flag hardcoded hex/rgb color literals in stylesheets, inline `style={{}}` props, opt-in CSS-in-JS ASTs, and Tailwind default palette or arbitrary color utilities (`bg-white`, `text-neutral-700`, `bg-[#...]`), suggesting property-appropriate semantic Gravity tokens (`--g-color-text-*`, `--g-color-base-*`, `--g-color-line-*`) and NEVER auto-fixing color literals.

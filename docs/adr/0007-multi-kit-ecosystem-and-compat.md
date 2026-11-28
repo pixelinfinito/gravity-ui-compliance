@@ -1,6 +1,6 @@
 # ADR 0007: Multi-Kit Ecosystem Compatibility, Deprecation Boundaries, and Tooling Interop
 
-- **Status:** Accepted (Phase 0 verified against all 23 `@gravity-ui/*` UI kits)
+- **Status:** Proposed (Phase 0 verified against all 23 `@gravity-ui/*` UI kits; awaiting stakeholder sign-off)
 - **Date:** 2026-11-28
 - **Evidence:** [`spikes/phase-0/outputs/peer-compatibility-23-kits.json`](../../spikes/phase-0/outputs/peer-compatibility-23-kits.json), [`spikes/phase-0/outputs/base-tools-verification.json`](../../spikes/phase-0/outputs/base-tools-verification.json), [`spikes/phase-0/outputs/registry-gravity-v7.json`](../../spikes/phase-0/outputs/registry-gravity-v7.json), [`spikes/phase-0/outputs/registry-gravity-v8.json`](../../spikes/phase-0/outputs/registry-gravity-v8.json)
 
@@ -33,8 +33,10 @@ Live audit of all 23 published `@gravity-ui/*` visual/UI kits against `@gravity-
    - Do NOT rely on `@typescript-eslint/no-deprecated` alone.
    - Block internal subpaths (`@gravity-ui/markdown-editor/_/*` and any registry-discovered `./_/*`) as **errors**.
    - Restrict deprecated/legacy/migration subpaths (`@gravity-ui/uikit/legacy`, `@gravity-ui/dynamic-forms/deprecated`, `@gravity-ui/charts/migration/v1`, plus advisory notice for `@gravity-ui/chartkit` -> `@gravity-ui/charts`) via `no-restricted-imports` / `no-deprecated-api` in Phase 2 (and immediately document in Phase 1 onboarding).
-3. **Document Polymorphic Excess-Prop Limitation & Add Optional Prop-Check Guard:**
-   - Phase 1 `valid-component-props` uses `tsc --noEmit` + `ban-ts-comment` + scoped `no-explicit-any`/`no-unsafe-*` as planned, and explicitly documents the `@gravity-ui/uikit` polymorphic `<Button>` generic-inference quirk (recommending an upstream `uikit` type fix and adding a targeted Phase 2/optional ESLint check if needed).
+3. **Close the Polymorphic `<Button>` Excess-Prop Hole in Phase 1 (Blocking Rule):**
+   - `Button` is the most widely used Gravity UI primitive, and relying on `tsc --noEmit` alone leaves a verified blocking-rule hole in both v7 and v8 (`<Button nonExistentProp="bad">` compiles with zero TypeScript errors).
+   - Phase 1 `valid-component-props` SHALL therefore ship a targeted pure-AST ESLint rule alongside `tsc --noEmit`, `ban-ts-comment`, and scoped `no-explicit-any`/`no-unsafe-*`: it checks JSX attributes on `<Button>` (and any other polymorphic-generic Gravity component flagged by the registry) against the component's registry-declared prop set (plus standard HTML/ARIA/`data-*`/`ref`/`key` attributes when not passing a custom `component` prop), reporting a gate-tier error on undeclared props in both v7 and v8.
+   - An upstream `@gravity-ui/uikit` type improvement remains welcome, but MVP enforcement MUST NOT depend on it.
 4. **Standardize ESLint Preset Overlays & TypeScript `<6.1.0` Guard:**
    - `@pixelinfinito/gravity-ui-compliance/eslint` composes `@gravity-ui/eslint-config`, `/react`, and `/a11y`, explicitly setting `'react/react-in-jsx-scope': 'off'` when automatic JSX runtime (`react-jsx`) is detected, and documenting `typescript <6.1.0` compatibility when paired with `truecanvas@0.7.2`.
 
@@ -45,6 +47,6 @@ Live audit of all 23 published `@gravity-ui/*` visual/UI kits against `@gravity-
 
 ## Downstream Phase 1–3 Contracts
 
-- **Phase 1 (`gate-lint-rules`):** Preset disables `react/react-in-jsx-scope` for `react-jsx` apps; tests cover both v7 and v8 multi-kit sandboxes; docs record TS `6.0.x` (<`6.1.0`) compatibility and polymorphic `<Button>` caveat.
+- **Phase 1 (`package-registry`, `gate-lint-rules`):** Registry extracts declared prop sets for polymorphic-generic components (`Button`); `valid-component-props` ships the Phase 1 ESLint rule rejecting undeclared `<Button>` attributes in v7 and v8; preset disables `react/react-in-jsx-scope` for `react-jsx` apps; tests cover both v7 and v8 multi-kit sandboxes; docs record TS `6.0.x` (<`6.1.0`) compatibility.
 - **Phase 1b (`truecanvas-token-bridge`):** `sync-registry --truecanvas` embeds the 6-kit incompatibility check (`chartkit`, `markdown-editor`, `blog-constructor`, `timeline`, `graph`, `onboarding`) and emits actionable warnings for transitive peer overrides (`dynamic-forms`, `aikit`+`page-constructor`).
 - **Phase 2 (`no-deprecated-api`):** Combines `@typescript-eslint/no-deprecated` with explicit subpath bans for `./_/*`, `@gravity-ui/uikit/legacy`, `@gravity-ui/dynamic-forms/deprecated`, and `@gravity-ui/charts/migration/v1`.

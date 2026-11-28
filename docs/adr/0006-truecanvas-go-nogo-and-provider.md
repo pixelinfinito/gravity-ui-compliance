@@ -1,6 +1,6 @@
 # ADR 0006: Truecanvas Phase 1b Go / Re-Scope Verdict, Provider Path, and Rollback Contract
 
-- **Status:** Accepted — **GO (Fork-Free)** on pinned `truecanvas@0.7.2`
+- **Status:** Proposed — **GO (Fork-Free)** on pinned `truecanvas@0.7.2` (awaiting stakeholder sign-off on prototyping scope, default strict mode, and upgrade owner — see `docs/phase-0-findings.md` §6)
 - **Date:** 2026-11-28
 - **Evidence:**
   - Spike (a): [`spikes/phase-0/outputs/spike-a-catalog.json`](../../spikes/phase-0/outputs/spike-a-catalog.json)
@@ -28,10 +28,12 @@ Phase 1b (`phase-1b-truecanvas-prototyping`) proposes a companion package `@pixe
   - **Next.js Root Layout (`Path a`):** Wrapping `app/layout.tsx` children in `<GravityCanvasProvider>` (which watches `document.documentElement[data-theme]` via `MutationObserver` and renders Gravity `<ThemeProvider theme={theme}>`) renders **100% styled Gravity UI components in BOTH canvas frames AND Assets panel previews (`/__preview`) across BOTH light and dark themes** (verified in headless Chromium with `.g-root_theme_light` / `.g-root_theme_dark`, `--g-color-base-brand: rgb(255 190 92)`, and painted `::before` button background).
   - **Vite Per-Frame Wrapper (`Path b`):** Wrapping frame children in `<GravityCanvasProvider scoped>` renders **100% styled Gravity UI components in canvas frames across light and dark themes**, while Vite Assets previews (`/__preview`) render **unstyled** because Truecanvas's generated `.truecanvas/entry.tsx` renders `<Canvases>` directly without an app layout wrapper.
   - **Upstream Wrapper PR (`Path c`):** Adding an optional `wrapper` config option to `truecanvas` (`dist/runtime/host.js` + `viteEntry` in `dist/chunk-7AAZCUL5.js`) is a ~20-line upstream PR that enables styled Vite Assets previews without forking.
-- **Spike (d) — Concurrent-edit rollback safety: PASS (with 3-way merge requirement).**
-  - Live MCP `undo` after an intervening human edit returned `✓ Undid "Edited in code"`, **destroying the human's edit while leaving the agent's edit intact**.
-  - Naive whole-file snapshot rollback reverted the agent's edit without corrupting Truecanvas, **but overwrote the human's edit**.
-  - **Hash-guarded 3-way-merge snapshot rollback (`git merge-file`)** detected the concurrent human edit, cleanly reverted *only* the agent's hunk, preserved the human's edit, and left the live Truecanvas editor healthy (`get_canvas` verified both edits accurately).
+- **Spike (d) — Concurrent-edit rollback safety: PASS (tested via live editor `POST /api/command` path across non-overlapping, adjacent-line, and same-node conflict cases).**
+  - Human edits were executed through Truecanvas's real editor command API (`POST /api/command` → `ws.run(cmd, { kind: "user" })`), not just direct disk writes.
+  - Live MCP `undo` after a real editor human edit returned `✓ Undid “Changed Text text to “Real Editor Human Edit 1””`, **destroying the human's edit while leaving the agent's edit intact**.
+  - **Non-overlapping edit (separate frames):** Hash-guarded 3-way-merge snapshot rollback (`git merge-file`) detected the concurrent edit, cleanly reverted *only* the agent's hunk, preserved the human's edit, and left the live Truecanvas editor healthy.
+  - **Adjacent-line conflict (human `set_props size="l"` on line `N` right above agent text edit on line `N+1`):** `git merge-file` exited `1` (conflict); rollback **failed closed** without writing conflict markers or overwriting disk, preserving `size="l"` intact in the live editor.
+  - **Same-node overlapping conflict (human & agent editing the same `<Button>` text):** `git merge-file` exited `1` (conflict); rollback **failed closed**, preserving the human's edit intact and returning a structured conflict diagnostic.
 - **Spike (e) — Pinned `truecanvas@0.7.2` MCP tools & Gaps 1–5: ALL 5 GAPS UNCHANGED FROM `0.7.0`.**
   - Captured all **49** live MCP tools to `spikes/phase-0/truecanvas-0.7.2-tools.json`.
   - Confirmed unchanged: Gap 1 (`install_library` still exposed, excludes `@gravity-ui/icons`), Gap 2 (`add_shadcn_components` still exposed), Gap 3 (Basics panel still inserts raw HTML `<p>`, `<h1>`–`<h3>`, `<a>`, `<button>`, `<ul>`, `<div>` with `neutral-*` Tailwind classes), Gap 4 (`STARTER_CANVAS` still uses inline `style={{ ... }}` and raw HTML), Gap 5 (generated `routeDir` files still emit `/* eslint-disable */`).

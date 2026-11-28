@@ -138,11 +138,13 @@ check('Track B: spike-c-provider.json & Chromium screenshots verify provider pat
   }
 });
 
-check('Track B: spike-d-rollback.json proves undo hazard and 3-way snapshot safety', () => {
+check('Track B: spike-d-rollback.json proves undo hazard, real-editor 3-way merge, and fail-closed conflicts', () => {
   const d = readJson('spikes/phase-0/outputs/spike-d-rollback.json');
   assert.equal(d.schemaVersion, '1.0.0');
   assert.equal(d.verdict.truecanvasUndoDestroysInterveningHumanEdit, true);
-  assert.equal(d.verdict.threeWayMergeSnapshotPreservesHumanEditWithoutCorruption, true);
+  assert.equal(d.verdict.nonOverlappingThreeWayMergePreservesRealEditorHumanEdit, true);
+  assert.equal(d.verdict.adjacentLineConflictFailsClosedPreservingHumanEdit, true);
+  assert.equal(d.verdict.sameNodeOverlapConflictFailsClosedPreservingHumanEdit, true);
 });
 
 check('Track B: spike-e-gaps.json & truecanvas-0.7.2-tools.json capture canonical MCP tools & Gaps 1-5', () => {

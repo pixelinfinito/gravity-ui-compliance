@@ -1,6 +1,6 @@
 # ADR 0001: Multi-Kit Lazy Registry Extraction & UI-Package Classifier Contract
 
-- **Status:** Accepted (Phase 0 verified)
+- **Status:** Proposed (Phase 0 verified; awaiting stakeholder sign-off)
 - **Date:** 2026-11-28
 - **Evidence:** [`spikes/phase-0/scripts/probe-registry.mjs`](../../spikes/phase-0/scripts/probe-registry.mjs), [`spikes/phase-0/outputs/registry-gravity-v7.json`](../../spikes/phase-0/outputs/registry-gravity-v7.json), [`spikes/phase-0/outputs/registry-gravity-v8.json`](../../spikes/phase-0/outputs/registry-gravity-v8.json)
 
@@ -34,6 +34,7 @@ Adopt a **lazy, lockfile-hashed, zero-`postinstall` registry extractor** in `@pi
    - **Exports-map strategy:** Iterate sorted `package.json#exports` keys; separate `internalSubpaths` (`./_/*`), `deprecatedSubpaths` (`./legacy`, `./deprecated`, `./migration/*`), `styleSubpaths` (`.css`/`.scss`/`./styles/*`), and public component subpaths. Parse `.d.ts` declarations and `export *` / named re-exports recursively (bounded depth) to emit sorted PascalCase component lists and `@deprecated` JSDoc symbols.
    - **Missing-`exports` fallback:** Resolve `types` -> `typings` -> `module` -> `main` -> root `index.d.ts` (handles `navigation` directory `main: "build/cjs"` and `illustrations` zero-field root `index.d.ts`).
    - **Icon metadata fast path:** Read `@gravity-ui/icons/metadata.json` directly (816 icons in `< 5 ms`) instead of scanning 816 `.d.ts` files, falling back to export-name scanning only if `metadata.json` is absent.
+   - **Declared prop-set extraction for polymorphic-generic components:** For components whose `.d.ts` signature uses a generic props parameter that suppresses TypeScript excess-property checks (specifically `@gravity-ui/uikit` `Button` in v7 and v8), extract the component's declared prop name set (`view`, `size`, `pin`, `width`, `selected`, `disabled`, `loading`, `href`, `target`, `component`, `extraProps`, `qa`, etc.) so Phase 1 `valid-component-props` can reject undeclared JSX attributes at lint time.
 
 3. **Per-Kit CSS Variable & Internal Class-Prefix Extractor**
    - Scan shipped `.css` files (falling back to `.scss` when a kit ships only SCSS, as verified on `@gravity-ui/illustrations@3.0.0`).
@@ -57,6 +58,7 @@ Adopt a **lazy, lockfile-hashed, zero-`postinstall` registry extractor** in `@pi
   - Export `loadRegistry(workspaceRoot, options?)` from `@pixelinfinito/gravity-ui-compliance/registry` returning the `schemaVersion: "1.0.0"` JSON structure verified in `registry-gravity-v7.json` / `registry-gravity-v8.json`.
   - Feed `uiKits[*].css.internalClassPrefixes` dynamically into `no-unsafe-overrides` (blocking overrides of `.g-*`, `.gn-*`, `.gc-*`, `.gt-*`, `.g-aikit-*`, `.pc-*`, etc. per installed kit).
   - Feed `uiKits[*].css.declaredCssVariables` into `no-unknown-tokens`.
+  - Feed extracted declared prop sets for polymorphic-generic components (such as `Button`) into the Phase 1 `valid-component-props` ESLint rule (ADR `0007`).
 - **Phase 1b (`truecanvas-token-bridge`, `truecanvas-mcp-proxy`):**
   - Use `uiKits['@gravity-ui/icons'].iconsMetadata` to power `search_gravity_icons`.
   - Use `classifyGravityPackage` + ADR `0007` compatibility metadata to auto-populate `truecanvas.config.json#libraries`.

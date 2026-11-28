@@ -1,6 +1,6 @@
 # ADR 0002: CSS Custom Property Classification Across Gravity UI Kits
 
-- **Status:** Accepted (Phase 0 verified)
+- **Status:** Proposed (Phase 0 verified; awaiting stakeholder sign-off)
 - **Date:** 2026-11-28
 - **Evidence:** [`spikes/phase-0/scripts/probe-css-vars.mjs`](../../spikes/phase-0/scripts/probe-css-vars.mjs), [`spikes/phase-0/outputs/css-vars-gravity-v7.json`](../../spikes/phase-0/outputs/css-vars-gravity-v7.json), [`spikes/phase-0/outputs/css-vars-gravity-v8.json`](../../spikes/phase-0/outputs/css-vars-gravity-v8.json)
 

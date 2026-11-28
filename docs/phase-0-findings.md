@@ -47,7 +47,7 @@
 | **Track B — Spike (a)** | Does `truecanvas.config.json#libraries` discover `uikit`, companion kits, and subpath specifiers with union-prop inspector controls? | **YES** | All 7 targets pass: `uikit` (97), `navigation` (16), `components` (35), `date-components` (12), `aikit` (64), `normalized-list/uikit` (8), `aikit/atoms` (17). `Button.view` (22 options) & `Button.size` (`xs`–`xl`) populate `enum` controls. | [`spike-a-catalog.json`](../spikes/phase-0/outputs/spike-a-catalog.json) |
 | **Track B — Spike (b)** | Is `truecanvas-gravity.css` within the 40-file CSS scan limit and do light/dark swatches render non-blank? | **YES** | Index `1` of `2` CSS files; `get_design_tokens` returns only Gravity tokens; all 134 color swatches resolve to literal light/dark `rgb(...)` values (0 blank/unresolved); custom radius/shadow/text/font pickers populated (appended to Tailwind defaults in `0.7.2`). | [`spike-b-tokens.json`](../spikes/phase-0/outputs/spike-b-tokens.json) |
 | **Track B — Spike (c)** | Does a fork-free Gravity `<Provider>` path style frames and Assets previews with `data-theme` dark mode? | **YES** | **Next.js root-layout `<GravityCanvasProvider>`:** 100% styled frames AND Assets previews in light & dark modes (Chromium verified). **Vite per-frame `<GravityCanvasProvider scoped>`:** 100% styled light/dark frames; Vite Assets previews unstyled (upstream ~20-line PR candidate, no fork needed). | [`spike-c-provider.json`](../spikes/phase-0/outputs/spike-c-provider.json), [`screenshots/`](../spikes/phase-0/outputs/screenshots/) |
-| **Track B — Spike (d)** | Does Truecanvas `undo` destroy concurrent human edits, and does snapshot rollback preserve them without editor corruption? | **YES** | `undo` returned `✓ Undid "Edited in code"`, destroying the human edit. Naive whole-file restore overwrote the human edit. **Hash-guarded 3-way-merge snapshot (`git merge-file`)** reverted only the agent edit, preserved the human edit, and kept live Truecanvas healthy. | [`spike-d-rollback.json`](../spikes/phase-0/outputs/spike-d-rollback.json) |
+| **Track B — Spike (d)** | Does Truecanvas `undo` destroy concurrent real-editor human edits, and does guarded snapshot rollback handle non-overlapping and conflicting edits safely? | **YES** | All 4 cases tested via live editor API (`POST /api/command` → `ws.run(cmd, user)`): `undo` popped and destroyed the real editor human edit; non-overlapping 3-way merge (`git merge-file`) reverted only the agent edit while keeping the human edit; both **adjacent-line** (`set_props` line `N` vs text line `N+1`) and **same-node overlap** conflicts failed closed without writing conflict markers, preserving the human edit in the live editor. | [`spike-d-rollback.json`](../spikes/phase-0/outputs/spike-d-rollback.json) |
 | **Track B — Spike (e)** | Did Gaps 1–5 change between `truecanvas@0.7.0` and `0.7.2`? | **NO (all 5 unchanged)** | Captured all 49 live MCP tools to canonical JSON. `install_library`, `add_shadcn_components`, Basics panel raw HTML, `STARTER_CANVAS` inline styles, and `/* eslint-disable */` on `routeDir` all remain unchanged. | [`truecanvas-0.7.2-tools.json`](../spikes/phase-0/truecanvas-0.7.2-tools.json), [`spike-e-gaps.json`](../spikes/phase-0/outputs/spike-e-gaps.json) |
 
 ---
@@ -86,7 +86,7 @@
 
 1. **`@gravity-ui/onboarding@1.12.4` is also React 18-capped (`^18.0.0`)** in addition to `graph@1.13.1` (`^17 || ^18`), bringing total React 19/v8-blocked kits to 6.
 2. **Transitive v8 peer conflicts:** `@gravity-ui/aikit@3.11.1` (`@diplodoc/transform ^4.63.3`) conflicts with `@gravity-ui/page-constructor@9.0.0` (`@diplodoc/transform ^5.0.0`); `@gravity-ui/dynamic-forms@6.1.0` and `dialog-fields@7.0.2` pull `react-final-form@6.5.9` (React `<=18`), requiring npm `overrides` under React 19.
-3. **Polymorphic `<Button>` TypeScript excess-property hole:** `Button` uses `<T, P extends ButtonProps<T>>`, causing TypeScript to accept arbitrary unknown props (`<Button nonExistentProp="bad">`) silently in both v7 and v8, while still rejecting invalid enum values (`view="invalid-view"`) and unknown props on non-generic components (`<Card>`).
+3. **Polymorphic `<Button>` TypeScript excess-property hole:** `Button` uses `<T, P extends ButtonProps<T>>`, causing TypeScript to accept arbitrary unknown props (`<Button nonExistentProp="bad">`) silently in both v7 and v8, while still rejecting invalid enum values (`view="invalid-view"`) and unknown props on non-generic components (`<Card>`). **Phase 1 contract updated** (ADR `0001`, ADR `0007`, and `phase-1-mvp-compliance-gate` specs/tasks) so `valid-component-props` ships a blocking Phase 1 ESLint rule checking `<Button>` attributes against registry-declared props.
 4. **Zero `@deprecated` JSDoc on companion deprecated subpaths:** `@gravity-ui/dynamic-forms/deprecated` (24 components), `@gravity-ui/charts/migration/v1`, and `@gravity-ui/markdown-editor/_/*` emit zero `@typescript-eslint/no-deprecated` diagnostics; explicit subpath bans are required.
 5. **CSS Modules & SCSS-only kits:** `@gravity-ui/navigation` compiles `.gn-*` classes inside CSS Module hashes (`.Settings-module__gn-settings___RP-Ow`); `@gravity-ui/illustrations@3.0.0` omits `exports`, `main`, and `types`, exposing root `index.d.ts` and `.scss`-only `styles/`.
 6. **Truecanvas `0.7.2` multi-kit bundler & name-collision quirks:**
@@ -97,17 +97,24 @@
 
 ---
 
-## 5. Architecture Decision Records
+## 5. Architecture Decision Records (Proposed — Awaiting Sign-Off)
 
-| ADR | Decision Summary |
-| --- | --- |
-| [ADR 0001](adr/0001-registry-extraction-contract.md) | Lazy lockfile-hashed registry extractor (no `postinstall`), UI-vs-non-UI classifier, missing-`exports` + SCSS fallback, CSS Module unwrapping, `icons/metadata.json` fast path. |
-| [ADR 0002](adr/0002-css-variable-classification.md) | Five-tier CSS variable contract backed by `@gravity-ui/uikit-themer` + package stylesheets (`publicSemantic`, `componentCustomization`, `privatePalette`, `internal --_*`, `unknown`). |
-| [ADR 0003](adr/0003-waiver-ux.md) | CODEOWNERS-protected `gravity-ui-exceptions.json` manifest as authoritative ledger with AST fingerprints, `--as-of` expiry, and base-branch set-diff checks; raw disables banned. |
-| [ADR 0004](adr/0004-native-table-policy.md) | Default `tablePolicy: "interactive-only"` (allow simple static `<table>`, gate interactive `<table>`, optional `"strict"`), type-aware `<input>` mapping (`date|time` -> `@gravity-ui/date-components`). |
-| [ADR 0005](adr/0005-repo-packaging-layout.md) | Two-package workspace monorepo: `@pixelinfinito/gravity-ui-compliance` (`packages/core`) + `@pixelinfinito/gravity-ui-compliance-truecanvas` (`packages/truecanvas`). |
-| [ADR 0006](adr/0006-truecanvas-go-nogo-and-provider.md) | **GO (Fork-Free)** on `truecanvas@0.7.2`; Next.js Path (a) root-layout provider, Vite Path (b) per-frame provider + Path (c) upstream PR for Assets previews; mandatory 3-way-merge snapshot rollback. |
-| [ADR 0007](adr/0007-multi-kit-ecosystem-and-compat.md) | Dual-track v7/v8 core support, 6-kit Truecanvas incompatibility warnings, explicit subpath bans alongside `no-deprecated`, TS `<6.1.0` bound, polymorphic `<Button>` caveat. |
+All seven ADRs are marked **`Proposed`** until stakeholders sign off on the open policy items in Section 6 (preventing premature `Accepted` status before review).
+
+| ADR | Status | Decision Summary |
+| --- | --- | --- |
+| [ADR 0001](adr/0001-registry-extraction-contract.md) | Proposed | Lazy lockfile-hashed registry extractor (no `postinstall`), UI-vs-non-UI classifier, missing-`exports` + SCSS fallback, CSS Module unwrapping, `icons/metadata.json` fast path, declared prop-set extraction for polymorphic `<Button>`. |
+| [ADR 0002](adr/0002-css-variable-classification.md) | Proposed | Five-tier CSS variable contract backed by `@gravity-ui/uikit-themer` + package stylesheets (`publicSemantic`, `componentCustomization`, `privatePalette`, `internal --_*`, `unknown`). |
+| [ADR 0003](adr/0003-waiver-ux.md) | Proposed | CODEOWNERS-protected `gravity-ui-exceptions.json` manifest as authoritative ledger with AST fingerprints, `--as-of` expiry, and base-branch set-diff checks; raw disables banned. |
+| [ADR 0004](adr/0004-native-table-policy.md) | Proposed | Default `tablePolicy: "interactive-only"` (allow simple static `<table>`, gate interactive `<table>`, optional `"strict"`), type-aware `<input>` mapping (`date|time` -> `@gravity-ui/date-components`). |
+| [ADR 0005](adr/0005-repo-packaging-layout.md) | Proposed | Two-package workspace monorepo: `@pixelinfinito/gravity-ui-compliance` (`packages/core`) + `@pixelinfinito/gravity-ui-compliance-truecanvas` (`packages/truecanvas`). |
+| [ADR 0006](adr/0006-truecanvas-go-nogo-and-provider.md) | Proposed | **GO (Fork-Free)** on `truecanvas@0.7.2`; Next.js Path (a) root-layout provider, Vite Path (b) per-frame provider + Path (c) upstream PR for Assets previews; mandatory hash-guarded 3-way-merge rollback with fail-closed conflict handling. |
+| [ADR 0007](adr/0007-multi-kit-ecosystem-and-compat.md) | Proposed | Dual-track v7/v8 core support, 6-kit Truecanvas incompatibility warnings, explicit subpath bans alongside `no-deprecated`, TS `<6.1.0` bound, **Phase 1 blocking ESLint rule closing the polymorphic `<Button>` excess-prop gap**. |
+
+### Verification Scope & CI Re-Execution
+
+- **`verify-phase-0-exit.mjs` scope:** [`spikes/phase-0/scripts/verify-phase-0-exit.mjs`](../spikes/phase-0/scripts/verify-phase-0-exit.mjs) is a **schema & artifact validator** over the saved JSON outputs produced by the probe scripts—it does **not** re-run the probes itself.
+- **Live CI re-execution:** [`.github/workflows/phase-0-track-a-verify.yml`](../.github/workflows/phase-0-track-a-verify.yml) runs on every pull request and push to `main`, installing `gravity-v7`, `gravity-v8`, and `truecanvas-vite` with `npm ci --ignore-scripts`, **re-executing all Track A probes from scratch** (`probe-registry.mjs --test-cache`, `probe-css-vars.mjs`, `probe-peer-compat.mjs`, `probe-base-tools.mjs`), and then running `verify-phase-0-exit.mjs` against the freshly generated outputs. Track B live Chromium/dev-server spikes (`spike-a`–`spike-e`) remain reproducible locally via the scripts under `spikes/phase-0/scripts/`.
 
 ---
 
