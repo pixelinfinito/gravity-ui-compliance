@@ -1,0 +1,233 @@
+{
+  "schemaVersion": "1.0.0",
+  "probe": "base-tools-and-fixtures",
+  "generatedAt": "2026-11-28T21:27:03.525Z",
+  "sandboxes": {
+    "v7": {
+      "sandbox": "gravity-v7",
+      "versions": {
+        "uikit": "7.51.1",
+        "typescript": "5.8.3",
+        "eslint": "9.39.5",
+        "eslintConfig": "4.3.2",
+        "stylelint": "16.26.1",
+        "stylelintConfig": "5.0.0"
+      },
+      "tsc": {
+        "validFixturePass": true,
+        "validFixtureOutput": null,
+        "violationsFixtureExitCode": 2,
+        "caughtUndeclaredCardProp": true,
+        "caughtInvalidButtonEnum": true,
+        "caughtPolymorphicButtonExtraProp": false,
+        "violationsOutput": [
+          "src/ViolationsFixture.tsx(9,21): error TS2322: Type '\"invalid-view\"' is not assignable to type '\"action\" | \"normal\" | \"outlined\" | \"outlined-info\" | \"outlined-success\" | \"outlined-warning\" | \"outlined-danger\" | \"outlined-utility\" | \"outlined-action\" | \"raised\" | \"flat\" | ... 10 more ... | undefined'.",
+          "src/ViolationsFixture.tsx(12,19): error TS2322: Type '{ children: string; nonExistentCardProp: string; }' is not assignable to type 'IntrinsicAttributes & CardProps & RefAttributes<HTMLDivElement>'.",
+          "  Property 'nonExistentCardProp' does not exist on type 'IntrinsicAttributes & CardProps & RefAttributes<HTMLDivElement>'."
+        ]
+      },
+      "eslint": {
+        "validFixture": {
+          "exitCode": 0,
+          "messageCount": 0,
+          "messages": [],
+          "stderr": null
+        },
+        "violationsFixture": {
+          "exitCode": 1,
+          "messageCount": 3,
+          "messages": [
+            {
+              "ruleId": "@typescript-eslint/no-deprecated",
+              "severity": 2,
+              "line": 6,
+              "message": "`globalLogger` is deprecated."
+            },
+            {
+              "ruleId": "@typescript-eslint/no-deprecated",
+              "severity": 2,
+              "line": 13,
+              "message": "`Popover` is deprecated."
+            },
+            {
+              "ruleId": "jsx-a11y/alt-text",
+              "severity": 2,
+              "line": 16,
+              "message": "img elements must have an alt prop, either with meaningful text, or an empty string for decorative images."
+            }
+          ],
+          "stderr": null
+        },
+        "deprecatedCaught": [
+          {
+            "line": 6,
+            "message": "`globalLogger` is deprecated."
+          },
+          {
+            "line": 13,
+            "message": "`Popover` is deprecated."
+          }
+        ],
+        "a11yCaught": [
+          {
+            "ruleId": "jsx-a11y/alt-text",
+            "line": 16,
+            "message": "img elements must have an alt prop, either with meaningful text, or an empty string for decorative images."
+          }
+        ]
+      },
+      "stylelint": {
+        "validFixture": {
+          "exitCode": 0,
+          "warningCount": 0,
+          "warnings": []
+        },
+        "violationsFixture": {
+          "exitCode": 2,
+          "warningCount": 2,
+          "warnings": [
+            {
+              "rule": "color-named",
+              "severity": "error",
+              "line": 2,
+              "text": "Unexpected named color \"red\" (color-named)"
+            },
+            {
+              "rule": "declaration-no-important",
+              "severity": "error",
+              "line": 3,
+              "text": "Unexpected !important (declaration-no-important)"
+            }
+          ]
+        }
+      }
+    },
+    "v8": {
+      "sandbox": "gravity-v8",
+      "versions": {
+        "uikit": "8.3.0",
+        "typescript": "5.8.3",
+        "eslint": "9.39.5",
+        "eslintConfig": "4.3.2",
+        "stylelint": "16.26.1",
+        "stylelintConfig": "5.0.0"
+      },
+      "tsc": {
+        "validFixturePass": true,
+        "validFixtureOutput": null,
+        "violationsFixtureExitCode": 2,
+        "caughtUndeclaredCardProp": true,
+        "caughtInvalidButtonEnum": true,
+        "caughtPolymorphicButtonExtraProp": false,
+        "violationsOutput": [
+          "src/ViolationsFixture.tsx(11,21): error TS2322: Type '\"invalid-view\"' is not assignable to type '\"flat\" | \"action\" | \"normal\" | \"contrast\" | \"contrast-inverted\" | \"contrast-light\" | \"contrast-dark\" | \"outlined\" | \"outlined-info\" | \"outlined-success\" | \"outlined-warning\" | ... 11 more ... | undefined'.",
+          "src/ViolationsFixture.tsx(14,19): error TS2322: Type '{ children: string; nonExistentCardProp: string; }' is not assignable to type 'IntrinsicAttributes & CardProps & RefAttributes<HTMLDivElement>'.",
+          "  Property 'nonExistentCardProp' does not exist on type 'IntrinsicAttributes & CardProps & RefAttributes<HTMLDivElement>'.",
+          "src/ViolationsFixture.tsx(17,14): error TS2741: Property 'spec' is missing in type '{ value: string; }' but required in type 'CopyButtonProps'."
+        ]
+      },
+      "eslint": {
+        "validFixture": {
+          "exitCode": 0,
+          "messageCount": 0,
+          "messages": [],
+          "stderr": null
+        },
+        "violationsFixture": {
+          "exitCode": 1,
+          "messageCount": 4,
+          "messages": [
+            {
+              "ruleId": "@typescript-eslint/no-deprecated",
+              "severity": 2,
+              "line": 7,
+              "message": "`sp` is deprecated. Use logical margin and padding props on Box or Flex with spacing-* tokens\n(e.g. paddingInline=\"spacing-4\"), or --g-spacing-* CSS variables in custom styles.\nFor spacing between siblings, use gap on Flex or Grid."
+            },
+            {
+              "ruleId": "@typescript-eslint/no-deprecated",
+              "severity": 2,
+              "line": 15,
+              "message": "`Table` is deprecated. Legacy component. For new code use `@gravity-ui/table`"
+            },
+            {
+              "ruleId": "@typescript-eslint/no-deprecated",
+              "severity": 2,
+              "line": 16,
+              "message": "`DropdownMenu` is deprecated. Legacy component. Use `Menu` from `@gravity-ui/uikit` instead."
+            },
+            {
+              "ruleId": "jsx-a11y/alt-text",
+              "severity": 2,
+              "line": 18,
+              "message": "img elements must have an alt prop, either with meaningful text, or an empty string for decorative images."
+            }
+          ],
+          "stderr": null
+        },
+        "deprecatedCaught": [
+          {
+            "line": 7,
+            "message": "`sp` is deprecated. Use logical margin and padding props on Box or Flex with spacing-* tokens\n(e.g. paddingInline=\"spacing-4\"), or --g-spacing-* CSS variables in custom styles.\nFor spacing between siblings, use gap on Flex or Grid."
+          },
+          {
+            "line": 15,
+            "message": "`Table` is deprecated. Legacy component. For new code use `@gravity-ui/table`"
+          },
+          {
+            "line": 16,
+            "message": "`DropdownMenu` is deprecated. Legacy component. Use `Menu` from `@gravity-ui/uikit` instead."
+          }
+        ],
+        "a11yCaught": [
+          {
+            "ruleId": "jsx-a11y/alt-text",
+            "line": 18,
+            "message": "img elements must have an alt prop, either with meaningful text, or an empty string for decorative images."
+          }
+        ]
+      },
+      "stylelint": {
+        "validFixture": {
+          "exitCode": 0,
+          "warningCount": 0,
+          "warnings": []
+        },
+        "violationsFixture": {
+          "exitCode": 2,
+          "warningCount": 2,
+          "warnings": [
+            {
+              "rule": "color-named",
+              "severity": "error",
+              "line": 2,
+              "text": "Unexpected named color \"red\" (color-named)"
+            },
+            {
+              "rule": "declaration-no-important",
+              "severity": "error",
+              "line": 3,
+              "text": "Unexpected !important (declaration-no-important)"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "subpathFindings": {
+    "v7UikitLegacy": "Exported symbols include Breadcrumbs, Popover, Tabs; @deprecated JSDoc caught by @typescript-eslint/no-deprecated.",
+    "v8UikitLegacy": "Exported symbols include Table, List, Menu (@deprecated JSDoc caught) AND DropdownMenu, MenuItem, TableSortIndicator (NO @deprecated JSDoc — missed by no-deprecated alone, requires subpath ban).",
+    "dynamicFormsDeprecated": "@gravity-ui/dynamic-forms/deprecated exports 24 components with NO @deprecated JSDoc — missed by no-deprecated alone, requires subpath ban.",
+    "chartsMigrationV1": "@gravity-ui/charts/migration/v1 exports inspectChartDataV1/migrateChartDataV1 with NO @deprecated JSDoc — missed by no-deprecated alone, requires subpath ban.",
+    "markdownEditorInternal": "@gravity-ui/markdown-editor/_/* resolves internal build/esm/* modules (e.g. /_/classname) with NO @deprecated JSDoc — requires internal subpath ban."
+  },
+  "ts6Interop": {
+    "truecanvasInstalledTypescript": "6.0.3",
+    "gravityEslintConfigTypescriptPeer": ">=4.8.4 <6.1.0",
+    "tsEstreeVersion": "8.74.0",
+    "tsEstreeTypescriptPeer": ">=4.8.4 <6.1.0",
+    "ts6WithinGravityEslintPeerBound": true,
+    "tsc6ValidFixturePass": true,
+    "tsc6Output": null,
+    "note": "truecanvas@0.7.2 pins typescript ^6.0.3 (nested when root uses TS 5.x). @gravity-ui/eslint-config@4.3.2 and @typescript-eslint@8.74.0 declare >=4.8.4 <6.1.0, so TS 6.0.x satisfies the peer bound; TS 6.1+ would exceed it."
+  }
+}

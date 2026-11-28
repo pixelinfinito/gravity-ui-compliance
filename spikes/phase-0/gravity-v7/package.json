@@ -1,0 +1,26 @@
+{
+  "name": "spike-phase-0-gravity-v7",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "@gravity-ui/chartkit": "8.14.1",
+    "@gravity-ui/icons": "2.24.0",
+    "@gravity-ui/markdown-editor": "15.50.0",
+    "@gravity-ui/navigation": "7.1.4",
+    "@gravity-ui/uikit": "7.51.1",
+    "@gravity-ui/uikit-themer": "2.1.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@gravity-ui/eslint-config": "4.3.2",
+    "@gravity-ui/stylelint-config": "5.0.0",
+    "@types/react": "18.3.18",
+    "@types/react-dom": "18.3.5",
+    "eslint": "^9.24.0",
+    "postcss": "^8.5.3",
+    "prettier": "^3.5.3",
+    "stylelint": "^16.18.0",
+    "typescript": "5.8.3"
+  }
+}

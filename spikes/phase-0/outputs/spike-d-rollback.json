@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1.0.0",
+  "spike": "spike-d-rollback-safety",
+  "truecanvasVersion": "0.7.2",
+  "generatedAt": "2026-11-28T21:35:49.545Z",
+  "verdict": {
+    "truecanvasUndoDestroysInterveningHumanEdit": true,
+    "naiveWholeFileSnapshotOverwritesHumanEdit": true,
+    "threeWayMergeSnapshotPreservesHumanEditWithoutCorruption": true,
+    "recommendation": "Never call Truecanvas MCP `undo` for compliance rollback (it pops the intervening human edit from the LIFO stack). Use hash-guarded snapshot rollback with 3-way merge fallback (git merge-file / hunk reverse-patch) when concurrent edits occur, and fail closed with conflict report if hunks overlap."
+  },
+  "tests": {
+    "test1_truecanvasUndo": {
+      "agentEditPresentBeforeUndo": true,
+      "humanEditPresentBeforeUndo": true,
+      "undoToolResponse": "✓ Undid “Edited in code”",
+      "humanEditDestroyedByUndo": true,
+      "agentEditStillPresentAfterUndo": true
+    },
+    "test2a_naiveSnapshot": {
+      "agentEditReverted": true,
+      "humanEditPreserved": false,
+      "editorHealthyAfterRestore": true
+    },
+    "test2b_threeWayMergeSnapshot": {
+      "concurrentEditDetected": true,
+      "threeWayMergeClean": true,
+      "agentEditReverted": true,
+      "humanEditPreserved": true,
+      "editorHealthyAfterRestore": true
+    }
+  }
+}

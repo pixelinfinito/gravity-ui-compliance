@@ -1,0 +1,13 @@
+{
+  "appUrl": "http://localhost:5179",
+  "port": 4819,
+  "canvasDir": "canvas",
+  "components": ["src/**/*.tsx"],
+  "libraries": ["@gravity-ui/uikit"],
+  "darkMode": {
+    "strategy": "attribute",
+    "attribute": "data-theme",
+    "value": "dark",
+    "lightValue": "light"
+  }
+}

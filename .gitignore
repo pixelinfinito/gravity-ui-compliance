@@ -1,0 +1,7 @@
+node_modules/
+.next/
+.truecanvas/
+spikes/phase-0/truecanvas-next/app/truecanvas/
+dist/
+*.tsbuildinfo
+.DS_Store
