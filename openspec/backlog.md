@@ -24,25 +24,28 @@ This backlog records every requirement removed or deferred when re-scoping the G
 | **Deterministic PR expiry checks and scheduled repo-wide expiry alerts** (`--as-of <date>` touched-file expiry checks + scheduled issue alerts) | Triggered alongside structured waivers once time-limited exceptions exist. |
 | **Structured exception reporting** (`gravity-ui-lint exceptions report` + active exception inventory in JSON report) | Triggered alongside structured waivers once active exceptions are tracked. |
 
-### Capability: `package-registry` (2 of 5 requirements)
+### Capability: `package-registry` (2 full requirements + icon metadata ingestion scope)
 
 | Requirement | Revival Trigger |
 | --- | --- |
 | **UI-kit classification and non-UI package exclusion** (auto-classifying all installed `@gravity-ui/*` packages into UI vs. non-UI with include/ignore overrides) | A consumer drops an explicit package allowlist and adopts broad auto-discovery across mixed UI and backend `@gravity-ui/*` packages. |
-| **Version-aware and kit-aware native-element replacement mapping** (built-in v7/v8 `table` and `input[type="date|time"]` → `@gravity-ui/date-components` mapping table) | A direct-import consumer (non-wrapper mode) onboards without a design-system package and requests built-in `@gravity-ui/*` replacement suggestions. |
+| **Version-aware and kit-aware native-element replacement mapping** (ADR `0004` built-in v7/v8 `table` and `input[type="date|time"]` → `@gravity-ui/date-components` mapping table) | A direct-import consumer (non-wrapper mode) onboards without a design-system package and requests built-in `@gravity-ui/*` replacement suggestions. |
+| **Structured `@gravity-ui/icons/metadata.json` icon index ingestion** (extracting icon names, keywords, and categories into the registry) | Revived alongside `search_gravity_icons` when `truecanvas-mcp-proxy` is activated, or when a consumer requires structured icon-catalog lookups in the registry. |
 
-### Capability: `gate-lint-rules` (Tailwind-specific scenarios removed from `no-hardcoded-colors` and canvas linting)
+### Capability: `gate-lint-rules` (Tailwind-specific and `components.json` scopes removed)
 
 | Requirement / Scope | Revival Trigger |
 | --- | --- |
 | **Tailwind default palette and arbitrary color utility checks** (`bg-white`, `text-neutral-700`, `bg-[#...]`, mapped Gravity token class exemptions) | A consumer enables Tailwind CSS alongside Gravity UI. |
+| **shadcn/ui `components.json` artifact rejection** (failing CI/pre-commit when `components.json` is added alongside competing UI scaffolding) | A consumer guards against shadcn/ui scaffolding or revives `truecanvas-mcp-proxy` (`add_shadcn_components` blocking). |
 
-### Capability: `cli-and-distribution` (2 full requirements + multi-repo templates portion of 1 requirement)
+### Capability: `cli-and-distribution` (2 full requirements + multi-repo templates & full-CI latency SLA)
 
 | Requirement | Revival Trigger |
 | --- | --- |
 | **Reusable multi-repo CI workflows and templates** (parameterized `workflow_call` GitHub Actions workflow, scheduled expiry workflow, Husky/Lefthook multi-repo variants, `CODEOWNERS` template, multi-client agent bundle) | A second consumer repository onboards and needs shared cross-repo workflow distribution. |
 | **Strict SemVer rollout guarantees** (minor-release warn-only staging, major-release error promotion, `< 2%` pilot FP multi-repo rollout gate) | External or multi-team publishing where automated dependency updates (Renovate/Dependabot) must not break on minor bumps. |
+| **Full-CI repo-wide runtime target (`< 2 min` SLA)** (formal repo-wide CI latency guarantee beyond Phase 1's `< 10 s` changed-file fast path) | A large multi-package or legacy consumer codebase requires a formal repo-wide CI runtime SLA. |
 | **Core self-serve documentation set** (`docs/rules/<rule>.md` per rule, `docs/configuration.md`, `docs/exceptions-and-baseline.md`, `docs/agent-setup.md`, `docs/upgrading.md`, `CHANGELOG.md`, `docs/contributing.md`) | A second consumer team needs to self-serve onboard without direct pairing. |
 
 ---
@@ -63,7 +66,7 @@ This backlog records every requirement removed or deferred when re-scoping the G
 | Requirement | Revival Trigger |
 | --- | --- |
 | **Fail-closed pinned MCP tool allowlist and CI drift detection** | MCP proxy revived due to demonstrated agent compliance misses in Truecanvas. |
-| **Blocking competing-library Truecanvas MCP tools** (`install_library`, `add_shadcn_components`) | MCP proxy revived (until then, Phase 1 allowlist + dependency check blocks unapproved packages at pre-commit/CI). |
+| **Blocking competing-library Truecanvas MCP tools** (`install_library`, `add_shadcn_components`) | MCP proxy revived (until then, Phase 1 hooks/CI block unapproved `@gravity-ui/*` packages via the exact allowlist and block non-Gravity packages only when explicitly configured in optional `policy.deniedLibraries`; `components.json` rejection is deferred under `gate-lint-rules` above). |
 | **Gravity design token interception and icon search tool** (`get_design_tokens`, `search_gravity_icons`) | MCP proxy revived. |
 | **Post-call pure-AST validation across all mutating tools including `redo`** (`< 200 ms` per call) | MCP proxy revived. |
 | **Snapshot-based file rollback preserving concurrent human edits** (hash-guarded 3-way merge with fail-closed conflict handling) | MCP proxy revived (reuse Spike (d) evidence from `b7b6260` + execute browser-UI conflict check above). |

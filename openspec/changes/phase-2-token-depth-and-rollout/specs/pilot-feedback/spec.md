@@ -22,11 +22,11 @@ Every rule added during Phase 2 SHALL be configured through the versioned `polic
 
 #### Scenario: Parameterizing a pilot-driven rule via the policy schema
 - **WHEN** a new check is implemented in response to a pilot escape
-- **THEN** its behavior is driven by explicit fields in the validated policy schema and tested exclusively with neutral fixture policies
+- **THEN** its behavior is driven by explicit fields in the validated policy schema, and committed engine regression fixtures use exclusively neutral fixture policies
 
 ### Requirement: False-positive triage and regression verification per addition
-Every pilot-driven rule addition SHALL be verified against both the neutral fixture corpus and the pilot repository for false positives and deterministic JSON output before being enabled as a blocking gate check.
+Every pilot-driven rule addition SHALL be verified against both the committed neutral fixture corpus and the pilot repository (using the pilot consumer's actual policy) for false positives and deterministic JSON output before being enabled as a blocking gate check.
 
 #### Scenario: Verifying a new rule before enabling it at gate tier
-- **WHEN** a pilot-driven rule runs across the pilot repository and neutral test suite
+- **WHEN** a pilot-driven rule runs across the pilot repository with the consumer's actual policy and across the neutral regression fixture suite
 - **THEN** it catches the reproduced escape, introduces no unintended false positives on valid code, and preserves deterministic CLI JSON output

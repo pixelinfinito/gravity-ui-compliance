@@ -6,9 +6,10 @@
 
 ## 2. Companion Package & Setup
 
-- [ ] 2.1 Scaffold `packages/truecanvas` (`@pixelinfinito/gravity-ui-compliance-truecanvas`) pinning exact `truecanvas@0.7.2` peer and registering `watch` with `gravity-ui-lint`; verify `gravity-ui-lint --help` lists `watch`.
-- [ ] 2.2 Implement `<GravityCanvasProvider>` synced to `data-theme` attribute dark mode and neutral starter bundle (`truecanvas.config.json` targeting the design-system package, starter `.canvas.tsx`, `.gitignore` `routeDir`); verify starter passes Phase 1 checks.
-- [ ] 2.3 Add an automated production-build audit verifying zero `truecanvas`, `routeDir`, `.canvas.tsx`, or dev-overlay code appears in production bundles; verify audit passes on Next.js and Vite fixtures.
+- [ ] 2.1 Scaffold `packages/truecanvas` (`@pixelinfinito/gravity-ui-compliance-truecanvas`) declaring exact `truecanvas@0.7.2` and `@pixelinfinito/gravity-ui-compliance` peer dependencies and registering `watch` with `gravity-ui-lint`; verify `gravity-ui-lint --help` lists `watch` from an installed consumer fixture.
+- [ ] 2.2 Implement the companion startup Truecanvas version-mismatch check comparing the resolved `truecanvas` version against the pinned peer (`0.7.2`); verify a mismatched install fails with an explicit version-mismatch diagnostic.
+- [ ] 2.3 Implement `<GravityCanvasProvider>` synced to `data-theme` attribute dark mode and neutral starter bundle (`truecanvas.config.json` targeting the design-system package, starter `.canvas.tsx`, `.gitignore` `routeDir`, `"canvas"` package script); verify starter passes Phase 1 checks and `npm run canvas` starts both Truecanvas and `gravity-ui-lint watch`.
+- [ ] 2.4 Add an automated production-build audit executed with generated `routeDir` present on disk, checking both production route manifests and emitted bundles for zero `truecanvas`, `routeDir`, `.canvas.tsx`, or dev-overlay code; verify audit passes on Next.js and Vite fixtures.
 
 ## 3. Live Watch & Prototyping Docs
 

@@ -38,8 +38,8 @@ The companion package SHALL ship a starter bundle containing a neutral `truecanv
 The consumer's production build SHALL contain no Truecanvas runtime modules, generated `routeDir` files, `.canvas.tsx` files, or dev-only overlay helpers.
 
 #### Scenario: Auditing production build artifacts
-- **WHEN** a consumer runs its production build (`next build` or `vite build`) with Truecanvas configured for development
-- **THEN** build output verification confirms zero `truecanvas` modules, `routeDir` bundles, or dev overlays are emitted
+- **WHEN** a consumer generates Truecanvas's `routeDir` on disk and then runs its production build (`next build` or `vite build`)
+- **THEN** build output verification inspects both the production route manifest and emitted bundles and confirms zero `truecanvas` modules, `routeDir` routes/bundles, `.canvas.tsx` modules, or dev overlays are emitted
 
 ### Requirement: Slim Truecanvas prototyping documentation
 The companion package SHALL ship `docs/truecanvas-prototyping.md` documenting Node 22+ and React 19 requirements, `libraries` setup for a design-system package, `<GravityCanvasProvider>`, `watch`, production-build isolation, and Assets preview notes.

@@ -20,25 +20,25 @@ See `proposal.md` and [ADR 0008](../../../docs/adr/0008-policy-driven-engine.md)
 ## Decisions
 
 ### 1. Versioned, Fail-Closed Policy Schema (`policy-file`)
-Define a strict JSON schema (`schemaVersion: 1`) loaded via `--policy <path>` (or default policy filename) and validated before any rule executes. Every policy section—design-system package, pinned Gravity package allowlist, checked/excluded source globs, forbidden intrinsic elements with attribute selectors (e.g., `input:not([type=hidden])`, `a[href]`), forbidden intrinsic props (`role`, `tabIndex`, `contentEditable`, `on*`), forbidden class prefixes, forbidden color literal kinds, per-app restricted entry points, optional competing-library denylist, and one accessibility-exception path—uses `additionalProperties: false`. Any unknown field, unsupported CSS/attribute selector syntax, or unanalysable JSX/CSS construct fails closed with an explicit error.
+Define a strict JSON schema (`schemaVersion: 1`) loaded via `--policy <path>` (or default policy filename) and validated before any rule executes. Every policy section—design-system package, pinned Gravity package allowlist, checked/excluded source globs, forbidden intrinsic elements with attribute selectors (e.g., `input:not([type=hidden])`, `a[href]`) and optional export mappings, forbidden intrinsic props (`role`, `tabIndex`, `contentEditable`, `on*`), forbidden class prefixes, allowed theme-root selectors (e.g., `.g-root_theme_dark`), forbidden color literal kinds, per-app restricted entry points, optional competing-library denylist, Truecanvas config (`routeDir` / canvas globs), and one accessibility-exception path—uses `additionalProperties: false`. Any unknown field, unsupported CSS/attribute selector syntax, Truecanvas policy omitting or excluding required canvas files, or unanalysable JSX/CSS construct fails closed with an explicit error.
 
 ### 2. Policy-Scoped Lazy Registry (`package-registry`)
-Read only the Gravity packages listed in `policy.gravityAllowlist` plus `policy.designSystem.package` from local `node_modules` and workspace exports, cached by lockfile + policy hash under `node_modules/.cache/gravity-ui-compliance/` with zero `postinstall` hooks. Extract:
-- Design-system package exported component names (used in violation replacement suggestions).
+Read only the Gravity packages listed in `policy.gravityAllowlist` plus `policy.designSystem.package` from local `node_modules` and workspace exports, cached under `node_modules/.cache/gravity-ui-compliance/` with zero `postinstall` hooks. Invalidate the cache on lockfile, policy, or design-system public-export input changes (or refresh workspace design-system exports independently of lockfile-cached Gravity metadata). Extract:
+- Design-system package exported component names and public prop contracts (distinguishing transparent Gravity re-exports from custom wrappers) for rule suggestions and prop validation.
 - CSS custom properties and internal class prefixes declared by policy-listed Gravity packages.
 - Declared prop name sets for polymorphic-generic Gravity components (`Button` in `uikit` v7 and v8).
 
 ### 3. Wrapper-Mode Primary Rule Engine (`gate-lint-rules`)
 All ESLint, Stylelint, and dependency rules consume the validated policy and registry:
-- **Wrapper import boundary:** `@gravity-ui/*` imports outside `policy.designSystem.path` fail at gate tier; messages name matching exports discovered from `policy.designSystem.package` and never suggest direct `@gravity-ui/*` imports.
+- **Wrapper import boundary:** `@gravity-ui/*` imports outside `policy.designSystem.path` fail at gate tier; component/import replacement messages name matching exports from `policy.designSystem.package` when available (or direct authors to expose the primitive in the design-system package when missing) and never suggest direct `@gravity-ui/*` imports.
 - **Allowlist & pins:** Direct dependencies and imports of `@gravity-ui/*` packages must match `policy.gravityAllowlist` (name and exact pin); optional `policy.deniedLibraries` adds competing-library blocks when configured.
 - **Forbidden intrinsics, props, and restyle:** Pure-AST ESLint checks enforce policy intrinsic selectors, forbidden intrinsic props (`role`, `tabIndex`, `contentEditable`, `on*`), `no-restyle` (banning `className` and `style` on design-system components), per-app restricted entry points, and the single configured accessibility-exception path.
-- **Type-safe props + `<Button>` excess-prop check:** Pairs `tsc --noEmit`, `@typescript-eslint/ban-ts-comment`, and scoped `no-explicit-any`/`no-unsafe-*` with a pure-AST ESLint rule validating `<Button>` JSX attributes against registry-declared props in both design-system and app code.
+- **Type-safe props + `<Button>` excess-prop check:** Pairs `tsc --noEmit`, `@typescript-eslint/ban-ts-comment`, and scoped `no-explicit-any`/`no-unsafe-*` with a pure-AST ESLint rule validating direct or transparently re-exported Gravity `<Button>` attributes against Gravity's registry-declared prop set and validating any distinct wrapper `<Button>` against its own extracted public prop contract.
 - **Style & token rules:** Stylelint and ESLint check policy-configured forbidden color literal kinds (suggest-only, never auto-fixed), policy + registry forbidden class prefixes (allowing configured theme roots), and unknown tokens against policy-scoped Gravity variables.
-- **Raw suppression ban & canvas hygiene:** Unconditionally bans raw `eslint-disable*`, `stylelint-disable*`, `@ts-ignore`, and `@ts-expect-error`, lints `canvas/**/*.canvas.tsx` at gate tier, and fails when generated `routeDir` files are tracked in git.
+- **Raw suppression ban & canvas hygiene:** Unconditionally bans any raw `eslint-disable*` or `stylelint-disable*` directive (blanket or rule-named, including preset rules) and any `@ts-ignore`, `@ts-expect-error`, or `@ts-nocheck` comment; validates Truecanvas canvas glob coverage fail-closed, lints `canvas/**/*.canvas.tsx` at gate tier, and fails when generated `routeDir` files are tracked in git.
 
 ### 4. Minimal Workspace & CLI Surface (`cli-and-distribution`)
-Ship `packages/core` (`@pixelinfinito/gravity-ui-compliance`) exporting `/eslint`, `/stylelint`, `/registry`, and `gravity-ui-lint` (`check`, `sync-registry`) with deterministic JSON output, a compact three-line stderr summary footer, and one agent stop-hook template plus one pre-commit template.
+Ship `packages/core` (`@pixelinfinito/gravity-ui-compliance`) exporting `/eslint`, `/stylelint`, `/registry`, and `gravity-ui-lint` (`check`, `sync-registry`, plus a companion-command registration hook for optional peer packages such as `watch`), supporting `--staged` (Git index snapshot for pre-commit) and `--changed` (working-tree modified and untracked files for agent stop hooks), deterministic JSON output, a compact three-line stderr summary footer, and one agent stop-hook template plus one pre-commit template.
 
 ## Risks / Trade-offs
 
@@ -48,8 +48,8 @@ Ship `packages/core` (`@pixelinfinito/gravity-ui-compliance`) exporting `/eslint
 
 ## Exit Verification
 
-A neutral fixture policy passes one valid fixture and fails six invalid fixtures:
-1. Raw `<button>` rendered in an app (or raw button allowed by misconfigured check).
+Under one fixed neutral policy, one valid fixture passes and six invalid source fixtures fail:
+1. Raw `<button>` rendered in an application file.
 2. An application file importing directly from `@gravity-ui/*`.
 3. The configured accessibility-exception pattern used inside an application file outside the allowed exception path.
 4. A forbidden intrinsic prop (`role`, `tabIndex`, `contentEditable`, `on*`) passed on an intrinsic element.

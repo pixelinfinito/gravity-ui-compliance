@@ -16,8 +16,8 @@ Design-system drift occurs when developers or coding agents bypass a project's d
 ## Capabilities
 
 ### New Capabilities
-- `policy-file`: Versioned JSON policy schema validated fail-closed on load, declaring the consumer's design-system package, pinned Gravity allowlist, source globs, forbidden intrinsic elements and props, forbidden class prefixes, forbidden color literal kinds, per-app restricted entry points, and single accessibility-exception path.
-- `package-registry`: Lazy, lockfile-hashed extraction of CSS tokens, class prefixes, component exports, and polymorphic `<Button>` declared prop sets for the packages named in the policy plus the design-system package.
+- `policy-file`: Versioned JSON policy schema validated fail-closed on load, declaring the consumer's design-system package, pinned Gravity allowlist, source globs, forbidden intrinsic elements and props, forbidden class prefixes and allowed theme roots, forbidden color literal kinds, per-app restricted entry points, and single accessibility-exception path.
+- `package-registry`: Lazy, lockfile-, policy-, and design-system-export-hashed extraction of CSS tokens, class prefixes, component exports, wrapper prop contracts, and polymorphic `<Button>` declared prop sets for the packages named in the policy plus the design-system package.
 - `gate-lint-rules`: Policy-driven deterministic ESLint, Stylelint, TypeScript, and dependency checks enforcing wrapper-mode Gravity UI compliance across application source and `.canvas.tsx` files.
 - `cli-and-distribution`: The `gravity-ui-lint` CLI with structured JSON output, three-line stderr summary footer, `@pixelinfinito/gravity-ui-compliance` entry points, and one agent stop-hook plus pre-commit template.
 
@@ -26,5 +26,5 @@ Design-system drift occurs when developers or coding agents bypass a project's d
 ## Impact
 
 - Establishes `packages/core` (`@pixelinfinito/gravity-ui-compliance`) with zero consumer-specific names or paths; test fixtures use a neutral policy matching the schema.
-- Exit condition: a neutral fixture policy passes one valid fixture and fails six invalid ones (raw button allowed, app importing Gravity, accessibility exception moved into an app, forbidden-prop rule missing, Gravity class names allowed, restricted entry point opened to a denied app).
+- Exit condition: under one fixed neutral policy, one valid fixture passes and six invalid source fixtures fail (raw `<button>` in an app, app importing `@gravity-ui/*` directly, accessibility exception moved into an app, forbidden intrinsic prop on a raw element, Gravity internal class name in app styles, and a denied app importing a restricted entry point).
 - Serves as the foundation for `phase-1b-truecanvas-prototyping` and `phase-2-token-depth-and-rollout` (pilot feedback).

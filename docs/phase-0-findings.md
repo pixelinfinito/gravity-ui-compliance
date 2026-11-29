@@ -99,14 +99,14 @@
 
 ## 5. Architecture Decision Records (Proposed — Awaiting Sign-Off)
 
-All seven ADRs are marked **`Proposed`** until stakeholders sign off on the open policy items in Section 6 (preventing premature `Accepted` status before review).
+All eight ADRs are marked **`Proposed`** until stakeholders sign off on the open policy items in Section 6 (preventing premature `Accepted` status before review).
 
 | ADR | Status | Decision Summary |
 | --- | --- | --- |
 | [ADR 0001](adr/0001-registry-extraction-contract.md) | Proposed | Lazy lockfile-hashed registry extractor (no `postinstall`), UI-vs-non-UI classifier, missing-`exports` + SCSS fallback, CSS Module unwrapping, `icons/metadata.json` fast path, declared prop-set extraction for polymorphic `<Button>`. |
 | [ADR 0002](adr/0002-css-variable-classification.md) | Proposed | Five-tier CSS variable contract backed by `@gravity-ui/uikit-themer` + package stylesheets (`publicSemantic`, `componentCustomization`, `privatePalette`, `internal --_*`, `unknown`). |
 | [ADR 0003](adr/0003-waiver-ux.md) | Proposed | CODEOWNERS-protected `gravity-ui-exceptions.json` manifest as authoritative ledger with AST fingerprints, `--as-of` expiry, and base-branch set-diff checks; raw disables banned. |
-| [ADR 0004](adr/0004-native-table-policy.md) | Proposed | Default `tablePolicy: "interactive-only"` (allow simple static `<table>`, gate interactive `<table>`, optional `"strict"`), type-aware `<input>` mapping (`date|time` -> `@gravity-ui/date-components`). |
+| [ADR 0004](adr/0004-native-table-policy.md) | Proposed (superseded in part by ADR 0008) | Default `tablePolicy: "interactive-only"` (allow simple static `<table>`, gate interactive `<table>`, optional `"strict"`), type-aware `<input>` mapping (`date|time` -> `@gravity-ui/date-components`). |
 | [ADR 0005](adr/0005-repo-packaging-layout.md) | Proposed | Two-package workspace monorepo: `@pixelinfinito/gravity-ui-compliance` (`packages/core`) + `@pixelinfinito/gravity-ui-compliance-truecanvas` (`packages/truecanvas`). |
 | [ADR 0006](adr/0006-truecanvas-go-nogo-and-provider.md) | Proposed | **GO (Fork-Free)** on `truecanvas@0.7.2`; Next.js Path (a) root-layout provider, Vite Path (b) per-frame provider + Path (c) upstream PR for Assets previews; mandatory hash-guarded 3-way-merge rollback with fail-closed conflict handling. |
 | [ADR 0007](adr/0007-multi-kit-ecosystem-and-compat.md) | Proposed (superseded in part by ADR 0008) | Dual-track v7/v8 core support, 6-kit Truecanvas incompatibility warnings, explicit subpath bans alongside `no-deprecated`, TS `<6.1.0` bound, **Phase 1 blocking ESLint rule closing the polymorphic `<Button>` excess-prop gap**. |

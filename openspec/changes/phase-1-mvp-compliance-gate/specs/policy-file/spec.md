@@ -18,11 +18,11 @@ The compliance engine SHALL load a consumer-supplied JSON policy file declaring 
 - **THEN** the engine exits non-zero before linting and reports an explicit schema-version error
 
 ### Requirement: Complete policy field coverage for wrapper-mode Gravity projects
-The policy schema SHALL support fields for: the design-system package (sole Gravity importer and primitive owner), exact Gravity package allowlist with version pins, checked and excluded source globs, forbidden intrinsic elements with attribute conditions, forbidden intrinsic props, forbidden class prefixes, forbidden color literal kinds, per-app restricted entry points, optional competing-library denylist, and one accessibility-exception path.
+The policy schema SHALL support fields for: the design-system package, exact pinned Gravity package allowlist, checked and excluded source globs, forbidden intrinsic elements (with attribute conditions and optional replacement mappings), forbidden intrinsic props, forbidden class prefixes, allowed theme-root selectors, forbidden color literal kinds, per-app restricted entry points, optional competing-library denylist, Truecanvas config, and one accessibility-exception path.
 
 #### Scenario: Declaring a full neutral wrapper-mode policy
-- **WHEN** a policy declares a design-system package, pinned Gravity packages, `input:not([type=hidden])` and `a[href]` selectors, `role`/`tabIndex`/`contentEditable`/`on*` props, forbidden class prefixes, color literal kinds, per-app restricted entry points, and one accessibility-exception path
-- **THEN** schema validation accepts the policy and exposes every field to the corresponding compliance rules
+- **WHEN** a policy declares a design-system package, pinned Gravity packages, `input:not([type=hidden])` and `a[href]` selectors, `role`/`tabIndex`/`contentEditable`/`on*` props, forbidden class prefixes (such as `.g-`), allowed theme roots (such as `.g-root_theme_dark`), color literal kinds, per-app restricted entry points, and one accessibility-exception path
+- **THEN** schema validation accepts the policy and exposes every field (including `.g-root_theme_dark` allowlisting) to the corresponding compliance rules
 
 ### Requirement: Fail-closed handling of unknown fields, unsupported selectors, and unanalysable input
 The policy loader and rule engine SHALL fail closed with an explicit error on any unknown policy field, unsupported attribute selector syntax, or unanalysable input construct rather than silently passing.

@@ -27,7 +27,7 @@ Publish `@pixelinfinito/gravity-ui-compliance-truecanvas` declaring `"truecanvas
 Configure `truecanvas.config.json#libraries` to point at `policy.designSystem.package` rather than direct `@gravity-ui/*` kits. Ship `<GravityCanvasProvider>` observing `document.documentElement[data-theme]` (Next.js root layout or Vite per-frame wrapper per ADR `0006`) alongside a policy-compliant starter `.canvas.tsx` and concise prototyping guide.
 
 ### 3. Production Build Isolation
-Verify via a production build check (`next build` / `vite build`) that `truecanvas`, generated `routeDir` modules, `canvas/**/*.canvas.tsx`, and the optional dev-only frame overlay are absent from production build output.
+Generate `routeDir` beforehand (simulating an active local Truecanvas session on disk) and verify via a production build audit (`next build` / `vite build`) that both the production route manifest and emitted bundles contain zero `truecanvas` runtime modules, generated `routeDir` routes/modules, `canvas/**/*.canvas.tsx` modules, or dev-only frame overlay code.
 
 ### 4. Pure-AST Live Feedback (`truecanvas-live-watch`)
 Run the Phase 1 policy-driven pure-AST check inside `gravity-ui-lint watch` within `< 200 ms` per save on `canvas/**/*.canvas.tsx` and linked pages, printing concise rule IDs and design-system replacement exports.
