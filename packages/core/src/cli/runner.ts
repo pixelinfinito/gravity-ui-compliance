@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ESLint } from 'eslint';
 import picomatch from 'picomatch';
 import stylelint from 'stylelint';
+import ts from 'typescript';
 import { checkDependencyPolicy } from '../checks/dependencies.js';
 import { checkUntrackedRouteDir } from '../checks/truecanvas.js';
 import { runTypecheckGate } from '../checks/typecheck.js';
@@ -14,6 +15,7 @@ import {
 } from '../eslint/index.js';
 import {
   loadPolicyFile,
+  loadPolicyFromString,
   NormalizedPolicy,
   resolvePolicyPath,
 } from '../policy/index.js';
@@ -44,8 +46,10 @@ export interface RunCheckResult {
 }
 
 const JS_TS_EXT_RE = /\.[cm]?[jt]sx?$/;
+const TS_EXT_RE = /\.[cm]?tsx?$/;
 const STYLE_EXT_RE = /\.(?:css|scss|sass|less)$/;
 const REPLACEMENT_MSG_RE = /Use "([^"]+)" from "([^"]+)" instead\./;
+const GIT_MAX_BUFFER = 128 * 1024 * 1024;
 
 function extractReplacementFromMessage(message: string): ViolationReplacement | null {
   const m = REPLACEMENT_MSG_RE.exec(message);
@@ -58,28 +62,43 @@ function extractReplacementFromMessage(message: string): ViolationReplacement | 
   return null;
 }
 
-function runGitNullList(cwd: string, args: string[]): string[] {
+function runGitNullListStrict(cwd: string, args: string[]): string[] {
+  let out: string;
   try {
-    const out = execFileSync('git', args, {
+    out = execFileSync('git', args, {
       cwd,
       encoding: 'utf8',
+      maxBuffer: GIT_MAX_BUFFER,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    return out
-      .split('\0')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s) => s.replace(/\\/g, '/'));
-  } catch {
-    return [];
+  } catch (err) {
+    throw new Error(`Git command "git ${args.join(' ')}" failed in "${cwd}": ${(err as Error).message}`);
+  }
+  // Preserve exact literal Git paths (no trim, no backslash rewriting)
+  return out.split('\0').filter((entry) => entry.length > 0);
+}
+
+function readStagedBlobStrict(gitRoot: string, gitRelPath: string): string {
+  try {
+    return execFileSync('git', ['show', `:${gitRelPath}`], {
+      cwd: gitRoot,
+      encoding: 'utf8',
+      maxBuffer: GIT_MAX_BUFFER,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (err) {
+    throw new Error(
+      `Failed to read staged Git index blob for "${gitRelPath}": ${(err as Error).message}`,
+    );
   }
 }
 
-function readStagedBlob(cwd: string, relPosixPath: string): string | null {
+function tryReadStagedBlob(gitRoot: string, gitRelPath: string): string | null {
   try {
-    return execFileSync('git', ['show', `:${relPosixPath}`], {
-      cwd,
+    return execFileSync('git', ['show', `:${gitRelPath}`], {
+      cwd: gitRoot,
       encoding: 'utf8',
+      maxBuffer: GIT_MAX_BUFFER,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch {
@@ -87,25 +106,56 @@ function readStagedBlob(cwd: string, relPosixPath: string): string | null {
   }
 }
 
-function resolveGitRoot(cwd: string): string {
+function resolveGitRootStrict(cwd: string): string {
   try {
-    return execFileSync('git', ['rev-parse', '--show-toplevel'], {
+    const out = execFileSync('git', ['rev-parse', '--show-toplevel'], {
       cwd,
       encoding: 'utf8',
+      maxBuffer: GIT_MAX_BUFFER,
       stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
-  } catch {
-    return cwd;
+    });
+    return out.replace(/\r?\n$/, '');
+  } catch (err) {
+    throw new Error(
+      `Failed to resolve Git repository root from "${cwd}" (required for --staged / --changed): ${(err as Error).message}`,
+    );
   }
+}
+
+function loadPolicyForMode(
+  absCwd: string,
+  resolvedPolicyPath: string,
+  mode: CheckMode,
+): { policy: NormalizedPolicy; gitRoot: string | null } {
+  if (mode === 'staged') {
+    const gitRoot = resolveGitRootStrict(absCwd);
+    const relFromGitRoot = path.relative(gitRoot, resolvedPolicyPath).replace(/\\/g, '/');
+    if (!relFromGitRoot.startsWith('../') && relFromGitRoot !== '..') {
+      const stagedPolicyText = tryReadStagedBlob(gitRoot, relFromGitRoot);
+      if (stagedPolicyText !== null) {
+        return {
+          policy: loadPolicyFromString(stagedPolicyText, `:${relFromGitRoot}`).policy,
+          gitRoot,
+        };
+      }
+    }
+    return { policy: loadPolicyFile(resolvedPolicyPath).policy, gitRoot };
+  }
+
+  return {
+    policy: loadPolicyFile(resolvedPolicyPath).policy,
+    gitRoot: mode === 'changed' ? resolveGitRootStrict(absCwd) : null,
+  };
 }
 
 function collectCandidateFiles(
   absCwd: string,
   policy: NormalizedPolicy,
   mode: CheckMode,
+  gitRoot: string | null,
 ): {
   files: Array<{ rel: string; abs: string; stagedContent?: string }>;
-  manifestOverrides: Map<string, string>;
+  stagedManifests?: Map<string, string>;
 } {
   const isIncluded = picomatch(policy.sources.include, { dot: true });
   const excludePatterns = [...policy.sources.exclude];
@@ -115,76 +165,112 @@ function collectCandidateFiles(
   const isExcluded =
     excludePatterns.length > 0 ? picomatch(excludePatterns, { dot: true }) : () => false;
 
-  const manifestOverrides = new Map<string, string>();
-
   if (mode === 'staged') {
-    const gitRoot = resolveGitRoot(absCwd);
-    const stagedGitPaths = runGitNullList(absCwd, [
+    const resolvedGitRoot = gitRoot ?? resolveGitRootStrict(absCwd);
+    const stagedGitPaths = runGitNullListStrict(resolvedGitRoot, [
       'diff',
       '--cached',
       '--name-only',
       '--diff-filter=ACMR',
       '-z',
     ]);
+
     const files: Array<{ rel: string; abs: string; stagedContent?: string }> = [];
     for (const gitRel of stagedGitPaths) {
-      const abs = path.resolve(gitRoot, gitRel);
+      const abs = path.resolve(resolvedGitRoot, gitRel);
       const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
-      if (rel.startsWith('../')) continue;
-      const content = readStagedBlob(gitRoot, gitRel);
-      if (content === null) continue;
-      if (path.posix.basename(rel) === 'package.json') {
-        manifestOverrides.set(rel, content);
-      }
+      if (rel.startsWith('../') || rel === '..') continue;
+      // Filter for relevant sources BEFORE reading blobs
       if (isIncluded(rel) && !isExcluded(rel)) {
+        const content = readStagedBlobStrict(resolvedGitRoot, gitRel);
         files.push({ rel, abs, stagedContent: content });
       }
     }
-    return { files: files.sort((a, b) => a.rel.localeCompare(b.rel)), manifestOverrides };
+
+    // Enumerate ALL indexed package.json manifests strictly from the Git index (never working tree)
+    const stagedManifests = new Map<string, string>();
+    const allIndexedPaths = runGitNullListStrict(resolvedGitRoot, ['ls-files', '-z']);
+    for (const gitRel of allIndexedPaths) {
+      if (path.posix.basename(gitRel) !== 'package.json') continue;
+      const abs = path.resolve(resolvedGitRoot, gitRel);
+      const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
+      if (rel.startsWith('../') || rel === '..') continue;
+      stagedManifests.set(rel, readStagedBlobStrict(resolvedGitRoot, gitRel));
+    }
+
+    return {
+      files: files.sort((a, b) => a.rel.localeCompare(b.rel)),
+      stagedManifests,
+    };
   }
 
   if (mode === 'changed') {
-    const gitRoot = resolveGitRoot(absCwd);
-    const unstaged = runGitNullList(absCwd, ['diff', '--name-only', '--diff-filter=ACMR', '-z']);
-    const staged = runGitNullList(absCwd, [
+    const resolvedGitRoot = gitRoot ?? resolveGitRootStrict(absCwd);
+    const unstaged = runGitNullListStrict(resolvedGitRoot, [
+      'diff',
+      '--name-only',
+      '--diff-filter=ACMR',
+      '-z',
+    ]);
+    const staged = runGitNullListStrict(resolvedGitRoot, [
       'diff',
       '--cached',
       '--name-only',
       '--diff-filter=ACMR',
       '-z',
     ]);
-    const untracked = runGitNullList(absCwd, ['ls-files', '--others', '--exclude-standard', '-z']);
+    // Run at gitRoot (and pass --full-name) so untracked paths are ALWAYS relative to gitRoot
+    const untracked = runGitNullListStrict(resolvedGitRoot, [
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '--full-name',
+      '-z',
+    ]);
     const uniqueGitPaths = [...new Set([...unstaged, ...staged, ...untracked])].sort();
     const files: Array<{ rel: string; abs: string }> = [];
     for (const gitRel of uniqueGitPaths) {
-      const abs = path.resolve(gitRoot, gitRel);
+      const abs = path.resolve(resolvedGitRoot, gitRel);
       if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
       const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
-      if (rel.startsWith('../')) continue;
+      if (rel.startsWith('../') || rel === '..') continue;
       if (isIncluded(rel) && !isExcluded(rel)) {
         files.push({ rel, abs });
       }
     }
-    return { files: files.sort((a, b) => a.rel.localeCompare(b.rel)), manifestOverrides };
+    return { files: files.sort((a, b) => a.rel.localeCompare(b.rel)) };
   }
 
-  // mode === 'all'
-  const allOnDisk = walkFilesSorted(
-    absCwd,
-    (fullPath) => {
-      const rel = path.relative(absCwd, fullPath).replace(/\\/g, '/');
-      if (rel.startsWith('dist/') || rel.includes('/dist/')) return false;
-      return isIncluded(rel) && !isExcluded(rel);
-    },
-    5000,
-  );
+  // mode === 'all': follow policy.sources.include and policy.sources.exclude consistently with no file cap
+  const allOnDisk = walkFilesSorted(absCwd, (fullPath) => {
+    const rel = path.relative(absCwd, fullPath).replace(/\\/g, '/');
+    return isIncluded(rel) && !isExcluded(rel);
+  });
   const files = allOnDisk
     .map((abs) => ({
       rel: path.relative(absCwd, abs).replace(/\\/g, '/'),
       abs,
     }))
     .sort((a, b) => a.rel.localeCompare(b.rel));
-  return { files, manifestOverrides };
+  return { files };
+}
+
+function getTsProjectFileSet(absCwd: string): Set<string> | null {
+  const tsconfigPath = path.join(absCwd, 'tsconfig.json');
+  if (!fs.existsSync(tsconfigPath)) return null;
+  const configFile = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
+  if (configFile.error) return null;
+  const parsed = ts.parseJsonConfigFileContent(
+    configFile.config,
+    ts.sys,
+    absCwd,
+    { noEmit: true },
+    tsconfigPath,
+  );
+  if (parsed.errors.some((e) => e.category === ts.DiagnosticCategory.Error)) {
+    return null;
+  }
+  return new Set(parsed.fileNames.map((f) => path.resolve(f)));
 }
 
 function sortAndDedupeViolations(violations: ComplianceViolation[]): ComplianceViolation[] {
@@ -212,51 +298,71 @@ function sortAndDedupeViolations(violations: ComplianceViolation[]): ComplianceV
 
 export async function runComplianceCheck(options: RunCheckOptions): Promise<RunCheckResult> {
   const absCwd = path.resolve(options.cwd);
-  const resolvedPolicyPath = resolvePolicyPath(absCwd, options.policyPath);
-  const { policy } = loadPolicyFile(resolvedPolicyPath);
-  const { registry } = loadRegistry(absCwd, policy);
   const mode: CheckMode = options.mode ?? 'all';
+  const resolvedPolicyPath = resolvePolicyPath(absCwd, options.policyPath);
+  const { policy, gitRoot } = loadPolicyForMode(absCwd, resolvedPolicyPath, mode);
+  const { registry } = loadRegistry(absCwd, policy);
 
-  const { files, manifestOverrides } = collectCandidateFiles(absCwd, policy, mode);
+  const { files, stagedManifests } = collectCandidateFiles(absCwd, policy, mode, gitRoot);
   const jsFiles = files.filter((f) => JS_TS_EXT_RE.test(f.rel));
   const styleFiles = files.filter((f) => STYLE_EXT_RE.test(f.rel));
 
   const violations: ComplianceViolation[] = [];
+  const shouldTypecheck = options.typecheck ?? mode === 'all';
 
-  // 1. ESLint gate
+  // 1. ESLint gate (enable type-aware rules for in-project TS files during full type-checked runs)
   if (jsFiles.length > 0) {
-    const eslintConfig = createEslintConfig({
-      policy,
-      registry,
-      cwd: absCwd,
-      typeChecked: false,
-    });
-    const eslint = new ESLint({
-      cwd: absCwd,
-      overrideConfigFile: true,
-      overrideConfig: eslintConfig,
-    });
+    const tsProjectFiles =
+      shouldTypecheck && mode !== 'staged' ? getTsProjectFileSet(absCwd) : null;
 
-    for (const file of jsFiles) {
-      const code =
-        file.stagedContent !== undefined
-          ? file.stagedContent
-          : fs.readFileSync(file.abs, 'utf8');
-      const results = await eslint.lintText(code, { filePath: file.abs });
-      for (const res of results) {
-        for (const msg of res.messages) {
-          violations.push({
-            ruleId: msg.ruleId ?? 'eslint/syntax',
-            file: file.rel,
-            line: msg.line ?? 1,
-            column: msg.column ?? 1,
-            message: msg.message,
-            severity: msg.severity === 1 ? 'warning' : 'error',
-            replacement: extractReplacementFromMessage(msg.message),
-          });
+    const typeCheckedJsFiles = tsProjectFiles
+      ? jsFiles.filter((f) => TS_EXT_RE.test(f.rel) && tsProjectFiles.has(path.resolve(f.abs)))
+      : [];
+    const plainJsFiles = tsProjectFiles
+      ? jsFiles.filter((f) => !(TS_EXT_RE.test(f.rel) && tsProjectFiles.has(path.resolve(f.abs))))
+      : jsFiles;
+
+    const runEslintBatch = async (
+      batch: typeof jsFiles,
+      typeChecked: boolean,
+    ): Promise<void> => {
+      if (batch.length === 0) return;
+      const eslintConfig = createEslintConfig({
+        policy,
+        registry,
+        cwd: absCwd,
+        typeChecked,
+      });
+      const eslint = new ESLint({
+        cwd: absCwd,
+        overrideConfigFile: true,
+        overrideConfig: eslintConfig,
+      });
+
+      for (const file of batch) {
+        const code =
+          file.stagedContent !== undefined
+            ? file.stagedContent
+            : fs.readFileSync(file.abs, 'utf8');
+        const results = await eslint.lintText(code, { filePath: file.abs });
+        for (const res of results) {
+          for (const msg of res.messages) {
+            violations.push({
+              ruleId: msg.ruleId ?? 'eslint/syntax',
+              file: file.rel,
+              line: msg.line ?? 1,
+              column: msg.column ?? 1,
+              message: msg.message,
+              severity: msg.severity === 1 ? 'warning' : 'error',
+              replacement: extractReplacementFromMessage(msg.message),
+            });
+          }
         }
       }
-    }
+    };
+
+    await runEslintBatch(typeCheckedJsFiles, true);
+    await runEslintBatch(plainJsFiles, false);
   }
 
   // 2. Stylelint gate (ignoreDisables: true so raw stylelint-disable cannot silence errors)
@@ -295,13 +401,17 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
   }
 
   // 3. Dependency allowlist, version pin, and deniedLibraries check
-  violations.push(...checkDependencyPolicy(absCwd, policy, { manifestOverrides }));
+  violations.push(
+    ...checkDependencyPolicy(absCwd, policy, {
+      stagedManifests,
+      checkInstalledNodeModules: mode !== 'staged',
+    }),
+  );
 
   // 4. Untracked Truecanvas routeDir check
   violations.push(...checkUntrackedRouteDir(absCwd, policy));
 
-  // 5. TypeScript tsc --noEmit gate (full check unless disabled; skipped in --staged fast path)
-  const shouldTypecheck = options.typecheck ?? mode === 'all';
+  // 5. TypeScript tsc --noEmit gate
   if (shouldTypecheck) {
     violations.push(...runTypecheckGate(absCwd));
   }

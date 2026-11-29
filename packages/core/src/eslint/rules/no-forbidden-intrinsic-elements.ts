@@ -4,6 +4,11 @@ import {
   StaticAttributeLookup,
 } from '../../policy/index.js';
 import {
+  createReactFactoryTracker,
+  extractStaticStringExpression,
+  resolveConstStringBinding,
+} from '../ast-helpers.js';
+import {
   buildMessageWithGuidance,
   formatReplacementMessage,
   getRelativeFilePath,
@@ -16,18 +21,22 @@ type AnyNode = Record<string, any>;
 
 function extractStaticJsxAttrValue(attrNode: AnyNode): StaticAttributeLookup {
   if (!attrNode.value) {
-    return { status: 'present-static', value: true };
+    return { status: 'present-static', value: true, mayBeOverriddenBySpread: false };
   }
   if (attrNode.value.type === 'Literal') {
-    return { status: 'present-static', value: attrNode.value.value };
+    return { status: 'present-static', value: attrNode.value.value, mayBeOverriddenBySpread: false };
   }
   if (attrNode.value.type === 'JSXExpressionContainer') {
     const expr = attrNode.value.expression;
     if (expr.type === 'Literal') {
-      return { status: 'present-static', value: expr.value };
+      return { status: 'present-static', value: expr.value, mayBeOverriddenBySpread: false };
     }
-    if (expr.type === 'TemplateLiteral' && (expr.expressions?.length ?? 0) === 0) {
-      return { status: 'present-static', value: expr.quasis?.[0]?.value?.cooked ?? '' };
+    if (expr.type === 'Identifier' && expr.name === 'undefined') {
+      return { status: 'present-static', value: undefined, mayBeOverriddenBySpread: false };
+    }
+    const str = extractStaticStringExpression(expr);
+    if (str !== null) {
+      return { status: 'present-static', value: str, mayBeOverriddenBySpread: false };
     }
     return { status: 'unanalysable' };
   }
@@ -38,27 +47,16 @@ function extractStaticObjectPropValue(propNode: AnyNode): StaticAttributeLookup 
   const val = propNode.value;
   if (!val) return { status: 'unanalysable' };
   if (val.type === 'Literal') {
-    return { status: 'present-static', value: val.value };
+    return { status: 'present-static', value: val.value, mayBeOverriddenBySpread: false };
   }
-  if (val.type === 'TemplateLiteral' && (val.expressions?.length ?? 0) === 0) {
-    return { status: 'present-static', value: val.quasis?.[0]?.value?.cooked ?? '' };
+  if (val.type === 'Identifier' && val.name === 'undefined') {
+    return { status: 'present-static', value: undefined, mayBeOverriddenBySpread: false };
+  }
+  const str = extractStaticStringExpression(val);
+  if (str !== null) {
+    return { status: 'present-static', value: str, mayBeOverriddenBySpread: false };
   }
   return { status: 'unanalysable' };
-}
-
-function isCreateElementCall(node: AnyNode): boolean {
-  if (node.callee?.type === 'Identifier' && node.callee.name === 'createElement') {
-    return true;
-  }
-  if (
-    node.callee?.type === 'MemberExpression' &&
-    !node.callee.computed &&
-    node.callee.property?.type === 'Identifier' &&
-    node.callee.property.name === 'createElement'
-  ) {
-    return true;
-  }
-  return false;
 }
 
 export const noForbiddenIntrinsicElementsRule: Rule.RuleModule = {
@@ -86,7 +84,7 @@ export const noForbiddenIntrinsicElementsRule: Rule.RuleModule = {
       policy.accessibilityException?.allowedIntrinsicElements ?? [],
     );
 
-    const stringTagBindings = new Map<string, string>();
+    const reactTracker = createReactFactoryTracker();
 
     function checkTag(
       node: AnyNode,
@@ -126,50 +124,65 @@ export const noForbiddenIntrinsicElementsRule: Rule.RuleModule = {
     }
 
     return {
+      ImportDeclaration(node: AnyNode) {
+        reactTracker.onImportDeclaration(node);
+      },
+
       VariableDeclarator(node: AnyNode) {
-        if (
-          node.id?.type === 'Identifier' &&
-          node.init?.type === 'Literal' &&
-          typeof node.init.value === 'string' &&
-          /^[a-z][a-z0-9-]*$/.test(node.init.value)
-        ) {
-          stringTagBindings.set(node.id.name as string, node.init.value as string);
-        }
+        reactTracker.onVariableDeclarator(node);
       },
 
       JSXOpeningElement(node: AnyNode) {
         if (node.name?.type !== 'JSXIdentifier') return;
         const rawName = node.name.name as string;
-        const tagName = /^[a-z]/.test(rawName) ? rawName : stringTagBindings.get(rawName);
+        let tagName: string | null = null;
+        if (/^[a-z]/.test(rawName)) {
+          tagName = rawName;
+        } else {
+          const bound = resolveConstStringBinding(context, node.name, rawName);
+          if (bound && /^[a-z][a-z0-9-]*$/.test(bound)) {
+            tagName = bound;
+          }
+        }
         if (!tagName) return;
 
+        // Track attribute status & spread override precedence in exact source order
         const attrs = new Map<string, StaticAttributeLookup>();
-        let hasOpaqueSpread = false;
+        let seenSpread = false;
 
         for (const attr of node.attributes ?? []) {
           if (attr.type === 'JSXSpreadAttribute') {
-            hasOpaqueSpread = true;
+            seenSpread = true;
+            for (const [k, existing] of attrs.entries()) {
+              if (existing.status === 'present-static') {
+                attrs.set(k, { ...existing, mayBeOverriddenBySpread: true });
+              }
+            }
           } else if (attr.type === 'JSXAttribute' && attr.name?.type === 'JSXIdentifier') {
             attrs.set(attr.name.name as string, extractStaticJsxAttrValue(attr));
           }
         }
 
-        checkTag(node, tagName, hasOpaqueSpread, (attrName) => attrs.get(attrName) ?? { status: 'missing' });
+        checkTag(
+          node,
+          tagName,
+          seenSpread,
+          (attrName) => attrs.get(attrName) ?? { status: 'missing', mayBeSuppliedBySpread: seenSpread },
+        );
       },
 
       CallExpression(node: AnyNode) {
-        if (!isCreateElementCall(node)) return;
+        if (!reactTracker.isReactCreateElementCall(node, context)) return;
         const tagArg = node.arguments?.[0];
         if (!tagArg) return;
 
         let tagName: string | null = null;
-        if (tagArg.type === 'Literal' && typeof tagArg.value === 'string') {
-          tagName = tagArg.value;
-        } else if (tagArg.type === 'TemplateLiteral' && (tagArg.expressions?.length ?? 0) === 0) {
-          tagName = tagArg.quasis?.[0]?.value?.cooked ?? '';
+        const staticTag = extractStaticStringExpression(tagArg);
+        if (staticTag !== null) {
+          tagName = staticTag;
         } else if (tagArg.type === 'Identifier') {
-          const bound = stringTagBindings.get(tagArg.name as string);
-          if (bound) {
+          const bound = resolveConstStringBinding(context, tagArg, tagArg.name as string);
+          if (bound && /^[a-z][a-z0-9-]*$/.test(bound)) {
             tagName = bound;
           } else if (!/^[A-Z]/.test(tagArg.name as string)) {
             context.report({
@@ -181,7 +194,6 @@ export const noForbiddenIntrinsicElementsRule: Rule.RuleModule = {
             return;
           }
         } else if (tagArg.type === 'MemberExpression') {
-          // Allow React component namespace member expressions like UI.Button (PascalCase property)
           if (
             !tagArg.computed &&
             tagArg.property?.type === 'Identifier' &&
@@ -206,12 +218,17 @@ export const noForbiddenIntrinsicElementsRule: Rule.RuleModule = {
 
         const propsArg = node.arguments?.[1];
         const attrs = new Map<string, StaticAttributeLookup>();
-        let hasOpaqueSpread = false;
+        let seenSpread = false;
 
         if (propsArg && propsArg.type === 'ObjectExpression') {
           for (const prop of propsArg.properties ?? []) {
-            if (prop.type === 'SpreadElement') {
-              hasOpaqueSpread = true;
+            if (prop.type === 'SpreadElement' || (prop.type === 'Property' && prop.computed)) {
+              seenSpread = true;
+              for (const [k, existing] of attrs.entries()) {
+                if (existing.status === 'present-static') {
+                  attrs.set(k, { ...existing, mayBeOverriddenBySpread: true });
+                }
+              }
             } else if (prop.type === 'Property' && !prop.computed) {
               const keyName =
                 prop.key?.type === 'Identifier'
@@ -222,8 +239,6 @@ export const noForbiddenIntrinsicElementsRule: Rule.RuleModule = {
               if (keyName) {
                 attrs.set(keyName, extractStaticObjectPropValue(prop));
               }
-            } else if (prop.type === 'Property' && prop.computed) {
-              hasOpaqueSpread = true;
             }
           }
         } else if (
@@ -231,10 +246,15 @@ export const noForbiddenIntrinsicElementsRule: Rule.RuleModule = {
           !(propsArg.type === 'Literal' && propsArg.value === null) &&
           !(propsArg.type === 'Identifier' && propsArg.name === 'undefined')
         ) {
-          hasOpaqueSpread = true;
+          seenSpread = true;
         }
 
-        checkTag(node, tagName, hasOpaqueSpread, (attrName) => attrs.get(attrName) ?? { status: 'missing' });
+        checkTag(
+          node,
+          tagName,
+          seenSpread,
+          (attrName) => attrs.get(attrName) ?? { status: 'missing', mayBeSuppliedBySpread: seenSpread },
+        );
       },
     };
   },

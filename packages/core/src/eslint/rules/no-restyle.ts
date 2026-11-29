@@ -1,25 +1,14 @@
 import type { Rule } from 'eslint';
+import {
+  createReactFactoryTracker,
+  extractStaticStringExpression,
+} from '../ast-helpers.js';
 import { getRelativeFilePath, getRuleSettings, isInsideDesignSystem } from '../context.js';
 
 type AnyNode = Record<string, any>;
 
 function matchesDesignSystemSpecifier(specifier: string, dsPackage: string): boolean {
   return specifier === dsPackage || specifier.startsWith(`${dsPackage}/`);
-}
-
-function isCreateElementCall(node: AnyNode): boolean {
-  if (node.callee?.type === 'Identifier' && node.callee.name === 'createElement') {
-    return true;
-  }
-  if (
-    node.callee?.type === 'MemberExpression' &&
-    !node.callee.computed &&
-    node.callee.property?.type === 'Identifier' &&
-    node.callee.property.name === 'createElement'
-  ) {
-    return true;
-  }
-  return false;
 }
 
 export const noRestyleRule: Rule.RuleModule = {
@@ -43,8 +32,9 @@ export const noRestyleRule: Rule.RuleModule = {
     }
 
     const forbiddenProps = new Set(policy.noRestyle.forbiddenProps);
-    const dsLocalComponents = new Map<string, string>(); // localName -> exportedName
+    const dsLocalComponents = new Map<string, string>();
     const dsNamespaces = new Set<string>();
+    const reactTracker = createReactFactoryTracker();
 
     function resolveDsComponentName(jsxName: AnyNode): string | null {
       if (jsxName?.type === 'JSXIdentifier') {
@@ -63,6 +53,8 @@ export const noRestyleRule: Rule.RuleModule = {
 
     return {
       ImportDeclaration(node: AnyNode) {
+        reactTracker.onImportDeclaration(node);
+
         if (typeof node.source?.value !== 'string') return;
         if (!matchesDesignSystemSpecifier(node.source.value, policy.designSystem.package)) return;
 
@@ -75,6 +67,10 @@ export const noRestyleRule: Rule.RuleModule = {
             dsNamespaces.add(spec.local.name as string);
           }
         }
+      },
+
+      VariableDeclarator(node: AnyNode) {
+        reactTracker.onVariableDeclarator(node);
       },
 
       JSXOpeningElement(node: AnyNode) {
@@ -102,7 +98,7 @@ export const noRestyleRule: Rule.RuleModule = {
       },
 
       CallExpression(node: AnyNode) {
-        if (!isCreateElementCall(node)) return;
+        if (!reactTracker.isReactCreateElementCall(node, context)) return;
         const compArg = node.arguments?.[0];
         let compName: string | null = null;
         if (compArg?.type === 'Identifier') {
@@ -119,7 +115,17 @@ export const noRestyleRule: Rule.RuleModule = {
         if (!compName) return;
 
         const propsArg = node.arguments?.[1];
-        if (!propsArg || propsArg.type !== 'ObjectExpression') return;
+        if (!propsArg) return;
+        if (propsArg.type === 'Literal' && propsArg.value === null) return;
+        if (propsArg.type === 'Identifier' && propsArg.name === 'undefined') return;
+
+        if (propsArg.type !== 'ObjectExpression') {
+          context.report({
+            node: propsArg as any,
+            message: `Unanalysable props object on design-system component <${compName}> bypasses no-restyle enforcement.`,
+          });
+          return;
+        }
 
         for (const prop of propsArg.properties ?? []) {
           if (prop.type === 'SpreadElement') {
@@ -127,6 +133,21 @@ export const noRestyleRule: Rule.RuleModule = {
               node: prop as any,
               message: `Unanalysable spread props on design-system component <${compName}> bypass no-restyle enforcement.`,
             });
+            continue;
+          }
+          if (prop.type === 'Property' && prop.computed) {
+            const staticKey = extractStaticStringExpression(prop.key);
+            if (staticKey === null) {
+              context.report({
+                node: prop as any,
+                message: `Unanalysable computed property key on design-system component <${compName}> bypasses no-restyle enforcement.`,
+              });
+            } else if (forbiddenProps.has(staticKey)) {
+              context.report({
+                node: prop as any,
+                message: `Restyling design-system component <${compName}> via "${staticKey}" is forbidden. Expose a supported variant or prop in "${policy.designSystem.package}" instead.`,
+              });
+            }
             continue;
           }
           if (prop.type === 'Property' && !prop.computed) {

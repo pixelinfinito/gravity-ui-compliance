@@ -4,7 +4,7 @@ import path from 'node:path';
 import { hashPolicy, NormalizedPolicy } from '../policy/index.js';
 import { walkFilesSorted } from './css-extractor.js';
 import { extractDesignSystemMetadata } from './design-system-extractor.js';
-import { extractGravityPackage } from './gravity-extractor.js';
+import { extractGravityPackage, resolvePackageDir } from './gravity-extractor.js';
 import {
   ComplianceRegistry,
   GravityPackageMetadata,
@@ -17,21 +17,34 @@ import {
 export * from './types.js';
 export { classifyCssVariables, extractPackageCssMetadata } from './css-extractor.js';
 
-const LOCKFILE_CANDIDATES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'package.json'];
+const REAL_LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'];
 
 function sha256Buffer(buf: Buffer | string): string {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+/**
+ * Searches ancestors for a real lockfile (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`)
+ * before falling back to the nearest `package.json`, so workspace packages inside a monorepo
+ * track the shared parent lockfile instead of being shadowed by their own `package.json`.
+ */
 export function resolveLockfile(workspaceRoot: string): {
   path: string;
   name: string;
   hash: string;
 } {
+  const dirs: string[] = [];
   let cur = path.resolve(workspaceRoot);
-  for (let i = 0; i < 6; i++) {
-    for (const candidate of LOCKFILE_CANDIDATES) {
-      const full = path.join(cur, candidate);
+  for (let i = 0; i < 10; i++) {
+    dirs.push(cur);
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+
+  for (const dir of dirs) {
+    for (const candidate of REAL_LOCKFILES) {
+      const full = path.join(dir, candidate);
       if (fs.existsSync(full) && fs.statSync(full).isFile()) {
         return {
           path: full,
@@ -40,10 +53,19 @@ export function resolveLockfile(workspaceRoot: string): {
         };
       }
     }
-    const parent = path.dirname(cur);
-    if (parent === cur) break;
-    cur = parent;
   }
+
+  for (const dir of dirs) {
+    const pkgPath = path.join(dir, 'package.json');
+    if (fs.existsSync(pkgPath) && fs.statSync(pkgPath).isFile()) {
+      return {
+        path: pkgPath,
+        name: 'package.json',
+        hash: sha256Buffer(fs.readFileSync(pkgPath)),
+      };
+    }
+  }
+
   return {
     path: path.resolve(workspaceRoot, 'package.json'),
     name: 'none',
@@ -51,25 +73,23 @@ export function resolveLockfile(workspaceRoot: string): {
   };
 }
 
+/**
+ * Hashes ALL source, declaration, built-entry, and manifest files under the design-system package
+ * (including `dist/` declarations/JS when present, with zero file-count truncation).
+ */
 export function computeDesignSystemHash(workspaceRoot: string, dsRelativePath: string): string {
   const dsDir = path.resolve(workspaceRoot, dsRelativePath);
   if (!fs.existsSync(dsDir)) {
     return sha256Buffer(`missing:${dsRelativePath}`);
   }
-  const files = walkFilesSorted(
-    dsDir,
-    (fullPath, name) => {
-      if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(name)) return false;
-      if (fullPath.includes(`${path.sep}dist${path.sep}`) || fullPath.includes(`${path.sep}__tests__${path.sep}`)) {
-        return false;
-      }
-      return (
-        name === 'package.json' ||
-        /\.(ts|tsx|d\.ts|mts|cts|js|mjs|cjs)$/.test(name)
-      );
-    },
-    1000,
-  );
+  const files = walkFilesSorted(dsDir, (fullPath, name) => {
+    if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(name)) return false;
+    if (fullPath.includes(`${path.sep}__tests__${path.sep}`)) return false;
+    return (
+      name === 'package.json' ||
+      /\.(ts|tsx|d\.ts|d\.mts|d\.cts|mts|cts|js|mjs|cjs)$/.test(name)
+    );
+  });
 
   const hash = crypto.createHash('sha256');
   for (const file of files) {
@@ -82,14 +102,41 @@ export function computeDesignSystemHash(workspaceRoot: string, dsRelativePath: s
   return hash.digest('hex');
 }
 
+/**
+ * Hashes the resolved presence, location, and version of every allowlisted Gravity package
+ * so installing/removing packages without modifying the lockfile invalidates stale cache entries.
+ */
+export function computeInstalledStateHash(
+  workspaceRoot: string,
+  policy: NormalizedPolicy,
+): string {
+  const hash = crypto.createHash('sha256');
+  for (const pkgName of Object.keys(policy.gravityAllowlist).sort()) {
+    const pkgDir = resolvePackageDir(workspaceRoot, policy.designSystem.path, pkgName);
+    hash.update(pkgName);
+    hash.update('\0');
+    if (!pkgDir) {
+      hash.update('missing');
+    } else {
+      const pkgJsonPath = path.join(pkgDir, 'package.json');
+      hash.update(pkgDir);
+      hash.update('\0');
+      hash.update(fs.readFileSync(pkgJsonPath));
+    }
+    hash.update('\0');
+  }
+  return hash.digest('hex');
+}
+
 export function computeRegistryCacheKey(inputs: {
   lockfileName: string;
   lockfileHash: string;
   policyHash: string;
   designSystemHash: string;
+  installedStateHash: string;
 }): string {
   return sha256Buffer(
-    `${REGISTRY_EXTRACTOR_VERSION}:${inputs.lockfileName}:${inputs.lockfileHash}:${inputs.policyHash}:${inputs.designSystemHash}`,
+    `${REGISTRY_EXTRACTOR_VERSION}:${inputs.lockfileName}:${inputs.lockfileHash}:${inputs.policyHash}:${inputs.designSystemHash}:${inputs.installedStateHash}`,
   ).slice(0, 20);
 }
 
@@ -102,11 +149,13 @@ export function loadRegistry(
   const lock = resolveLockfile(absRoot);
   const policyHash = hashPolicy(policy);
   const designSystemHash = computeDesignSystemHash(absRoot, policy.designSystem.path);
+  const installedStateHash = computeInstalledStateHash(absRoot, policy);
   const cacheKey = computeRegistryCacheKey({
     lockfileName: lock.name,
     lockfileHash: lock.hash,
     policyHash,
     designSystemHash,
+    installedStateHash,
   });
 
   const cacheDir = path.join(absRoot, 'node_modules', '.cache', 'gravity-ui-compliance');
@@ -118,7 +167,8 @@ export function loadRegistry(
       if (
         cached.schemaVersion === REGISTRY_SCHEMA_VERSION &&
         cached.extractorVersion === REGISTRY_EXTRACTOR_VERSION &&
-        cached.cacheKey === cacheKey
+        cached.cacheKey === cacheKey &&
+        cached.installedStateHash === installedStateHash
       ) {
         return { cacheHit: true, cachePath, cacheKey, registry: cached };
       }
@@ -166,6 +216,7 @@ export function loadRegistry(
     lockfileHash: lock.hash,
     policyHash,
     designSystemHash,
+    installedStateHash,
     gravityPackages,
     designSystem,
     allDeclaredCssVariables,

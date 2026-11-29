@@ -1,5 +1,9 @@
 import type { Rule } from 'eslint';
 import {
+  collectStaticStringFragments,
+  extractStaticStringExpression,
+} from '../ast-helpers.js';
+import {
   buildMessageWithGuidance,
   formatReplacementMessage,
   getPackageNameFromSpecifier,
@@ -9,20 +13,6 @@ import {
 } from '../context.js';
 
 type AnyNode = Record<string, any>;
-
-function inspectDynamicSpecifier(node: AnyNode, context: Rule.RuleContext): void {
-  if (!node) return;
-  if (node.type === 'TemplateLiteral') {
-    const rawText = (node.quasis ?? []).map((q: AnyNode) => q.value?.raw ?? '').join('');
-    if (rawText.includes('@gravity-ui/')) {
-      context.report({
-        node: node as any,
-        message:
-          'Unanalysable dynamic import/require referencing "@gravity-ui/*". Static, policy-compliant imports from the design-system package are required.',
-      });
-    }
-  }
-}
 
 export const noDirectGravityImportRule: Rule.RuleModule = {
   meta: {
@@ -97,6 +87,35 @@ export const noDirectGravityImportRule: Rule.RuleModule = {
       }
     }
 
+    function checkDynamicOrStaticExpression(reportNode: AnyNode, exprNode: AnyNode): void {
+      const staticSpec = extractStaticStringExpression(exprNode);
+      if (staticSpec !== null) {
+        checkSpecifier(reportNode, staticSpec);
+        return;
+      }
+
+      const fragments = collectStaticStringFragments(exprNode);
+      const joined = fragments.join('');
+      if (joined.includes('@gravity-ui/')) {
+        context.report({
+          node: exprNode as any,
+          message:
+            'Unanalysable dynamic import/require referencing "@gravity-ui/*". Static, policy-compliant imports from the design-system package are required.',
+        });
+        return;
+      }
+
+      for (const deniedPkg of deniedMap.keys()) {
+        if (fragments.some((f) => f === deniedPkg || f.startsWith(`${deniedPkg}/`))) {
+          context.report({
+            node: exprNode as any,
+            message: `Unanalysable dynamic import/require referencing blocked package "${deniedPkg}". Use "${policy.designSystem.package}" instead.`,
+          });
+          return;
+        }
+      }
+    }
+
     return {
       ImportDeclaration(node: AnyNode) {
         if (typeof node.source?.value !== 'string') return;
@@ -110,6 +129,15 @@ export const noDirectGravityImportRule: Rule.RuleModule = {
           }
         }
         checkSpecifier(node, spec, names);
+      },
+
+      TSImportEqualsDeclaration(node: AnyNode) {
+        if (
+          node.moduleReference?.type === 'TSExternalModuleReference' &&
+          node.moduleReference.expression
+        ) {
+          checkDynamicOrStaticExpression(node, node.moduleReference.expression);
+        }
       },
 
       ExportNamedDeclaration(node: AnyNode) {
@@ -126,10 +154,8 @@ export const noDirectGravityImportRule: Rule.RuleModule = {
       },
 
       ImportExpression(node: AnyNode) {
-        if (node.source?.type === 'Literal' && typeof node.source.value === 'string') {
-          checkSpecifier(node, node.source.value as string);
-        } else {
-          inspectDynamicSpecifier(node.source, context);
+        if (node.source) {
+          checkDynamicOrStaticExpression(node, node.source);
         }
       },
 
@@ -137,11 +163,7 @@ export const noDirectGravityImportRule: Rule.RuleModule = {
         if (node.callee?.type !== 'Identifier' || node.callee.name !== 'require') return;
         const arg = node.arguments?.[0];
         if (!arg) return;
-        if (arg.type === 'Literal' && typeof arg.value === 'string') {
-          checkSpecifier(node, arg.value as string);
-        } else {
-          inspectDynamicSpecifier(arg, context);
-        }
+        checkDynamicOrStaticExpression(node, arg);
       },
     };
   },

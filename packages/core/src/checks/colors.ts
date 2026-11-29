@@ -48,6 +48,72 @@ const COLOR_FN_KINDS = new Set<ColorLiteralKind>([
   'oklch',
 ]);
 
+function normalizeCssPropertyName(prop: string): string {
+  if (prop.startsWith('--')) return prop.toLowerCase();
+  return prop.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`).toLowerCase();
+}
+
+const NON_COLOR_PROPERTIES = new Set<string>([
+  'animation',
+  'animation-name',
+  'font',
+  'font-family',
+  'grid-area',
+  'grid-template',
+  'grid-template-areas',
+  'grid-column',
+  'grid-row',
+  'counter-reset',
+  'counter-increment',
+  'counter-set',
+  'content',
+  'list-style-type',
+  'will-change',
+  'transition',
+  'transition-property',
+  'view-transition-name',
+  'container-name',
+  'anchor-name',
+]);
+
+function propertyAcceptsNamedColor(propertyName?: string): boolean {
+  if (!propertyName) return true;
+  const norm = normalizeCssPropertyName(propertyName);
+  if (NON_COLOR_PROPERTIES.has(norm)) return false;
+  if (norm.startsWith('--')) {
+    return /(?:color|bg|background|border|outline|fill|stroke|shadow|tint|shade|accent)/.test(norm);
+  }
+  return (
+    norm === 'color' ||
+    norm === 'background' ||
+    norm === 'background-color' ||
+    norm === 'background-image' ||
+    norm === 'fill' ||
+    norm === 'stroke' ||
+    norm === 'outline' ||
+    norm === 'outline-color' ||
+    norm === 'box-shadow' ||
+    norm === 'text-shadow' ||
+    norm === 'border' ||
+    norm === 'border-top' ||
+    norm === 'border-right' ||
+    norm === 'border-bottom' ||
+    norm === 'border-left' ||
+    norm === 'border-inline' ||
+    norm === 'border-inline-start' ||
+    norm === 'border-inline-end' ||
+    norm === 'border-block' ||
+    norm === 'border-block-start' ||
+    norm === 'border-block-end' ||
+    norm.endsWith('-color') ||
+    norm === 'column-rule' ||
+    norm === 'text-decoration' ||
+    norm === 'text-emphasis' ||
+    norm === 'filter' ||
+    norm === 'backdrop-filter'
+  );
+}
+
 export interface DetectedColorLiteral {
   kind: ColorLiteralKind;
   value: string;
@@ -56,16 +122,18 @@ export interface DetectedColorLiteral {
 export function detectForbiddenColorLiterals(
   cssValue: string,
   forbiddenKinds: readonly ColorLiteralKind[],
+  propertyName?: string,
 ): DetectedColorLiteral[] {
   if (!cssValue || forbiddenKinds.length === 0) return [];
   const enabled = new Set<ColorLiteralKind>(forbiddenKinds);
+  const checkNamed = enabled.has('named') && propertyAcceptsNamedColor(propertyName);
   const parsed = valueParser(cssValue);
   const found: DetectedColorLiteral[] = [];
 
   parsed.walk((node) => {
     if (node.type === 'function') {
       const rawFn = node.value.toLowerCase();
-      if (rawFn === 'url') return false;
+      if (rawFn === 'url' || rawFn === 'var') return false;
       const fnName = rawFn as ColorLiteralKind;
       if (COLOR_FN_KINDS.has(fnName) && enabled.has(fnName)) {
         found.push({
@@ -77,7 +145,7 @@ export function detectForbiddenColorLiterals(
     } else if (node.type === 'word') {
       if (enabled.has('hex') && HEX_COLOR_RE.test(node.value)) {
         found.push({ kind: 'hex', value: node.value });
-      } else if (enabled.has('named') && CSS_NAMED_COLORS.has(node.value.toLowerCase())) {
+      } else if (checkNamed && CSS_NAMED_COLORS.has(node.value.toLowerCase())) {
         found.push({ kind: 'named', value: node.value });
       }
     }
@@ -88,7 +156,7 @@ export function detectForbiddenColorLiterals(
 }
 
 export function extractVarReferences(cssValue: string): string[] {
-  if (!cssValue || !cssValue.includes('var(')) return [];
+  if (!cssValue || !/var\s*\(/i.test(cssValue)) return [];
   const parsed = valueParser(cssValue);
   const vars: string[] = [];
 

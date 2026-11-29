@@ -1,5 +1,10 @@
 import type { Rule } from 'eslint';
 import {
+  createReactFactoryTracker,
+  extractStaticStringExpression,
+  resolveConstStringBinding,
+} from '../ast-helpers.js';
+import {
   getRelativeFilePath,
   getRuleSettings,
   isAccessibilityExceptionFile,
@@ -16,21 +21,6 @@ function matchesPropPattern(propName: string, patterns: string[]): boolean {
     } else if (propName === pat) {
       return true;
     }
-  }
-  return false;
-}
-
-function isCreateElementCall(node: AnyNode): boolean {
-  if (node.callee?.type === 'Identifier' && node.callee.name === 'createElement') {
-    return true;
-  }
-  if (
-    node.callee?.type === 'MemberExpression' &&
-    !node.callee.computed &&
-    node.callee.property?.type === 'Identifier' &&
-    node.callee.property.name === 'createElement'
-  ) {
-    return true;
   }
   return false;
 }
@@ -57,6 +47,7 @@ export const noForbiddenIntrinsicPropsRule: Rule.RuleModule = {
 
     const inA11yException = isAccessibilityExceptionFile(relPath, policy);
     const allowedExceptionProps = policy.accessibilityException?.allowedIntrinsicProps ?? [];
+    const reactTracker = createReactFactoryTracker();
 
     function isExempted(propName: string): boolean {
       if (!inA11yException) return false;
@@ -65,10 +56,21 @@ export const noForbiddenIntrinsicPropsRule: Rule.RuleModule = {
     }
 
     return {
+      ImportDeclaration(node: AnyNode) {
+        reactTracker.onImportDeclaration(node);
+      },
+
+      VariableDeclarator(node: AnyNode) {
+        reactTracker.onVariableDeclarator(node);
+      },
+
       JSXOpeningElement(node: AnyNode) {
         if (node.name?.type !== 'JSXIdentifier') return;
-        const tagName = node.name.name as string;
-        if (!/^[a-z]/.test(tagName)) return;
+        const rawName = node.name.name as string;
+        const tagName = /^[a-z]/.test(rawName)
+          ? rawName
+          : resolveConstStringBinding(context, node.name, rawName);
+        if (!tagName || !/^[a-z]/.test(tagName)) return;
 
         for (const attr of node.attributes ?? []) {
           if (attr.type === 'JSXSpreadAttribute') {
@@ -94,11 +96,14 @@ export const noForbiddenIntrinsicPropsRule: Rule.RuleModule = {
       },
 
       CallExpression(node: AnyNode) {
-        if (!isCreateElementCall(node)) return;
+        if (!reactTracker.isReactCreateElementCall(node, context)) return;
         const tagArg = node.arguments?.[0];
-        if (!tagArg || tagArg.type !== 'Literal' || typeof tagArg.value !== 'string') return;
-        const tagName = tagArg.value;
-        if (!/^[a-z]/.test(tagName)) return;
+        if (!tagArg) return;
+        let tagName = extractStaticStringExpression(tagArg);
+        if (tagName === null && tagArg.type === 'Identifier') {
+          tagName = resolveConstStringBinding(context, tagArg, tagArg.name as string);
+        }
+        if (!tagName || !/^[a-z]/.test(tagName)) return;
 
         const propsArg = node.arguments?.[1];
         if (!propsArg) return;
@@ -121,6 +126,26 @@ export const noForbiddenIntrinsicPropsRule: Rule.RuleModule = {
               context.report({
                 node: prop as any,
                 message: `Unanalysable spread props on createElement("${tagName}") bypass forbidden intrinsic prop checks.`,
+              });
+            }
+            continue;
+          }
+          if (prop.type === 'Property' && prop.computed) {
+            const staticKey = extractStaticStringExpression(prop.key);
+            if (staticKey === null) {
+              if (!inA11yException) {
+                context.report({
+                  node: prop as any,
+                  message: `Unanalysable computed property key on createElement("${tagName}") bypasses forbidden intrinsic prop checks.`,
+                });
+              }
+            } else if (
+              matchesPropPattern(staticKey, policy.forbiddenIntrinsicProps) &&
+              !isExempted(staticKey)
+            ) {
+              context.report({
+                node: prop as any,
+                message: `Forbidden intrinsic prop "${staticKey}" on <${tagName}>. Interactive and accessible primitives must come from "${policy.designSystem.package}".`,
               });
             }
             continue;

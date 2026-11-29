@@ -1,26 +1,19 @@
 import type { Rule } from 'eslint';
 import { extractVarReferences } from '../../checks/colors.js';
+import {
+  createReactFactoryTracker,
+  extractStaticStringExpression,
+} from '../ast-helpers.js';
 import { getRuleSettings } from '../context.js';
 
 type AnyNode = Record<string, any>;
-
-function extractStaticString(node: AnyNode | null | undefined): string | null {
-  if (!node) return null;
-  if (node.type === 'Literal' && typeof node.value === 'string') {
-    return node.value;
-  }
-  if (node.type === 'TemplateLiteral' && (node.expressions?.length ?? 0) === 0) {
-    return node.quasis?.[0]?.value?.cooked ?? null;
-  }
-  return null;
-}
 
 export const noUnknownTokensEslintRule: Rule.RuleModule = {
   meta: {
     type: 'problem',
     docs: {
       description:
-        'Flag var(--...) references matching policy-listed Gravity package token prefixes when absent from the extracted registry.',
+        'Flag var(--...) references matching policy-listed Gravity package token prefixes when absent from the extracted registry across JSX and React.createElement inline styles.',
     },
     schema: [{ type: 'object', additionalProperties: true }],
   },
@@ -31,6 +24,7 @@ export const noUnknownTokensEslintRule: Rule.RuleModule = {
 
     const declaredSet = new Set(registry.allDeclaredCssVariables);
     const ownedPrefixes = registry.allOwnedTokenPrefixes;
+    const reactTracker = createReactFactoryTracker();
 
     function checkValue(node: AnyNode, strVal: string): void {
       const refs = extractVarReferences(strVal);
@@ -52,16 +46,45 @@ export const noUnknownTokensEslintRule: Rule.RuleModule = {
       }
     }
 
+    function checkStyleObject(objNode: AnyNode): void {
+      if (objNode?.type !== 'ObjectExpression') return;
+      for (const prop of objNode.properties ?? []) {
+        if (prop.type !== 'Property') continue;
+        const strVal = extractStaticStringExpression(prop.value);
+        if (strVal) checkValue(prop.value, strVal);
+      }
+    }
+
     return {
+      ImportDeclaration(node: AnyNode) {
+        reactTracker.onImportDeclaration(node);
+      },
+
+      VariableDeclarator(node: AnyNode) {
+        reactTracker.onVariableDeclarator(node);
+      },
+
       JSXAttribute(node: AnyNode) {
         if (node.name?.type !== 'JSXIdentifier' || node.name.name !== 'style') return;
         if (node.value?.type !== 'JSXExpressionContainer') return;
-        const expr = node.value.expression;
-        if (expr?.type !== 'ObjectExpression') return;
-        for (const prop of expr.properties ?? []) {
-          if (prop.type !== 'Property') continue;
-          const strVal = extractStaticString(prop.value);
-          if (strVal) checkValue(prop.value, strVal);
+        checkStyleObject(node.value.expression);
+      },
+
+      CallExpression(node: AnyNode) {
+        if (!reactTracker.isReactCreateElementCall(node, context)) return;
+        const propsArg = node.arguments?.[1];
+        if (!propsArg || propsArg.type !== 'ObjectExpression') return;
+        for (const prop of propsArg.properties ?? []) {
+          if (prop.type !== 'Property' || prop.computed) continue;
+          const keyName =
+            prop.key?.type === 'Identifier'
+              ? (prop.key.name as string)
+              : prop.key?.type === 'Literal'
+                ? String(prop.key.value)
+                : null;
+          if (keyName === 'style') {
+            checkStyleObject(prop.value);
+          }
         }
       },
     };

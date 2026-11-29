@@ -30,6 +30,13 @@ export interface FooterInput {
   commandHint: string;
 }
 
+export function shellQuote(arg: string): string {
+  if (/^[A-Za-z0-9_./:@=-]+$/.test(arg)) {
+    return arg;
+  }
+  return `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
 /**
  * Formats the compact three-line stderr summary footer required for the Truecanvas Git panel
  * (which surfaces only the final three lines of stderr).
@@ -87,9 +94,11 @@ interface ParsedArgs {
   mode: CheckMode;
   format: 'human' | 'json';
   cwd: string;
+  cwdExplicit?: string;
   typecheck?: boolean;
   help: boolean;
   version: boolean;
+  parseError?: string;
 }
 
 function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
@@ -105,9 +114,11 @@ function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
   let mode: CheckMode = 'all';
   let format: 'human' | 'json' = 'human';
   let cwd = defaultCwd;
+  let cwdExplicit: string | undefined;
   let typecheck: boolean | undefined;
   let help = false;
   let version = false;
+  let parseError: string | undefined;
   const restArgs: string[] = [];
 
   for (; idx < argv.length; idx++) {
@@ -124,26 +135,81 @@ function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
       typecheck = false;
     } else if (arg === '--typecheck') {
       typecheck = true;
-    } else if (arg === '--policy' && argv[idx + 1]) {
-      policyPath = argv[++idx]!;
+    } else if (arg === '--policy') {
+      const next = argv[idx + 1];
+      if (!next || next.startsWith('-')) {
+        parseError = 'Missing value for "--policy". Expected a path to a policy JSON file.';
+        break;
+      }
+      policyPath = next;
+      idx++;
     } else if (arg.startsWith('--policy=')) {
-      policyPath = arg.slice('--policy='.length);
-    } else if (arg === '--format' && argv[idx + 1]) {
-      const val = argv[++idx]!;
-      format = val === 'json' ? 'json' : 'human';
+      const val = arg.slice('--policy='.length);
+      if (!val) {
+        parseError = 'Missing value for "--policy=". Expected a path to a policy JSON file.';
+        break;
+      }
+      policyPath = val;
+    } else if (arg === '--format') {
+      const next = argv[idx + 1];
+      if (next !== 'human' && next !== 'json') {
+        parseError = `Invalid "--format" value "${String(next ?? '')}". Expected "human" or "json".`;
+        break;
+      }
+      format = next;
+      idx++;
     } else if (arg.startsWith('--format=')) {
       const val = arg.slice('--format='.length);
-      format = val === 'json' ? 'json' : 'human';
-    } else if (arg === '--cwd' && argv[idx + 1]) {
-      cwd = path.resolve(defaultCwd, argv[++idx]!);
+      if (val !== 'human' && val !== 'json') {
+        parseError = `Invalid "--format" value "${val}". Expected "human" or "json".`;
+        break;
+      }
+      format = val;
+    } else if (arg === '--cwd') {
+      const next = argv[idx + 1];
+      if (!next || next.startsWith('-')) {
+        parseError = 'Missing value for "--cwd". Expected a directory path.';
+        break;
+      }
+      cwdExplicit = next;
+      cwd = path.resolve(defaultCwd, next);
+      idx++;
     } else if (arg.startsWith('--cwd=')) {
-      cwd = path.resolve(defaultCwd, arg.slice('--cwd='.length));
+      const val = arg.slice('--cwd='.length);
+      if (!val) {
+        parseError = 'Missing value for "--cwd=". Expected a directory path.';
+        break;
+      }
+      cwdExplicit = val;
+      cwd = path.resolve(defaultCwd, val);
     } else {
       restArgs.push(arg);
     }
   }
 
-  return { command, restArgs, policyPath, mode, format, cwd, typecheck, help, version };
+  return {
+    command,
+    restArgs,
+    policyPath,
+    mode,
+    format,
+    cwd,
+    cwdExplicit,
+    typecheck,
+    help,
+    version,
+    parseError,
+  };
+}
+
+function buildReproduceCommandHint(parsed: ParsedArgs): string {
+  const parts = ['npx', 'gravity-ui-lint', 'check'];
+  const policyDisplay = parsed.policyPath ?? DEFAULT_POLICY_FILENAME;
+  parts.push('--policy', shellQuote(policyDisplay));
+  if (parsed.mode === 'staged') parts.push('--staged');
+  if (parsed.mode === 'changed') parts.push('--changed');
+  if (parsed.cwdExplicit) parts.push('--cwd', shellQuote(parsed.cwdExplicit));
+  return parts.join(' ');
 }
 
 export async function runCli(
@@ -154,7 +220,30 @@ export async function runCli(
   const defaultCwd = path.resolve(options.cwd ?? process.cwd());
 
   if (!options.skipCompanionDiscovery) {
-    await discoverCompanionCommands();
+    try {
+      await discoverCompanionCommands();
+    } catch (err) {
+      const message = (err as Error).message;
+      io.stderr.write(`${message}\n`);
+      io.stderr.write(
+        formatThreeLineFooter({
+          errorCount: 1,
+          warningCount: 0,
+          checkedFileCount: 0,
+          primaryViolation: {
+            ruleId: 'gravity-compliance/companion-error',
+            file: '<cli>',
+            line: 1,
+            column: 1,
+            message,
+            severity: 'error',
+            replacement: null,
+          },
+          commandHint: 'npx gravity-ui-lint --help',
+        }),
+      );
+      return 2;
+    }
   }
 
   const parsed = parseCliArgs(argv, defaultCwd);
@@ -169,7 +258,87 @@ export async function runCli(
   }
 
   const policyDisplay = parsed.policyPath ?? DEFAULT_POLICY_FILENAME;
-  const fullCmdHint = `npx gravity-ui-lint check --policy ${policyDisplay}`;
+  const fullCmdHint = buildReproduceCommandHint(parsed);
+
+  if (parsed.parseError) {
+    const violation: ComplianceViolation = {
+      ruleId: 'gravity-compliance/invalid-cli-args',
+      file: policyDisplay,
+      line: 1,
+      column: 1,
+      message: parsed.parseError,
+      severity: 'error',
+      replacement: null,
+    };
+    if (parsed.format === 'json') {
+      io.stdout.write(
+        JSON.stringify(
+          {
+            schemaVersion: '1.0.0',
+            command: parsed.command,
+            ok: false,
+            errorCount: 1,
+            warningCount: 0,
+            violations: [violation],
+          },
+          null,
+          2,
+        ) + '\n',
+      );
+    }
+    io.stderr.write(`${parsed.parseError}\n`);
+    io.stderr.write(
+      formatThreeLineFooter({
+        errorCount: 1,
+        warningCount: 0,
+        checkedFileCount: 0,
+        primaryViolation: violation,
+        commandHint: 'npx gravity-ui-lint --help',
+      }),
+    );
+    return 2;
+  }
+
+  // Reject unrecognized flags/positional arguments on built-in commands
+  if ((parsed.command === 'check' || parsed.command === 'sync-registry') && parsed.restArgs.length > 0) {
+    const msg = `Unrecognized argument(s) for "${parsed.command}": ${parsed.restArgs.join(' ')}. Run "gravity-ui-lint --help" for valid options.`;
+    const violation: ComplianceViolation = {
+      ruleId: 'gravity-compliance/invalid-cli-args',
+      file: policyDisplay,
+      line: 1,
+      column: 1,
+      message: msg,
+      severity: 'error',
+      replacement: null,
+    };
+    if (parsed.format === 'json') {
+      io.stdout.write(
+        JSON.stringify(
+          {
+            schemaVersion: '1.0.0',
+            command: parsed.command,
+            ok: false,
+            errorCount: 1,
+            warningCount: 0,
+            violations: [violation],
+          },
+          null,
+          2,
+        ) + '\n',
+      );
+    }
+    io.stderr.write(`${msg}\n`);
+    io.stderr.write(
+      formatThreeLineFooter({
+        errorCount: 1,
+        warningCount: 0,
+        checkedFileCount: 0,
+        primaryViolation: violation,
+        commandHint: 'npx gravity-ui-lint --help',
+      }),
+    );
+    return 2;
+  }
 
   // Built-in: sync-registry
   if (parsed.command === 'sync-registry') {
@@ -279,12 +448,35 @@ export async function runCli(
     }
 
     const resolvedPolicy = resolvePolicyPath(parsed.cwd, parsed.policyPath);
-    return companion.run(parsed.restArgs, {
-      cwd: parsed.cwd,
-      policyPath: resolvedPolicy,
-      stdout: io.stdout,
-      stderr: io.stderr,
-    });
+    try {
+      return await companion.run(parsed.restArgs, {
+        cwd: parsed.cwd,
+        policyPath: resolvedPolicy,
+        stdout: io.stdout,
+        stderr: io.stderr,
+      });
+    } catch (err) {
+      const message = (err as Error).message;
+      io.stderr.write(`${message}\n`);
+      io.stderr.write(
+        formatThreeLineFooter({
+          errorCount: 1,
+          warningCount: 0,
+          checkedFileCount: 0,
+          primaryViolation: {
+            ruleId: 'gravity-compliance/companion-error',
+            file: policyDisplay,
+            line: 1,
+            column: 1,
+            message,
+            severity: 'error',
+            replacement: null,
+          },
+          commandHint: fullCmdHint,
+        }),
+      );
+      return 2;
+    }
   }
 
   // Built-in: check

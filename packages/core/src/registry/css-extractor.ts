@@ -2,26 +2,49 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CssVariableClassification, PackageCssMetadata } from './types.js';
 
+export interface WalkOptions {
+  /**
+   * Optional hard cap for sampling callers. Omit (default Infinity) for complete scans.
+   * When finite and exceeded with `throwOnLimit: true`, throws an Error instead of silently truncating.
+   */
+  maxFiles?: number;
+  throwOnLimit?: boolean;
+}
+
 export function walkFilesSorted(
   dir: string,
   predicate: (fullPath: string, name: string) => boolean,
-  maxFiles = 2000,
+  optionsOrMax: number | WalkOptions = {},
   results: string[] = [],
 ): string[] {
-  if (!fs.existsSync(dir) || results.length >= maxFiles) return results;
+  const opts: WalkOptions =
+    typeof optionsOrMax === 'number'
+      ? { maxFiles: optionsOrMax, throwOnLimit: false }
+      : optionsOrMax;
+  const maxFiles = opts.maxFiles ?? Number.POSITIVE_INFINITY;
+  const throwOnLimit = opts.throwOnLimit ?? false;
+
+  if (!fs.existsSync(dir)) return results;
+
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  } catch {
-    return results;
+  } catch (err) {
+    throw new Error(`Failed to enumerate directory "${dir}": ${(err as Error).message}`);
   }
+
   for (const ent of entries) {
-    if (results.length >= maxFiles) break;
     if (ent.name === 'node_modules' || ent.name === '.git') continue;
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) {
-      walkFilesSorted(full, predicate, maxFiles, results);
+      walkFilesSorted(full, predicate, opts, results);
     } else if (ent.isFile() && predicate(full, ent.name)) {
+      if (results.length >= maxFiles) {
+        if (throwOnLimit) {
+          throw new Error(`File scan exceeded maximum limit of ${maxFiles} files under "${dir}".`);
+        }
+        return results;
+      }
       results.push(full);
     }
   }
@@ -57,25 +80,71 @@ export function classifyCssVariables(variables: Iterable<string>): CssVariableCl
   };
 }
 
+function stripCssCommentsAndStrings(input: string, isScss: boolean): string {
+  // Replace quoted strings and comments with spaces so regex extraction cannot match inside them
+  let out = '';
+  let i = 0;
+  const n = input.length;
+  while (i < n) {
+    const ch = input[i]!;
+    const next = input[i + 1];
+    if (ch === '/' && next === '*') {
+      const end = input.indexOf('*/', i + 2);
+      if (end === -1) break;
+      i = end + 2;
+      out += ' ';
+      continue;
+    }
+    if (isScss && ch === '/' && next === '/') {
+      const end = input.indexOf('\n', i + 2);
+      if (end === -1) break;
+      i = end;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < n) {
+        if (input[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (input[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      out += '""';
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 export function extractPackageCssMetadata(pkgDir: string): PackageCssMetadata {
-  let cssFiles = walkFilesSorted(pkgDir, (f) => f.endsWith('.css'), 500);
+  let cssFiles = walkFilesSorted(pkgDir, (f) => f.endsWith('.css'));
   let styleSource: PackageCssMetadata['styleSource'] = 'css';
   if (cssFiles.length === 0) {
-    cssFiles = walkFilesSorted(pkgDir, (f) => f.endsWith('.scss'), 500);
+    cssFiles = walkFilesSorted(pkgDir, (f) => f.endsWith('.scss'));
     styleSource = cssFiles.length > 0 ? 'scss-fallback' : 'none';
   }
 
   const declaredVars = new Set<string>();
   const classNames = new Set<string>();
+  const isScss = styleSource === 'scss-fallback';
 
   for (const file of cssFiles) {
-    let text: string;
+    let rawText: string;
     try {
-      text = fs.readFileSync(file, 'utf8');
-    } catch {
-      continue;
+      rawText = fs.readFileSync(file, 'utf8');
+    } catch (err) {
+      throw new Error(`Failed to read stylesheet "${file}": ${(err as Error).message}`);
     }
-    text = text.replace(/\/\*[\s\S]*?\*\//g, '');
+
+    const text = stripCssCommentsAndStrings(rawText, isScss);
 
     let m: RegExpExecArray | null;
     const declRe = /(--[a-zA-Z0-9_-]+)\s*:/g;
@@ -126,7 +195,6 @@ export function extractPackageCssMetadata(pkgDir: string): PackageCssMetadata {
     classPrefixCounts.set(key, (classPrefixCounts.get(key) ?? 0) + 1);
   }
 
-  // Keep dominant/well-known kit prefixes (count >= 1, sorted deterministically)
   const internalClassPrefixes = [...classPrefixCounts.keys()].sort();
   const sortedVars = [...declaredVars].sort();
 

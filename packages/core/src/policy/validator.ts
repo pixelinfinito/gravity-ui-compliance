@@ -17,7 +17,9 @@ import {
   SUPPORTED_POLICY_SCHEMA_VERSION,
 } from './types.js';
 
-const EXACT_SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+export const EXACT_SEMVER_PATTERN =
+  '^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\\+[0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*)?$';
+const EXACT_SEMVER_RE = new RegExp(EXACT_SEMVER_PATTERN);
 const GRAVITY_PKG_RE = /^@gravity-ui\/[a-z0-9._-]+$/;
 const CLASS_PREFIX_RE = /^\.?[a-zA-Z_-][a-zA-Z0-9_-]*$/;
 const THEME_ROOT_RE = /^\.[a-zA-Z_][a-zA-Z0-9_-]*$/;
@@ -60,14 +62,31 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function normalizePosixRelativePath(input: string): string {
-  return input.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  const slashNormalized = input.replace(/\\/g, '/');
+  return path.posix.normalize(slashNormalized).replace(/^\.\//, '').replace(/\/+$/, '');
 }
 
 function isSafeRelativePath(input: string): boolean {
   if (!input || input.trim() !== input) return false;
-  if (path.isAbsolute(input) || input.startsWith('/') || /^[A-Za-z]:/.test(input)) return false;
-  const normalized = path.posix.normalize(input.replace(/\\/g, '/'));
-  if (normalized === '..' || normalized.startsWith('../')) return false;
+  if (input.includes('\0')) return false;
+  const slashNormalized = input.replace(/\\/g, '/');
+  if (
+    slashNormalized.startsWith('/') ||
+    /^[A-Za-z]:/.test(slashNormalized) ||
+    path.isAbsolute(input)
+  ) {
+    return false;
+  }
+  const normalized = path.posix.normalize(slashNormalized);
+  if (
+    !normalized ||
+    normalized === '.' ||
+    normalized === '..' ||
+    normalized.startsWith('../') ||
+    normalized.startsWith('/')
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -136,17 +155,155 @@ function validateStringArray(
   return out;
 }
 
-function samplePathsForCanvasGlob(glob: string): string[] {
-  const normalized = normalizePosixRelativePath(glob);
-  const direct = normalized
-    .replace(/\*\*\//g, '')
-    .replace(/\*\*/g, 'nested')
-    .replace(/\*/g, 'sample');
-  const nested = normalized
-    .replace(/\*\*\//g, 'nested/sub/')
-    .replace(/\*\*/g, 'nested/sub')
-    .replace(/\*/g, 'sample');
-  return [...new Set([direct, nested])];
+/**
+ * Extracts the static leading directory prefix before the first glob metacharacter.
+ */
+function staticDirPrefix(glob: string): string {
+  const norm = glob.replace(/\\/g, '/').replace(/^\.\//, '');
+  const parts = norm.split('/');
+  const prefix: string[] = [];
+  for (const part of parts) {
+    if (/[*?[\]{}()!+@]/.test(part)) break;
+    prefix.push(part);
+  }
+  return prefix.join('/');
+}
+
+/**
+ * Expands top-level brace alternations like `*.{ts,tsx}` into simple globs for containment checks.
+ */
+function expandSimpleBraces(glob: string): string[] {
+  const match = /\{([^{}]+)\}/.exec(glob);
+  if (!match || !match[1]) return [glob];
+  const before = glob.slice(0, match.index);
+  const after = glob.slice(match.index + match[0].length);
+  const items = match[1].split(',');
+  const results: string[] = [];
+  for (const item of items) {
+    for (const expanded of expandSimpleBraces(`${before}${item}${after}`)) {
+      results.push(expanded);
+    }
+  }
+  return results;
+}
+
+/**
+ * Extracts a deterministic trailing extension suffix (e.g. `.canvas.tsx`, `.tsx`, `.test.ts`) if fixed.
+ */
+function fixedTrailingSuffix(glob: string): string | null {
+  const base = glob.split('/').pop() ?? '';
+  if (!base || base === '**' || base === '*') return null;
+  const lastStar = base.lastIndexOf('*');
+  if (lastStar === -1) return base;
+  const suffix = base.slice(lastStar + 1);
+  if (!suffix || /[*?[\]{}()!+@]/.test(suffix)) return null;
+  return suffix;
+}
+
+function isDirPrefixOf(parentDir: string, childDir: string): boolean {
+  if (!parentDir) return true;
+  if (!childDir) return false;
+  return childDir === parentDir || childDir.startsWith(`${parentDir}/`);
+}
+
+function dirsAreDisjoint(dirA: string, dirB: string): boolean {
+  if (!dirA || !dirB) return false;
+  return !isDirPrefixOf(dirA, dirB) && !isDirPrefixOf(dirB, dirA);
+}
+
+/**
+ * Fail-closed check proving that at least one pattern in `includeGlobs` mathematically covers
+ * every path matched by `canvasGlob` (for supported glob forms).
+ */
+function isCanvasGlobCoveredByIncludes(canvasGlob: string, includeGlobs: string[]): boolean {
+  const normCanvas = canvasGlob.replace(/\\/g, '/').replace(/^\.\//, '');
+  const canvasPrefix = staticDirPrefix(normCanvas);
+  const canvasSuffix = fixedTrailingSuffix(normCanvas);
+
+  const probes = [
+    normCanvas
+      .replace(/\*\*\//g, '')
+      .replace(/\*\*/g, 'a')
+      .replace(/\*/g, 'main'),
+    normCanvas
+      .replace(/\*\*\//g, 'nested/deep/')
+      .replace(/\*\*/g, 'nested/deep')
+      .replace(/\*/g, 'screen'),
+  ];
+
+  for (const rawInc of includeGlobs) {
+    for (const inc of expandSimpleBraces(rawInc.replace(/\\/g, '/').replace(/^\.\//, ''))) {
+      if (inc === normCanvas) return true;
+      if (inc.startsWith('!')) continue;
+      if (/[?[\]()+@]/.test(inc)) continue;
+
+      const incPrefix = staticDirPrefix(inc);
+      if (!isDirPrefixOf(incPrefix, canvasPrefix)) continue;
+
+      const incRemainder = incPrefix ? inc.slice(incPrefix.length + 1) : inc;
+      const coversRecursive =
+        incRemainder === '**' ||
+        incRemainder === '**/*' ||
+        incRemainder.startsWith('**/') ||
+        !normCanvas.includes('**');
+      if (!coversRecursive) continue;
+
+      const incSuffix = fixedTrailingSuffix(inc);
+      if (incSuffix !== null) {
+        if (!canvasSuffix || !canvasSuffix.endsWith(incSuffix)) continue;
+      }
+
+      const matcher = picomatch(inc, { dot: true });
+      if (probes.every((p) => matcher(p))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Fail-closed check proving whether an exclude pattern can intersect non-routeDir files
+ * matched by `canvasGlob`. Returns true (rejects) whenever intersection cannot be ruled out.
+ */
+function excludeCanIntersectCanvasGlob(
+  excludeGlob: string,
+  canvasGlob: string,
+  routeDir: string,
+): boolean {
+  const normCanvas = canvasGlob.replace(/\\/g, '/').replace(/^\.\//, '');
+  const canvasPrefix = staticDirPrefix(normCanvas);
+  const canvasSuffix = fixedTrailingSuffix(normCanvas);
+  const normRouteDir = routeDir.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+
+  for (const ex of expandSimpleBraces(excludeGlob.replace(/\\/g, '/').replace(/^\.\//, ''))) {
+    if (ex.startsWith('!')) continue;
+
+    const exPrefix = staticDirPrefix(ex);
+    // Excluded strictly inside routeDir is explicitly allowed
+    if (normRouteDir && exPrefix && isDirPrefixOf(normRouteDir, exPrefix)) {
+      continue;
+    }
+    // Excluded strictly inside a disjoint directory root (e.g. apps/** vs canvas/**) cannot hit canvasGlob
+    if (exPrefix && canvasPrefix && dirsAreDisjoint(exPrefix, canvasPrefix)) {
+      continue;
+    }
+
+    // If both have fixed extensions that cannot end with each other (e.g. `.test.ts` vs `.canvas.tsx`), disjoint!
+    const exSuffix = fixedTrailingSuffix(ex);
+    if (
+      exSuffix &&
+      canvasSuffix &&
+      !canvasSuffix.endsWith(exSuffix) &&
+      !exSuffix.endsWith(canvasSuffix)
+    ) {
+      continue;
+    }
+
+    // Otherwise, this exclusion could omit non-routeDir canvas files -> fail closed!
+    return true;
+  }
+  return false;
 }
 
 export function validatePolicy(input: unknown): NormalizedPolicy {
@@ -195,11 +352,15 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
     });
   } else {
     checkUnknownKeys(input.designSystem, DESIGN_SYSTEM_KEYS, 'designSystem', issues);
-    if (typeof input.designSystem.package !== 'string' || !input.designSystem.package.trim()) {
+    if (
+      typeof input.designSystem.package !== 'string' ||
+      !input.designSystem.package.trim() ||
+      input.designSystem.package.trim() !== input.designSystem.package
+    ) {
       issues.push({
         path: 'designSystem.package',
         code: 'INVALID_STRING',
-        message: 'Field "designSystem.package" must be a non-empty package name.',
+        message: 'Field "designSystem.package" must be a non-empty trimmed package name.',
       });
     } else if (input.designSystem.package.startsWith('@gravity-ui/')) {
       issues.push({
@@ -209,7 +370,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
           'Field "designSystem.package" must name the consumer wrapper package, not a direct "@gravity-ui/*" package.',
       });
     } else {
-      dsPackage = input.designSystem.package.trim();
+      dsPackage = input.designSystem.package;
     }
 
     if (typeof input.designSystem.path !== 'string' || !isSafeRelativePath(input.designSystem.path)) {
@@ -229,7 +390,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
     );
   }
 
-  // gravityAllowlist (exact version pins required)
+  // gravityAllowlist (strict SemVer exact version pins required)
   const gravityAllowlist: Record<string, string> = {};
   if (!isPlainObject(input.gravityAllowlist)) {
     issues.push({
@@ -259,7 +420,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
         issues.push({
           path: `gravityAllowlist.${pkg}`,
           code: 'UNPINNED_VERSION',
-          message: `gravityAllowlist["${pkg}"] must be an exact pinned SemVer version (e.g. "7.51.0"), received "${String(ver)}".`,
+          message: `gravityAllowlist["${pkg}"] must be a strict exact pinned SemVer version (e.g. "7.51.0"), received "${String(ver)}".`,
         });
       } else {
         gravityAllowlist[pkg] = ver;
@@ -648,7 +809,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
     }
   }
 
-  // truecanvas (fail closed if enabled and canvas globs are omitted or excluded)
+  // truecanvas (fail closed if enabled and canvas globs cannot be proven covered or non-excluded)
   let truecanvas: NormalizedPolicy['truecanvas'] = null;
   if (input.truecanvas !== undefined) {
     if (!isPlainObject(input.truecanvas)) {
@@ -688,31 +849,22 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
             : ['canvas/**/*.canvas.tsx'];
 
         if (enabled && includeGlobs.length > 0 && canvasGlobs.length > 0) {
-          const isIncluded = picomatch(includeGlobs, { dot: true });
-          const isExcluded = excludeGlobs.length > 0 ? picomatch(excludeGlobs, { dot: true }) : () => false;
-
           for (const canvasGlob of canvasGlobs) {
-            const samples = samplePathsForCanvasGlob(canvasGlob);
-            for (const sample of samples) {
-              // Skip if sample somehow sits inside routeDir
-              if (routeDir && (sample === routeDir || sample.startsWith(`${routeDir}/`))) {
-                continue;
-              }
-              if (!isIncluded(sample)) {
-                issues.push({
-                  path: 'sources.include',
-                  code: 'TRUECANVAS_UNCOVERED_CANVAS_GLOB',
-                  message: `Truecanvas is enabled, but "sources.include" does not cover required canvas files matching "${canvasGlob}" (failed probe: "${sample}").`,
-                });
-                break;
-              }
-              if (isExcluded(sample)) {
+            if (!isCanvasGlobCoveredByIncludes(canvasGlob, includeGlobs)) {
+              issues.push({
+                path: 'sources.include',
+                code: 'TRUECANVAS_UNCOVERED_CANVAS_GLOB',
+                message: `Truecanvas is enabled, but "sources.include" cannot be proven to cover all canvas files matching "${canvasGlob}".`,
+              });
+            }
+
+            for (const ex of excludeGlobs) {
+              if (excludeCanIntersectCanvasGlob(ex, canvasGlob, routeDir)) {
                 issues.push({
                   path: 'sources.exclude',
                   code: 'TRUECANVAS_EXCLUDED_CANVAS_GLOB',
-                  message: `Truecanvas is enabled, but "sources.exclude" excludes non-routeDir canvas files matching "${canvasGlob}" (failed probe: "${sample}").`,
+                  message: `Truecanvas is enabled, and "sources.exclude" entry "${ex}" may exclude non-routeDir canvas files matching "${canvasGlob}".`,
                 });
-                break;
               }
             }
           }
@@ -784,24 +936,13 @@ export function resolvePolicyPath(cwd: string, policyPath?: string): string {
   return path.resolve(cwd, DEFAULT_POLICY_FILENAME);
 }
 
-export function loadPolicyFile(policyPath: string): LoadedPolicy {
-  const absPath = path.resolve(policyPath);
-  if (!fs.existsSync(absPath)) {
-    throw new PolicyValidationError(`Policy file not found: ${absPath}`, [
-      {
-        path: '$',
-        code: 'POLICY_NOT_FOUND',
-        message: `Policy file does not exist at "${absPath}".`,
-      },
-    ]);
-  }
-
+export function loadPolicyFromString(rawText: string, sourceLabel: string): LoadedPolicy {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fs.readFileSync(absPath, 'utf8'));
+    parsed = JSON.parse(rawText);
   } catch (err) {
     throw new PolicyValidationError(
-      `Policy file is not valid JSON (${absPath}): ${(err as Error).message}`,
+      `Policy file is not valid JSON (${sourceLabel}): ${(err as Error).message}`,
       [
         {
           path: '$',
@@ -816,9 +957,23 @@ export function loadPolicyFile(policyPath: string): LoadedPolicy {
   return {
     policy,
     rawPolicy: parsed as Record<string, unknown>,
-    policyPath: absPath,
+    policyPath: sourceLabel,
     policyHash: hashPolicy(policy),
   };
+}
+
+export function loadPolicyFile(policyPath: string): LoadedPolicy {
+  const absPath = path.resolve(policyPath);
+  if (!fs.existsSync(absPath)) {
+    throw new PolicyValidationError(`Policy file not found: ${absPath}`, [
+      {
+        path: '$',
+        code: 'POLICY_NOT_FOUND',
+        message: `Policy file does not exist at "${absPath}".`,
+      },
+    ]);
+  }
+  return loadPolicyFromString(fs.readFileSync(absPath, 'utf8'), absPath);
 }
 
 export const POLICY_JSON_SCHEMA = {
@@ -854,7 +1009,7 @@ export const POLICY_JSON_SCHEMA = {
       propertyNames: { pattern: '^@gravity-ui/[a-z0-9._-]+$' },
       additionalProperties: {
         type: 'string',
-        pattern: '^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$',
+        pattern: EXACT_SEMVER_PATTERN,
       },
     },
     sources: {
@@ -914,6 +1069,10 @@ export const POLICY_JSON_SCHEMA = {
         type: 'object',
         additionalProperties: false,
         required: ['entryPoint'],
+        anyOf: [
+          { required: ['allowedApps'], properties: { allowedApps: { minItems: 1 } } },
+          { required: ['deniedApps'], properties: { deniedApps: { minItems: 1 } } },
+        ],
         properties: {
           entryPoint: { type: 'string', minLength: 1 },
           allowedApps: { type: 'array', items: { type: 'string', minLength: 1 } },

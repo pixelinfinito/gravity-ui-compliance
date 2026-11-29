@@ -19,10 +19,39 @@ const STANDARD_HTML_BUTTON_ANCHOR_PROPS = new Set<string>([
   'download', 'href', 'hrefLang', 'media', 'ping', 'referrerPolicy', 'rel', 'target',
 ]);
 
+const STANDARD_REACT_EVENT_BASES = [
+  'onCopy', 'onCut', 'onPaste',
+  'onCompositionEnd', 'onCompositionStart', 'onCompositionUpdate',
+  'onFocus', 'onBlur',
+  'onChange', 'onBeforeInput', 'onInput', 'onReset', 'onSubmit', 'onInvalid',
+  'onLoad', 'onError',
+  'onKeyDown', 'onKeyPress', 'onKeyUp',
+  'onAbort', 'onCanPlay', 'onCanPlayThrough', 'onDurationChange', 'onEmptied', 'onEncrypted',
+  'onEnded', 'onLoadedData', 'onLoadedMetadata', 'onLoadStart', 'onPause', 'onPlay', 'onPlaying',
+  'onProgress', 'onRateChange', 'onResize', 'onSeeked', 'onSeeking', 'onStalled', 'onSuspend',
+  'onTimeUpdate', 'onVolumeChange', 'onWaiting',
+  'onAuxClick', 'onClick', 'onContextMenu', 'onDoubleClick',
+  'onDrag', 'onDragEnd', 'onDragEnter', 'onDragExit', 'onDragLeave', 'onDragOver', 'onDragStart', 'onDrop',
+  'onMouseDown', 'onMouseEnter', 'onMouseLeave', 'onMouseMove', 'onMouseOut', 'onMouseOver', 'onMouseUp',
+  'onSelect',
+  'onTouchCancel', 'onTouchEnd', 'onTouchMove', 'onTouchStart',
+  'onPointerDown', 'onPointerMove', 'onPointerUp', 'onPointerCancel',
+  'onPointerEnter', 'onPointerLeave', 'onPointerOver', 'onPointerOut',
+  'onGotPointerCapture', 'onLostPointerCapture',
+  'onScroll', 'onScrollEnd', 'onWheel',
+  'onAnimationStart', 'onAnimationEnd', 'onAnimationIteration',
+  'onTransitionCancel', 'onTransitionEnd', 'onTransitionRun', 'onTransitionStart',
+  'onToggle', 'onBeforeToggle',
+];
+
+const STANDARD_REACT_EVENTS = new Set<string>(
+  STANDARD_REACT_EVENT_BASES.flatMap((ev) => [ev, `${ev}Capture`]),
+);
+
 function isStandardHtmlOrAriaProp(propName: string): boolean {
   if (STANDARD_HTML_BUTTON_ANCHOR_PROPS.has(propName)) return true;
+  if (STANDARD_REACT_EVENTS.has(propName)) return true;
   if (propName.startsWith('aria-') || propName.startsWith('data-')) return true;
-  if (/^on[A-Z]/.test(propName)) return true;
   return false;
 }
 
@@ -95,6 +124,7 @@ export const validComponentPropsRule: Rule.RuleModule = {
     function resolvePropContract(tracked: TrackedComponent): {
       declaredProps: Set<string>;
       allowsHtmlProps: boolean;
+      omittedHtmlProps: Set<string>;
       label: string;
     } | null {
       if (tracked.source === 'gravity') {
@@ -104,11 +134,11 @@ export const validComponentPropsRule: Rule.RuleModule = {
         return {
           declaredProps: new Set(poly.declaredProps),
           allowsHtmlProps: poly.allowsHtmlProps,
+          omittedHtmlProps: new Set(poly.omittedHtmlProps ?? []),
           label: `${tracked.pkg}#${tracked.importedName}`,
         };
       }
 
-      // Design-system component
       const dsComp = registry.designSystem.components[tracked.importedName];
       if (!dsComp) return null;
 
@@ -119,6 +149,7 @@ export const validComponentPropsRule: Rule.RuleModule = {
         return {
           declaredProps: new Set(poly.declaredProps),
           allowsHtmlProps: poly.allowsHtmlProps,
+          omittedHtmlProps: new Set(poly.omittedHtmlProps ?? []),
           label: `${policy.designSystem.package}#${tracked.importedName} (re-export of ${dsComp.gravitySource.package}#${dsComp.gravitySource.importName})`,
         };
       }
@@ -127,11 +158,39 @@ export const validComponentPropsRule: Rule.RuleModule = {
         return {
           declaredProps: new Set(dsComp.declaredProps),
           allowsHtmlProps: dsComp.allowsHtmlProps,
+          omittedHtmlProps: new Set(dsComp.omittedHtmlProps ?? []),
           label: `${policy.designSystem.package}#${tracked.importedName}`,
         };
       }
 
       return null;
+    }
+
+    function checkPropName(
+      reportNode: AnyNode,
+      propName: string,
+      tracked: TrackedComponent,
+      contract: {
+        declaredProps: Set<string>;
+        allowsHtmlProps: boolean;
+        omittedHtmlProps: Set<string>;
+        label: string;
+      },
+    ): void {
+      if (propName === 'key' || propName === 'ref') return;
+      if (contract.declaredProps.has(propName)) return;
+      if (
+        contract.allowsHtmlProps &&
+        !contract.omittedHtmlProps.has(propName) &&
+        isStandardHtmlOrAriaProp(propName)
+      ) {
+        return;
+      }
+
+      context.report({
+        node: reportNode as any,
+        message: `Undeclared prop "${propName}" on <${tracked.importedName}> (${contract.label}). Remove the unsupported prop or add it to the component's public prop contract.`,
+      });
     }
 
     return {
@@ -203,16 +262,27 @@ export const validComponentPropsRule: Rule.RuleModule = {
         if (hasCustomPolymorphicComponent) return;
 
         for (const attr of attrs) {
-          if (attr.type !== 'JSXAttribute' || attr.name?.type !== 'JSXIdentifier') continue;
-          const propName = attr.name.name as string;
-          if (propName === 'key' || propName === 'ref') continue;
-          if (contract.declaredProps.has(propName)) continue;
-          if (contract.allowsHtmlProps && isStandardHtmlOrAriaProp(propName)) continue;
-
-          context.report({
-            node: attr as any,
-            message: `Undeclared prop "${propName}" on <${tracked.importedName}> (${contract.label}). Remove the unsupported prop or add it to the component's public prop contract.`,
-          });
+          if (attr.type === 'JSXAttribute' && attr.name?.type === 'JSXIdentifier') {
+            checkPropName(attr, attr.name.name as string, tracked, contract);
+          } else if (attr.type === 'JSXSpreadAttribute') {
+            let arg = attr.argument;
+            while (arg?.type === 'ParenthesizedExpression') arg = arg.expression;
+            if (arg?.type === 'ObjectExpression') {
+              for (const prop of arg.properties ?? []) {
+                if (prop.type === 'Property' && !prop.computed) {
+                  const propName =
+                    prop.key?.type === 'Identifier'
+                      ? (prop.key.name as string)
+                      : prop.key?.type === 'Literal'
+                        ? String(prop.key.value)
+                        : null;
+                  if (propName) {
+                    checkPropName(prop, propName, tracked, contract);
+                  }
+                }
+              }
+            }
+          }
         }
       },
     };

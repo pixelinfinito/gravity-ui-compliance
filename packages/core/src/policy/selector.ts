@@ -66,8 +66,12 @@ export function parseIntrinsicSelector(raw: string): ParsedIntrinsicSelector | n
 }
 
 export type StaticAttributeLookup =
-  | { status: 'missing' }
-  | { status: 'present-static'; value: string | boolean | number | null }
+  | { status: 'missing'; mayBeSuppliedBySpread?: boolean }
+  | {
+      status: 'present-static';
+      value: string | boolean | number | null | undefined;
+      mayBeOverriddenBySpread?: boolean;
+    }
   | { status: 'unanalysable' };
 
 export type SelectorEvalResult =
@@ -77,7 +81,8 @@ export type SelectorEvalResult =
 
 /**
  * Evaluates a parsed intrinsic selector against a static JSX/createElement attribute table.
- * Fails closed (`unanalysable: true`) whenever dynamic spreads or non-static expressions
+ * Honors attribute/spread source order (`mayBeOverriddenBySpread` / `mayBeSuppliedBySpread`)
+ * and fails closed (`unanalysable: true`) whenever dynamic expressions or later spreads
  * prevent proving a conditional selector does NOT match.
  */
 export function evaluateIntrinsicSelector(
@@ -105,11 +110,22 @@ export function evaluateIntrinsicSelector(
     };
   }
 
+  const isPresentNonNullish =
+    attrLookup.status === 'present-static' &&
+    attrLookup.value !== null &&
+    attrLookup.value !== undefined &&
+    attrLookup.value !== false;
+
+  const mayBeOverridden =
+    attrLookup.status === 'present-static'
+      ? (attrLookup.mayBeOverriddenBySpread ?? hasOpaqueSpread)
+      : (attrLookup.mayBeSuppliedBySpread ?? hasOpaqueSpread);
+
   if (cond.kind === 'has-attr') {
-    if (attrLookup.status === 'present-static') {
+    if (isPresentNonNullish) {
       return { matched: true, unanalysable: false };
     }
-    if (hasOpaqueSpread) {
+    if (mayBeOverridden) {
       return {
         matched: false,
         unanalysable: true,
@@ -120,12 +136,12 @@ export function evaluateIntrinsicSelector(
   }
 
   if (cond.kind === 'attr-equals') {
-    if (attrLookup.status === 'present-static') {
-      const staticStr = String(attrLookup.value ?? '');
+    if (isPresentNonNullish) {
+      const staticStr = String(attrLookup.value);
       if (staticStr === cond.value) {
         return { matched: true, unanalysable: false };
       }
-      if (hasOpaqueSpread) {
+      if (mayBeOverridden) {
         return {
           matched: false,
           unanalysable: true,
@@ -134,7 +150,7 @@ export function evaluateIntrinsicSelector(
       }
       return { matched: false, unanalysable: false };
     }
-    if (hasOpaqueSpread) {
+    if (mayBeOverridden) {
       return {
         matched: false,
         unanalysable: true,
@@ -145,10 +161,17 @@ export function evaluateIntrinsicSelector(
   }
 
   if (cond.kind === 'not-has-attr') {
-    if (attrLookup.status === 'present-static') {
+    if (isPresentNonNullish) {
+      if (mayBeOverridden) {
+        return {
+          matched: false,
+          unanalysable: true,
+          reason: `Opaque spread on <${tagName}> may clear "${cond.attr}" matching "${selector.raw}".`,
+        };
+      }
       return { matched: false, unanalysable: false };
     }
-    if (hasOpaqueSpread) {
+    if (mayBeOverridden) {
       return {
         matched: false,
         unanalysable: true,
@@ -159,10 +182,10 @@ export function evaluateIntrinsicSelector(
   }
 
   // cond.kind === 'not-attr-equals'
-  if (attrLookup.status === 'present-static') {
-    const staticStr = String(attrLookup.value ?? '');
+  if (isPresentNonNullish) {
+    const staticStr = String(attrLookup.value);
     if (staticStr === cond.value) {
-      if (hasOpaqueSpread) {
+      if (mayBeOverridden) {
         return {
           matched: false,
           unanalysable: true,
@@ -174,7 +197,7 @@ export function evaluateIntrinsicSelector(
     return { matched: true, unanalysable: false };
   }
 
-  if (hasOpaqueSpread) {
+  if (mayBeOverridden) {
     return {
       matched: false,
       unanalysable: true,

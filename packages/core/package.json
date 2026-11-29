@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=20.0.0"
+    "node": "^20.9.0 || >=21.1.0"
   },
   "exports": {
     ".": {
@@ -34,6 +34,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
@@ -48,17 +49,13 @@
     "stylelint": "^16.18.0",
     "typescript": ">=5.0.0 <6.1.0",
     "postcss-html": "^1.7.0",
-    "postcss-less": "^6.0.0",
-    "postcss-scss": "^4.0.9"
+    "postcss-less": "^6.0.0"
   },
   "peerDependenciesMeta": {
     "postcss-html": {
       "optional": true
     },
     "postcss-less": {
-      "optional": true
-    },
-    "postcss-scss": {
       "optional": true
     }
   }

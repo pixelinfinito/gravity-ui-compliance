@@ -20,7 +20,7 @@ const ruleFunction: stylelint.Rule = (primaryOption, secondaryOptions?: RuleOpti
     if (forbiddenKinds.length === 0) return;
 
     root.walkDecls((decl) => {
-      const matches = detectForbiddenColorLiterals(decl.value, forbiddenKinds);
+      const matches = detectForbiddenColorLiterals(decl.value, forbiddenKinds, decl.prop);
       for (const match of matches) {
         stylelint.utils.report({
           ruleName: NO_HARDCODED_COLORS_RULE,

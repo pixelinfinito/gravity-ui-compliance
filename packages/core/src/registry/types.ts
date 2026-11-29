@@ -1,5 +1,5 @@
 export const REGISTRY_SCHEMA_VERSION = '1.0.0' as const;
-export const REGISTRY_EXTRACTOR_VERSION = '1.0.0' as const;
+export const REGISTRY_EXTRACTOR_VERSION = '1.1.0' as const;
 
 export interface CssVariableClassification {
   publicSemanticTokens: string[];
@@ -21,6 +21,7 @@ export interface PolymorphicComponentContract {
   componentName: string;
   declaredProps: string[];
   allowsHtmlProps: boolean;
+  omittedHtmlProps?: string[];
   sourceFile: string | null;
 }
 
@@ -45,6 +46,7 @@ export interface DesignSystemComponentContract {
   };
   declaredProps: string[] | null;
   allowsHtmlProps: boolean;
+  omittedHtmlProps?: string[];
   sourceFile: string | null;
 }
 
@@ -64,6 +66,7 @@ export interface ComplianceRegistry {
   lockfileHash: string;
   policyHash: string;
   designSystemHash: string;
+  installedStateHash: string;
   gravityPackages: Record<string, GravityPackageMetadata>;
   designSystem: DesignSystemMetadata;
   allDeclaredCssVariables: string[];

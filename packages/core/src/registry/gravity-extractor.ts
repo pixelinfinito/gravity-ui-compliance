@@ -14,32 +14,105 @@ interface PackageJsonShape {
   exports?: Record<string, unknown>;
 }
 
-function resolveExportTarget(entry: unknown): { types: string | null; js: string | null } {
+const RECOGNIZED_DOM_HTML_TYPES = new Set<string>([
+  'HTMLAttributes',
+  'AllHTMLAttributes',
+  'AnchorHTMLAttributes',
+  'AreaHTMLAttributes',
+  'AudioHTMLAttributes',
+  'BaseHTMLAttributes',
+  'BlockquoteHTMLAttributes',
+  'ButtonHTMLAttributes',
+  'CanvasHTMLAttributes',
+  'ColHTMLAttributes',
+  'ColgroupHTMLAttributes',
+  'DataHTMLAttributes',
+  'DelHTMLAttributes',
+  'DetailsHTMLAttributes',
+  'DialogHTMLAttributes',
+  'EmbedHTMLAttributes',
+  'FieldsetHTMLAttributes',
+  'FormHTMLAttributes',
+  'HtmlHTMLAttributes',
+  'IframeHTMLAttributes',
+  'ImgHTMLAttributes',
+  'InputHTMLAttributes',
+  'InsHTMLAttributes',
+  'KeygenHTMLAttributes',
+  'LabelHTMLAttributes',
+  'LiHTMLAttributes',
+  'LinkHTMLAttributes',
+  'MapHTMLAttributes',
+  'MediaHTMLAttributes',
+  'MenuHTMLAttributes',
+  'MetaHTMLAttributes',
+  'MeterHTMLAttributes',
+  'ObjectHTMLAttributes',
+  'OlHTMLAttributes',
+  'OptgroupHTMLAttributes',
+  'OptionHTMLAttributes',
+  'OutputHTMLAttributes',
+  'ParamHTMLAttributes',
+  'ProgressHTMLAttributes',
+  'QuoteHTMLAttributes',
+  'ScriptHTMLAttributes',
+  'SelectHTMLAttributes',
+  'SlotHTMLAttributes',
+  'SourceHTMLAttributes',
+  'StyleHTMLAttributes',
+  'TableHTMLAttributes',
+  'TdHTMLAttributes',
+  'TextareaHTMLAttributes',
+  'ThHTMLAttributes',
+  'TimeHTMLAttributes',
+  'TrackHTMLAttributes',
+  'VideoHTMLAttributes',
+  'SVGAttributes',
+  'DOMAttributes',
+  'AriaAttributes',
+  'DetailedHTMLProps',
+  'ComponentProps',
+  'ComponentPropsWithRef',
+  'ComponentPropsWithoutRef',
+]);
+
+export function isRecognizedDomHtmlType(rawName: string): boolean {
+  const cleaned = rawName.trim();
+  const parts = cleaned.split('.');
+  const last = parts[parts.length - 1] ?? '';
+  if (!RECOGNIZED_DOM_HTML_TYPES.has(last)) return false;
+  if (parts.length === 1) return true;
+  if (parts.length === 2 && (parts[0] === 'React' || parts[0] === 'JSX')) return true;
+  return false;
+}
+
+export function resolveExportTarget(entry: unknown): { types: string | null; js: string | null } {
   if (!entry) return { types: null, js: null };
   if (typeof entry === 'string') {
     return {
-      types: entry.endsWith('.d.ts') || entry.endsWith('.d.mts') ? entry : null,
-      js: entry.endsWith('.js') || entry.endsWith('.mjs') || entry.endsWith('.cjs') ? entry : null,
+      types: entry.endsWith('.d.ts') || entry.endsWith('.d.mts') || entry.endsWith('.d.cts') ? entry : null,
+      js: entry.endsWith('.js') || entry.endsWith('.mjs') || entry.endsWith('.cjs') || entry.endsWith('.ts') || entry.endsWith('.tsx')
+        ? entry
+        : null,
     };
+  }
+  if (Array.isArray(entry)) {
+    for (const item of entry) {
+      const resolved = resolveExportTarget(item);
+      if (resolved.types || resolved.js) return resolved;
+    }
+    return { types: null, js: null };
   }
   if (typeof entry === 'object' && entry !== null) {
     const obj = entry as Record<string, unknown>;
-    const imp = obj.import && typeof obj.import === 'object' ? (obj.import as Record<string, unknown>) : null;
-    const req = obj.require && typeof obj.require === 'object' ? (obj.require as Record<string, unknown>) : null;
-    const def = obj.default && typeof obj.default === 'object' ? (obj.default as Record<string, unknown>) : null;
-    const types =
-      (typeof obj.types === 'string' && obj.types) ||
-      (imp && typeof imp.types === 'string' && imp.types) ||
-      (req && typeof req.types === 'string' && req.types) ||
-      (def && typeof def.types === 'string' && def.types) ||
-      null;
-    const js =
-      (typeof obj.import === 'string' && obj.import) ||
-      (imp && typeof imp.default === 'string' && imp.default) ||
-      (typeof obj.default === 'string' && obj.default) ||
-      (typeof obj.require === 'string' && obj.require) ||
-      (req && typeof req.default === 'string' && req.default) ||
-      null;
+    let types: string | null = typeof obj.types === 'string' ? obj.types : null;
+    let js: string | null = null;
+    for (const condKey of ['import', 'default', 'require', 'node', 'browser']) {
+      if (!(condKey in obj)) continue;
+      const sub = resolveExportTarget(obj[condKey]);
+      if (!types && sub.types) types = sub.types;
+      if (!js && sub.js) js = sub.js;
+    }
     return { types, js };
   }
   return { types: null, js: null };
@@ -52,6 +125,7 @@ export function resolveDtsPath(baseDir: string, candidatePath: string | null | u
     abs,
     abs.replace(/\.(m|c)?js$/, '.d.ts'),
     abs.replace(/\.(m|c)?js$/, '.d.mts'),
+    abs.replace(/\.(m|c)?js$/, '.d.cts'),
     path.join(abs, 'index.d.ts'),
     `${abs}.d.ts`,
     `${abs}.ts`,
@@ -65,13 +139,18 @@ export function resolveDtsPath(baseDir: string, candidatePath: string | null | u
   return null;
 }
 
-function extractExportsFromDts(
-  dtsFile: string | null,
-  visited = new Set<string>(),
-  depth = 0,
-): Set<string> {
+function hasExportKeyword(node: ts.Node): boolean {
+  if (!ts.canHaveModifiers(node)) return false;
+  return Boolean(ts.getModifiers(node)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword));
+}
+
+/**
+ * Extracts top-level value/component exports from a declaration file using the TypeScript AST
+ * (ignoring comments and declarations nested inside namespaces). Cycles are guarded by `visited`.
+ */
+function extractExportsFromDts(dtsFile: string | null, visited = new Set<string>()): Set<string> {
   const symbols = new Set<string>();
-  if (!dtsFile || visited.has(dtsFile) || depth > 6 || !fs.existsSync(dtsFile)) {
+  if (!dtsFile || visited.has(dtsFile) || !fs.existsSync(dtsFile)) {
     return symbols;
   }
   visited.add(dtsFile);
@@ -79,39 +158,56 @@ function extractExportsFromDts(
   let content: string;
   try {
     content = fs.readFileSync(dtsFile, 'utf8');
-  } catch {
-    return symbols;
+  } catch (err) {
+    throw new Error(`Failed to read declaration file "${dtsFile}": ${(err as Error).message}`);
   }
 
-  const declRe =
-    /export\s+(?:declare\s+)?(?:const|let|var|function|class|abstract\s+class|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)/g;
-  let m: RegExpExecArray | null;
-  while ((m = declRe.exec(content)) !== null) {
-    if (m[1]) symbols.add(m[1]);
-  }
+  const sf = ts.createSourceFile(dtsFile, content, ts.ScriptTarget.Latest, true);
 
-  const namedRe = /export\s+(?!type\s*\{)\{([^}]+)\}(?:\s*from\s*['"]([^'"]+)['"])?/g;
-  while ((m = namedRe.exec(content)) !== null) {
-    const items = (m[1] ?? '').split(',');
-    for (const raw of items) {
-      const trimmed = raw.trim();
-      if (!trimmed || trimmed.startsWith('type ')) continue;
-      const parts = trimmed.split(/\s+as\s+/);
-      const exportedName = (parts[1] ?? parts[0] ?? '').trim();
-      if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(exportedName) && exportedName !== 'default') {
-        symbols.add(exportedName);
+  for (const stmt of sf.statements) {
+    if (ts.isExportDeclaration(stmt)) {
+      if (stmt.isTypeOnly) continue;
+      const spec =
+        stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)
+          ? stmt.moduleSpecifier.text
+          : null;
+
+      if (!stmt.exportClause) {
+        // export * from './...'
+        if (spec && spec.startsWith('.')) {
+          const nextFile = resolveDtsPath(path.dirname(dtsFile), spec);
+          if (nextFile) {
+            for (const s of extractExportsFromDts(nextFile, visited)) {
+              symbols.add(s);
+            }
+          }
+        }
+      } else if (ts.isNamedExports(stmt.exportClause)) {
+        for (const el of stmt.exportClause.elements) {
+          if (el.isTypeOnly) continue;
+          const exportedName = el.name.text;
+          if (exportedName && exportedName !== 'default') {
+            symbols.add(exportedName);
+          }
+        }
       }
+      continue;
     }
-  }
 
-  const starRe = /export\s+\*\s+from\s+['"]([^'"]+)['"]/g;
-  while ((m = starRe.exec(content)) !== null) {
-    const rel = m[1];
-    if (!rel || !rel.startsWith('.')) continue;
-    const nextFile = resolveDtsPath(path.dirname(dtsFile), rel);
-    if (nextFile) {
-      for (const s of extractExportsFromDts(nextFile, visited, depth + 1)) {
-        symbols.add(s);
+    if (!hasExportKeyword(stmt)) continue;
+
+    if (
+      (ts.isFunctionDeclaration(stmt) ||
+        ts.isClassDeclaration(stmt) ||
+        ts.isEnumDeclaration(stmt)) &&
+      stmt.name
+    ) {
+      symbols.add(stmt.name.text);
+    } else if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name)) {
+          symbols.add(decl.name.text);
+        }
       }
     }
   }
@@ -126,85 +222,44 @@ function getPropertyNameText(name: ts.PropertyName): string | null {
   return null;
 }
 
-export function collectPropsFromTypeNode(
-  typeNode: ts.TypeNode,
-  declMap: Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>,
-  resolveImportedType: (typeName: string) => { props: string[]; allowsHtmlProps: boolean },
-  visited = new Set<string>(),
-): { props: Set<string>; allowsHtmlProps: boolean } {
+export interface CollectedProps {
+  props: Set<string>;
+  allowsHtmlProps: boolean;
+  omittedHtmlProps: Set<string>;
+}
+
+export type ImportedTypeResolver = (typeName: string) => {
+  props: string[];
+  allowsHtmlProps: boolean;
+  omittedHtmlProps?: string[];
+};
+
+function mergeBranchResults(branches: CollectedProps[]): CollectedProps {
   const props = new Set<string>();
   let allowsHtmlProps = false;
+  const htmlBranches: CollectedProps[] = [];
 
-  if (ts.isTypeLiteralNode(typeNode)) {
-    for (const member of typeNode.members) {
-      if (ts.isPropertySignature(member) || ts.isMethodSignature(member)) {
-        const name = getPropertyNameText(member.name);
-        if (name) props.add(name);
-      }
-    }
-  } else if (ts.isIntersectionTypeNode(typeNode) || ts.isUnionTypeNode(typeNode)) {
-    for (const part of typeNode.types) {
-      const sub = collectPropsFromTypeNode(part, declMap, resolveImportedType, visited);
-      for (const p of sub.props) props.add(p);
-      if (sub.allowsHtmlProps) allowsHtmlProps = true;
-    }
-  } else if (ts.isParenthesizedTypeNode(typeNode)) {
-    return collectPropsFromTypeNode(typeNode.type, declMap, resolveImportedType, visited);
-  } else if (ts.isTypeReferenceNode(typeNode)) {
-    const rawName = typeNode.typeName.getText();
-    const shortName = rawName.includes('.') ? rawName.split('.').pop()! : rawName;
-
-    if (
-      /HTMLAttributes|ButtonHTMLAttributes|AnchorHTMLAttributes|InputHTMLAttributes|TextareaHTMLAttributes|SelectHTMLAttributes|Attributes|ComponentProps|DOMAttributes/.test(
-        rawName,
-      )
-    ) {
+  for (const b of branches) {
+    for (const p of b.props) props.add(p);
+    if (b.allowsHtmlProps) {
       allowsHtmlProps = true;
+      htmlBranches.push(b);
     }
+  }
 
-    if ((shortName === 'Partial' || shortName === 'Required' || shortName === 'Readonly') && typeNode.typeArguments?.[0]) {
-      return collectPropsFromTypeNode(typeNode.typeArguments[0], declMap, resolveImportedType, visited);
-    }
-
-    if (shortName === 'Omit' && typeNode.typeArguments?.[0] && typeNode.typeArguments?.[1]) {
-      const base = collectPropsFromTypeNode(typeNode.typeArguments[0], declMap, resolveImportedType, visited);
-      const omitted = extractStringLiteralUnion(typeNode.typeArguments[1]);
-      for (const p of base.props) {
-        if (!omitted.has(p)) props.add(p);
-      }
-      allowsHtmlProps = base.allowsHtmlProps;
-      return { props, allowsHtmlProps };
-    }
-
-    if (shortName === 'Pick' && typeNode.typeArguments?.[0] && typeNode.typeArguments?.[1]) {
-      const base = collectPropsFromTypeNode(typeNode.typeArguments[0], declMap, resolveImportedType, visited);
-      const picked = extractStringLiteralUnion(typeNode.typeArguments[1]);
-      for (const p of picked) {
-        props.add(p);
-      }
-      // Also include any matching props from base
-      for (const p of base.props) {
-        if (picked.has(p)) props.add(p);
-      }
-      return { props, allowsHtmlProps: false };
-    }
-
-    if (!visited.has(shortName)) {
-      visited.add(shortName);
-      const localDecl = declMap.get(shortName);
-      if (localDecl) {
-        const sub = collectPropsFromDeclaration(localDecl, declMap, resolveImportedType, visited);
-        for (const p of sub.props) props.add(p);
-        if (sub.allowsHtmlProps) allowsHtmlProps = true;
-      } else {
-        const imported = resolveImportedType(shortName);
-        for (const p of imported.props) props.add(p);
-        if (imported.allowsHtmlProps) allowsHtmlProps = true;
+  // An HTML prop is omitted only if EVERY HTML-allowing branch omits it AND no branch explicitly declares it
+  const omittedHtmlProps = new Set<string>();
+  if (htmlBranches.length > 0) {
+    const firstOmitted = htmlBranches[0]!.omittedHtmlProps;
+    for (const key of firstOmitted) {
+      if (props.has(key)) continue;
+      if (htmlBranches.every((b) => b.omittedHtmlProps.has(key))) {
+        omittedHtmlProps.add(key);
       }
     }
   }
 
-  return { props, allowsHtmlProps };
+  return { props, allowsHtmlProps, omittedHtmlProps };
 }
 
 function extractStringLiteralUnion(node: ts.TypeNode): Set<string> {
@@ -223,70 +278,172 @@ function extractStringLiteralUnion(node: ts.TypeNode): Set<string> {
   return out;
 }
 
-export function collectPropsFromDeclaration(
-  decl: ts.InterfaceDeclaration | ts.TypeAliasDeclaration,
+function resolveNamedTypeReference(
+  rawName: string,
+  typeArguments: readonly ts.TypeNode[] | undefined,
   declMap: Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>,
-  resolveImportedType: (typeName: string) => { props: string[]; allowsHtmlProps: boolean },
-  visited = new Set<string>(),
-): { props: Set<string>; allowsHtmlProps: boolean } {
-  const props = new Set<string>();
-  let allowsHtmlProps = false;
+  resolveImportedType: ImportedTypeResolver,
+  ancestors: Set<string>,
+): CollectedProps {
+  const shortName = rawName.includes('.') ? rawName.split('.').pop()! : rawName;
 
-  if (ts.isInterfaceDeclaration(decl)) {
-    for (const member of decl.members) {
+  if (
+    (shortName === 'Partial' || shortName === 'Required' || shortName === 'Readonly') &&
+    typeArguments?.[0]
+  ) {
+    return collectPropsFromTypeNode(typeArguments[0], declMap, resolveImportedType, ancestors);
+  }
+
+  if (shortName === 'Omit' && typeArguments?.[0] && typeArguments?.[1]) {
+    const base = collectPropsFromTypeNode(typeArguments[0], declMap, resolveImportedType, ancestors);
+    const omitted = extractStringLiteralUnion(typeArguments[1]);
+    const props = new Set<string>();
+    for (const p of base.props) {
+      if (!omitted.has(p)) props.add(p);
+    }
+    const omittedHtmlProps = new Set<string>(base.omittedHtmlProps);
+    if (base.allowsHtmlProps) {
+      for (const k of omitted) omittedHtmlProps.add(k);
+    }
+    return {
+      props,
+      allowsHtmlProps: base.allowsHtmlProps,
+      omittedHtmlProps,
+    };
+  }
+
+  if (shortName === 'Pick' && typeArguments?.[0] && typeArguments?.[1]) {
+    const base = collectPropsFromTypeNode(typeArguments[0], declMap, resolveImportedType, ancestors);
+    const picked = extractStringLiteralUnion(typeArguments[1]);
+    const props = new Set<string>();
+    for (const p of picked) props.add(p);
+    for (const p of base.props) {
+      if (picked.has(p)) props.add(p);
+    }
+    return { props, allowsHtmlProps: false, omittedHtmlProps: new Set() };
+  }
+
+  // Prefer resolving a locally declared type before checking DOM type names
+  if (!ancestors.has(shortName)) {
+    const nextAncestors = new Set(ancestors);
+    nextAncestors.add(shortName);
+
+    const localDecl = declMap.get(shortName);
+    if (localDecl) {
+      return collectPropsFromDeclaration(localDecl, declMap, resolveImportedType, nextAncestors);
+    }
+
+    if (isRecognizedDomHtmlType(rawName)) {
+      return { props: new Set(), allowsHtmlProps: true, omittedHtmlProps: new Set() };
+    }
+
+    const imported = resolveImportedType(shortName);
+    return {
+      props: new Set(imported.props),
+      allowsHtmlProps: imported.allowsHtmlProps,
+      omittedHtmlProps: new Set(imported.omittedHtmlProps ?? []),
+    };
+  }
+
+  return { props: new Set(), allowsHtmlProps: false, omittedHtmlProps: new Set() };
+}
+
+export function collectPropsFromTypeNode(
+  typeNode: ts.TypeNode,
+  declMap: Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>,
+  resolveImportedType: ImportedTypeResolver,
+  ancestors = new Set<string>(),
+): CollectedProps {
+  if (ts.isTypeLiteralNode(typeNode)) {
+    const props = new Set<string>();
+    for (const member of typeNode.members) {
       if (ts.isPropertySignature(member) || ts.isMethodSignature(member)) {
         const name = getPropertyNameText(member.name);
         if (name) props.add(name);
       }
     }
+    return { props, allowsHtmlProps: false, omittedHtmlProps: new Set() };
+  }
+
+  if (ts.isIntersectionTypeNode(typeNode) || ts.isUnionTypeNode(typeNode)) {
+    const branches = typeNode.types.map((part) =>
+      collectPropsFromTypeNode(part, declMap, resolveImportedType, new Set(ancestors)),
+    );
+    return mergeBranchResults(branches);
+  }
+
+  if (ts.isParenthesizedTypeNode(typeNode)) {
+    return collectPropsFromTypeNode(typeNode.type, declMap, resolveImportedType, ancestors);
+  }
+
+  if (ts.isTypeReferenceNode(typeNode)) {
+    return resolveNamedTypeReference(
+      typeNode.typeName.getText(),
+      typeNode.typeArguments,
+      declMap,
+      resolveImportedType,
+      ancestors,
+    );
+  }
+
+  return { props: new Set(), allowsHtmlProps: false, omittedHtmlProps: new Set() };
+}
+
+export function collectPropsFromDeclaration(
+  decl: ts.InterfaceDeclaration | ts.TypeAliasDeclaration,
+  declMap: Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>,
+  resolveImportedType: ImportedTypeResolver,
+  ancestors = new Set<string>(),
+): CollectedProps {
+  if (ts.isInterfaceDeclaration(decl)) {
+    const ownProps = new Set<string>();
+    for (const member of decl.members) {
+      if (ts.isPropertySignature(member) || ts.isMethodSignature(member)) {
+        const name = getPropertyNameText(member.name);
+        if (name) ownProps.add(name);
+      }
+    }
+
+    const branches: CollectedProps[] = [
+      { props: ownProps, allowsHtmlProps: false, omittedHtmlProps: new Set() },
+    ];
+
     if (decl.heritageClauses) {
       for (const clause of decl.heritageClauses) {
         for (const expr of clause.types) {
           const text = expr.expression.getText();
-          const shortName = text.includes('.') ? text.split('.').pop()! : text;
-          if (
-            /HTMLAttributes|ButtonHTMLAttributes|AnchorHTMLAttributes|Attributes|ComponentProps|DOMAttributes/.test(
+          branches.push(
+            resolveNamedTypeReference(
               text,
-            )
-          ) {
-            allowsHtmlProps = true;
-          }
-          if (!visited.has(shortName)) {
-            visited.add(shortName);
-            const target = declMap.get(shortName);
-            if (target) {
-              const sub = collectPropsFromDeclaration(target, declMap, resolveImportedType, visited);
-              for (const p of sub.props) props.add(p);
-              if (sub.allowsHtmlProps) allowsHtmlProps = true;
-            } else {
-              const imported = resolveImportedType(shortName);
-              for (const p of imported.props) props.add(p);
-              if (imported.allowsHtmlProps) allowsHtmlProps = true;
-            }
-          }
+              expr.typeArguments,
+              declMap,
+              resolveImportedType,
+              new Set(ancestors),
+            ),
+          );
         }
       }
     }
-  } else if (ts.isTypeAliasDeclaration(decl)) {
-    const sub = collectPropsFromTypeNode(decl.type, declMap, resolveImportedType, visited);
-    for (const p of sub.props) props.add(p);
-    if (sub.allowsHtmlProps) allowsHtmlProps = true;
+
+    return mergeBranchResults(branches);
   }
 
-  return { props, allowsHtmlProps };
+  return collectPropsFromTypeNode(decl.type, declMap, resolveImportedType, ancestors);
 }
 
-function parseTypesFromFile(filePath: string): {
+interface ParsedDtsFile {
+  sourceFile: ts.SourceFile;
   declMap: Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>;
-  imports: Map<string, string>;
-} {
-  const declMap = new Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>();
-  const imports = new Map<string, string>();
-  if (!fs.existsSync(filePath)) return { declMap, imports };
-  const text = fs.readFileSync(filePath, 'utf8');
-  const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true);
+  imports: Map<string, { module: string; importedName: string }>;
+}
 
-  for (const stmt of sf.statements) {
+function parseTypesFromFile(filePath: string): ParsedDtsFile {
+  const declMap = new Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>();
+  const imports = new Map<string, { module: string; importedName: string }>();
+  const text = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
+  const sourceFile = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true);
+
+  for (const stmt of sourceFile.statements) {
     if (ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) {
       declMap.set(stmt.name.text, stmt);
     } else if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
@@ -294,13 +451,47 @@ function parseTypesFromFile(filePath: string): {
       const clause = stmt.importClause;
       if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
         for (const el of clause.namedBindings.elements) {
-          imports.set(el.name.text, mod);
+          const importedName = el.propertyName ? el.propertyName.text : el.name.text;
+          imports.set(el.name.text, { module: mod, importedName });
         }
       }
     }
   }
 
-  return { declMap, imports };
+  return { sourceFile, declMap, imports };
+}
+
+function findButtonPropsTypeNodes(sourceFile: ts.SourceFile): ts.TypeNode[] {
+  const found: ts.TypeNode[] = [];
+
+  for (const stmt of sourceFile.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === 'Button') {
+      const firstParam = stmt.parameters[0];
+      if (firstParam?.type) found.push(firstParam.type);
+    } else if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (!ts.isIdentifier(decl.name) || decl.name.text !== 'Button') continue;
+        if (!decl.type) continue;
+        if (ts.isFunctionTypeNode(decl.type)) {
+          const firstParam = decl.type.parameters[0];
+          if (firstParam?.type) found.push(firstParam.type);
+        } else if (ts.isTypeLiteralNode(decl.type)) {
+          for (const member of decl.type.members) {
+            if (ts.isCallSignatureDeclaration(member)) {
+              const firstParam = member.parameters[0];
+              if (firstParam?.type) found.push(firstParam.type);
+            }
+          }
+        } else if (ts.isTypeReferenceNode(decl.type)) {
+          if (decl.type.typeArguments?.[0]) {
+            found.push(decl.type.typeArguments[0]);
+          }
+        }
+      }
+    }
+  }
+
+  return found;
 }
 
 function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContract | null {
@@ -313,11 +504,10 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
 
   let buttonDts = candidates.find((c) => fs.existsSync(c)) ?? null;
   if (!buttonDts) {
-    const found = walkFilesSorted(pkgDir, (f, name) => name === 'Button.d.ts', 5);
+    const found = walkFilesSorted(pkgDir, (_f, name) => name === 'Button.d.ts', { maxFiles: 5 });
     buttonDts = found[0] ?? null;
   }
   if (!buttonDts) {
-    // Fallback: check root index.d.ts for inline ButtonProps (e.g. minimal fixture stubs)
     const rootIdx = path.join(pkgDir, 'index.d.ts');
     if (fs.existsSync(rootIdx)) {
       buttonDts = rootIdx;
@@ -326,8 +516,8 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
     }
   }
 
-  const parsedCache = new Map<string, ReturnType<typeof parseTypesFromFile>>();
-  const getParsed = (fp: string) => {
+  const parsedCache = new Map<string, ParsedDtsFile>();
+  const getParsed = (fp: string): ParsedDtsFile => {
     let hit = parsedCache.get(fp);
     if (!hit) {
       hit = parseTypesFromFile(fp);
@@ -339,9 +529,15 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
   const resolveFromFile = (
     filePath: string,
     typeName: string,
-    depth: number,
-  ): { props: string[]; allowsHtmlProps: boolean } => {
-    if (depth > 4) return { props: [], allowsHtmlProps: false };
+    activeStack: Set<string>,
+  ): { props: string[]; allowsHtmlProps: boolean; omittedHtmlProps: string[] } => {
+    const stackKey = `${filePath}::${typeName}`;
+    if (activeStack.has(stackKey)) {
+      return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
+    }
+    const nextStack = new Set(activeStack);
+    nextStack.add(stackKey);
+
     const { declMap, imports } = getParsed(filePath);
     const local = declMap.get(typeName);
     if (local) {
@@ -349,63 +545,99 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
         local,
         declMap,
         (importedName) => {
-          const mod = imports.get(importedName);
-          if (!mod || !mod.startsWith('.')) return { props: [], allowsHtmlProps: false };
-          const nextFile = resolveDtsPath(path.dirname(filePath), mod);
-          if (!nextFile) return { props: [], allowsHtmlProps: false };
-          return resolveFromFile(nextFile, importedName, depth + 1);
+          const imp = imports.get(importedName);
+          if (!imp || !imp.module.startsWith('.')) {
+            return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
+          }
+          const nextFile = resolveDtsPath(path.dirname(filePath), imp.module);
+          if (!nextFile) return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
+          return resolveFromFile(nextFile, imp.importedName, nextStack);
         },
         new Set([typeName]),
       );
-      return { props: [...res.props], allowsHtmlProps: res.allowsHtmlProps };
+      return {
+        props: [...res.props],
+        allowsHtmlProps: res.allowsHtmlProps,
+        omittedHtmlProps: [...res.omittedHtmlProps],
+      };
     }
-    const mod = imports.get(typeName);
-    if (mod && mod.startsWith('.')) {
-      const nextFile = resolveDtsPath(path.dirname(filePath), mod);
+
+    const imp = imports.get(typeName);
+    if (imp && imp.module.startsWith('.')) {
+      const nextFile = resolveDtsPath(path.dirname(filePath), imp.module);
       if (nextFile) {
-        return resolveFromFile(nextFile, typeName, depth + 1);
+        return resolveFromFile(nextFile, imp.importedName, nextStack);
       }
     }
-    return { props: [], allowsHtmlProps: false };
+    return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
   };
 
-  const { declMap } = getParsed(buttonDts);
-  const propSet = new Set<string>();
-  let allowsHtmlProps = false;
+  const parsed = getParsed(buttonDts);
+  const { sourceFile, declMap, imports } = parsed;
 
-  // Gather all Button*Props declarations in Button.d.ts
-  const buttonTypeNames = [...declMap.keys()].filter(
-    (name) => name === 'ButtonProps' || /^Button.*Props$/.test(name),
-  );
-  if (buttonTypeNames.length === 0) {
+  // Start strictly from the exported `Button` declaration's own parameter type(s),
+  // falling back ONLY to exact `ButtonProps` (never unrelated `ButtonGroupProps`).
+  const buttonParamTypes = findButtonPropsTypeNodes(sourceFile);
+  const branches: CollectedProps[] = [];
+
+  const fileImportResolver: ImportedTypeResolver = (importedName) => {
+    const imp = imports.get(importedName);
+    if (!imp || !imp.module.startsWith('.')) {
+      return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
+    }
+    const nextFile = resolveDtsPath(path.dirname(buttonDts!), imp.module);
+    if (!nextFile) return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
+    return resolveFromFile(nextFile, imp.importedName, new Set());
+  };
+
+  if (buttonParamTypes.length > 0) {
+    for (const typeNode of buttonParamTypes) {
+      // Unwrap PolymorphicOverloadProps<T, P, ...> if present by inspecting type arguments
+      if (
+        ts.isTypeReferenceNode(typeNode) &&
+        /Polymorphic/i.test(typeNode.typeName.getText()) &&
+        typeNode.typeArguments
+      ) {
+        for (const arg of typeNode.typeArguments) {
+          branches.push(collectPropsFromTypeNode(arg, declMap, fileImportResolver));
+        }
+      } else {
+        branches.push(collectPropsFromTypeNode(typeNode, declMap, fileImportResolver));
+      }
+    }
+  } else if (declMap.has('ButtonProps')) {
+    const res = resolveFromFile(buttonDts, 'ButtonProps', new Set());
+    branches.push({
+      props: new Set(res.props),
+      allowsHtmlProps: res.allowsHtmlProps,
+      omittedHtmlProps: new Set(res.omittedHtmlProps),
+    });
+  } else {
     return null;
   }
 
-  for (const name of buttonTypeNames) {
-    const res = resolveFromFile(buttonDts, name, 0);
-    for (const p of res.props) propSet.add(p);
-    if (res.allowsHtmlProps) allowsHtmlProps = true;
-  }
+  const merged = mergeBranchResults(branches);
 
-  // Gravity polymorphic Button also accepts `component` prop in polymorphic overload
-  if (declMap.has('ButtonProps')) {
-    const raw = fs.readFileSync(buttonDts, 'utf8');
-    if (/\bcomponent\??\s*:/.test(raw) || /Polymorphic/.test(raw)) {
-      propSet.add('component');
-    }
-    if (/\bqa\??\s*:/.test(raw) || /QAProps/.test(raw)) {
-      propSet.add('qa');
-    }
-    if (/\bDOMProps\b/.test(raw)) {
-      propSet.add('className');
-      propSet.add('style');
-    }
+  // If ButtonProps uses polymorphic overload or extends DOMProps/QAProps in Button.d.ts
+  const raw = fs.readFileSync(buttonDts, 'utf8');
+  if (/\bPolymorphic/.test(raw) || /\bcomponent\??\s*:/.test(raw)) {
+    merged.props.add('component');
+  }
+  if (/\bQAProps\b/.test(raw) && !merged.omittedHtmlProps.has('qa')) {
+    merged.props.add('qa');
+  }
+  if (/\bDOMProps\b/.test(raw)) {
+    if (!merged.omittedHtmlProps.has('className')) merged.props.add('className');
+    if (!merged.omittedHtmlProps.has('style')) merged.props.add('style');
   }
 
   return {
     componentName: 'Button',
-    declaredProps: [...propSet].sort(),
-    allowsHtmlProps,
+    declaredProps: [...merged.props].sort(),
+    allowsHtmlProps: merged.allowsHtmlProps,
+    ...(merged.omittedHtmlProps.size > 0
+      ? { omittedHtmlProps: [...merged.omittedHtmlProps].sort() }
+      : {}),
     sourceFile: path.relative(pkgDir, buttonDts).replace(/\\/g, '/'),
   };
 }

@@ -54,12 +54,15 @@ export interface CreateEslintConfigOptions {
 function toJsTsGlobs(includeGlobs: string[]): string[] {
   const out: string[] = [];
   for (const glob of includeGlobs) {
-    if (/\.(css|scss|less|sass)\}?$/.test(glob) && !/\b(ts|tsx|js|jsx|mts|cts|mjs|cjs)\b/.test(glob)) {
+    if (
+      /\.(css|scss|less|sass)\}?$/.test(glob) &&
+      !/\b(ts|tsx|js|jsx|mts|cts|mjs|cjs)\b/.test(glob)
+    ) {
       continue;
     }
     out.push(glob);
   }
-  return out.length > 0 ? out : ['**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}'];
+  return out;
 }
 
 function resolveReactVersion(cwd: string): string {
@@ -99,18 +102,25 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
     ignores.push(`${policy.truecanvas.routeDir}/**`);
   }
 
-  const baseConfigs: Linter.Config[] =
-    options.extendGravityConfig === false
-      ? []
-      : [
-          ...gravityBaseConfig,
-          ...gravityReactConfig,
-          ...gravityA11yConfig,
-        ];
+  const extendGravity = options.extendGravityConfig !== false;
+  const baseConfigs: Linter.Config[] = extendGravity
+    ? [...gravityBaseConfig, ...gravityReactConfig, ...gravityA11yConfig]
+    : [];
 
-  const tsSafetyRules: Linter.RulesRecord = {
-    'react/react-in-jsx-scope': 'off',
-    '@typescript-eslint/ban-ts-comment': [
+  const ignoresConfig: Linter.Config = {
+    name: 'gravity-compliance/ignores',
+    ignores,
+  };
+
+  // Do NOT broaden ESLint scope to the entire repo if policy.sources.include has zero JS/TS globs
+  if (files.length === 0) {
+    return [ignoresConfig, ...baseConfigs];
+  }
+
+  const tsSafetyRules: Linter.RulesRecord = {};
+  if (extendGravity) {
+    tsSafetyRules['react/react-in-jsx-scope'] = 'off';
+    tsSafetyRules['@typescript-eslint/ban-ts-comment'] = [
       'error',
       {
         'ts-expect-error': true,
@@ -118,16 +128,16 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
         'ts-nocheck': true,
         'ts-check': false,
       },
-    ],
-    '@typescript-eslint/no-explicit-any': 'error',
-  };
+    ];
+    tsSafetyRules['@typescript-eslint/no-explicit-any'] = 'error';
 
-  if (options.typeChecked) {
-    tsSafetyRules['@typescript-eslint/no-unsafe-assignment'] = 'error';
-    tsSafetyRules['@typescript-eslint/no-unsafe-argument'] = 'error';
-    tsSafetyRules['@typescript-eslint/no-unsafe-member-access'] = 'error';
-    tsSafetyRules['@typescript-eslint/no-unsafe-call'] = 'error';
-    tsSafetyRules['@typescript-eslint/no-unsafe-return'] = 'error';
+    if (options.typeChecked) {
+      tsSafetyRules['@typescript-eslint/no-unsafe-assignment'] = 'error';
+      tsSafetyRules['@typescript-eslint/no-unsafe-argument'] = 'error';
+      tsSafetyRules['@typescript-eslint/no-unsafe-member-access'] = 'error';
+      tsSafetyRules['@typescript-eslint/no-unsafe-call'] = 'error';
+      tsSafetyRules['@typescript-eslint/no-unsafe-return'] = 'error';
+    }
   }
 
   const complianceConfig: Linter.Config = {
@@ -142,11 +152,15 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
     },
     settings: {
       'gravity-compliance': settings,
-      react: {
-        version: resolveReactVersion(cwd),
-      },
+      ...(extendGravity
+        ? {
+            react: {
+              version: resolveReactVersion(cwd),
+            },
+          }
+        : {}),
     },
-    ...(options.typeChecked
+    ...(extendGravity && options.typeChecked
       ? {
           languageOptions: {
             parserOptions: {
@@ -169,11 +183,6 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
       'gravity-compliance/no-unknown-tokens': 'error',
       'gravity-compliance/no-raw-suppressions': 'error',
     },
-  };
-
-  const ignoresConfig: Linter.Config = {
-    name: 'gravity-compliance/ignores',
-    ignores,
   };
 
   return [ignoresConfig, ...baseConfigs, complianceConfig];

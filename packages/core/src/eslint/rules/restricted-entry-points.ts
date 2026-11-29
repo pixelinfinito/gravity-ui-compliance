@@ -1,4 +1,5 @@
 import type { Rule } from 'eslint';
+import { extractStaticStringExpression } from '../ast-helpers.js';
 import { getRelativeFilePath, getRuleSettings, matchesAppPatterns } from '../context.js';
 
 type AnyNode = Record<string, any>;
@@ -47,6 +48,12 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
           checkImport(node, node.source.value);
         }
       },
+      TSImportEqualsDeclaration(node: AnyNode) {
+        if (node.moduleReference?.type === 'TSExternalModuleReference') {
+          const spec = extractStaticStringExpression(node.moduleReference.expression);
+          if (spec !== null) checkImport(node, spec);
+        }
+      },
       ExportNamedDeclaration(node: AnyNode) {
         if (typeof node.source?.value === 'string') {
           checkImport(node, node.source.value);
@@ -58,16 +65,13 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
         }
       },
       ImportExpression(node: AnyNode) {
-        if (node.source?.type === 'Literal' && typeof node.source.value === 'string') {
-          checkImport(node, node.source.value);
-        }
+        const spec = extractStaticStringExpression(node.source);
+        if (spec !== null) checkImport(node, spec);
       },
       CallExpression(node: AnyNode) {
         if (node.callee?.type !== 'Identifier' || node.callee.name !== 'require') return;
-        const arg = node.arguments?.[0];
-        if (arg?.type === 'Literal' && typeof arg.value === 'string') {
-          checkImport(node, arg.value);
-        }
+        const spec = extractStaticStringExpression(node.arguments?.[0]);
+        if (spec !== null) checkImport(node, spec);
       },
     };
   },

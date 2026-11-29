@@ -150,7 +150,7 @@ describe('policy-file validator', () => {
           sources: { include: ['apps/**/*.{ts,tsx}'] },
         }),
       ),
-    ).toThrowError(/does not cover required canvas files/);
+    ).toThrowError(/cover all canvas files/);
 
     expect(() =>
       validatePolicy(
@@ -161,7 +161,7 @@ describe('policy-file validator', () => {
           },
         }),
       ),
-    ).toThrowError(/excludes non-routeDir canvas files/);
+    ).toThrowError(/exclude non-routeDir canvas files/);
   });
 
   it('evaluates intrinsic selectors and fails closed on opaque spreads or dynamic attributes', () => {
