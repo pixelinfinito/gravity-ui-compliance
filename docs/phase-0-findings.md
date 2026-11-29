@@ -109,7 +109,12 @@ All seven ADRs are marked **`Proposed`** until stakeholders sign off on the open
 | [ADR 0004](adr/0004-native-table-policy.md) | Proposed | Default `tablePolicy: "interactive-only"` (allow simple static `<table>`, gate interactive `<table>`, optional `"strict"`), type-aware `<input>` mapping (`date|time` -> `@gravity-ui/date-components`). |
 | [ADR 0005](adr/0005-repo-packaging-layout.md) | Proposed | Two-package workspace monorepo: `@pixelinfinito/gravity-ui-compliance` (`packages/core`) + `@pixelinfinito/gravity-ui-compliance-truecanvas` (`packages/truecanvas`). |
 | [ADR 0006](adr/0006-truecanvas-go-nogo-and-provider.md) | Proposed | **GO (Fork-Free)** on `truecanvas@0.7.2`; Next.js Path (a) root-layout provider, Vite Path (b) per-frame provider + Path (c) upstream PR for Assets previews; mandatory hash-guarded 3-way-merge rollback with fail-closed conflict handling. |
-| [ADR 0007](adr/0007-multi-kit-ecosystem-and-compat.md) | Proposed | Dual-track v7/v8 core support, 6-kit Truecanvas incompatibility warnings, explicit subpath bans alongside `no-deprecated`, TS `<6.1.0` bound, **Phase 1 blocking ESLint rule closing the polymorphic `<Button>` excess-prop gap**. |
+| [ADR 0007](adr/0007-multi-kit-ecosystem-and-compat.md) | Proposed (superseded in part by ADR 0008) | Dual-track v7/v8 core support, 6-kit Truecanvas incompatibility warnings, explicit subpath bans alongside `no-deprecated`, TS `<6.1.0` bound, **Phase 1 blocking ESLint rule closing the polymorphic `<Button>` excess-prop gap**. |
+| [ADR 0008](adr/0008-policy-driven-engine.md) | Proposed | Policy-driven consumer-agnostic engine, wrapper mode primary, deferred baseline/waiver/multi-repo/Tailwind-bridge/MCP-proxy capabilities to `openspec/backlog.md`, and Truecanvas React 19 / `uikit 7.51.x` verification boundary. |
+
+### Open Phase 1b Verification Item
+
+- [ ] **Render a design-system-wrapped component in a Truecanvas `0.7.2` canvas on `@gravity-ui/uikit@7.51.0` + `React 19.3`:** Phase 0 verified `uikit@8.3.0` on `React 19.1.0`; `uikit@7.51.0` declares React 19 peer compatibility (`^16.14.0 || ^17.0.0 || ^18.0.0 || ^19.0.0`) but has not been rendered inside Truecanvas `0.7.2`. If this check fails in Phase 1b, record the failure and raise it as a consumer decision rather than automatically reimposing a `uikit` v8 requirement. *(Phase 0 Spike (d) already answered the real in-editor edit and adjacent/overlapping conflict rollback cases at commit `b7b6260`; see `openspec/backlog.md` under `truecanvas-mcp-proxy` for the remaining browser-UI rollback check if the proxy is ever revived.)*
 
 ### Verification Scope & CI Re-Execution
 

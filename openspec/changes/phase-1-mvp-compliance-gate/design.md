@@ -1,59 +1,57 @@
-# Design
+# Design: Policy-Driven Gate Core
 
 ## Context
 
-See `proposal.md` for motivation and `phase-0-verification-spikes` for upstream empirical verification across all 23 `@gravity-ui/*` visual/UI kits. Phase 1 delivers the core `@pixelinfinito/gravity-ui-compliance` package and its multi-repo distribution assets. It consumes Phase 0 ADRs `0001`–`0007` locking the UI-kit classifier & registry contract (missing `exports` fallbacks, subpath React entrypoints, `@gravity-ui/icons/metadata.json`, dynamic kit CSS prefixes), waiver UX, simple `<table>` + date-input policy, and workspace packaging layout.
+See `proposal.md` and [ADR 0008](../../../docs/adr/0008-policy-driven-engine.md). Phase 1 builds `@pixelinfinito/gravity-ui-compliance` as a generic, consumer-agnostic development tool driven by a versioned JSON policy file. The engine contains no consumer-specific names, package identifiers, or file paths; all tests use neutral fixtures (e.g., `@example/ui`, `packages/ui`, `apps/web`, `apps/admin`).
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Enforce deterministic Gravity UI compliance across all installed `@gravity-ui/*` UI kits in both production code (`src/`) and Truecanvas canvas files (`canvas/**/*.canvas.tsx`) at pre-commit, agent stop hooks, and CI.
-- Keep pre-commit fast (`< 10 s` on changed files) by restricting the pre-commit path to pure-AST ESLint + Stylelint rules and deferring type-checked rules (`tsc --noEmit`, `@typescript-eslint/no-deprecated`, scoped `no-unsafe-*`) to CI.
-- Support both `@gravity-ui/uikit` v7 (`7.x`) and v8 (`8.x`) plus all installed UI companion kits from a single published engine version via the lazy local registry.
-- Close every identified bypass vector (raw disable comments, `@ts-expect-error`, `as any` prop spreads, waiver swap-outs, baseline inflation, denylisted dependencies, tracked `routeDir`, config tampering) with dedicated negative tests.
+- Validate a versioned consumer policy fail-closed on load (rejecting unknown fields, unsupported selectors, and unanalysable inputs).
+- Enforce wrapper-mode Gravity UI compliance deterministically across application code and `canvas/**/*.canvas.tsx` using only rules and symbols derived from the policy and local registry.
+- Close the Phase 0 polymorphic `<Button>` TypeScript excess-property hole in MVP via a pure-AST ESLint check against registry-declared props ([ADR 0007](../../../docs/adr/0007-multi-kit-ecosystem-and-compat.md)).
+- Keep pre-commit fast (`< 10 s` on changed files) with a pure-AST fast path while running type-checked verification (`tsc --noEmit`, scoped `no-unsafe-*`) in full checks and CI.
 
 **Non-Goals:**
-- Implementing the Truecanvas MCP proxy, live `watch` dev overlay, or token bridge generator (isolated in `phase-1b-truecanvas-prototyping` under `@pixelinfinito/gravity-ui-compliance-truecanvas`).
-- Implementing Phase 2 depth rules (`no-private-tokens`, `no-hardcoded-typography`, `no-hardcoded-border-radius`, `no-deprecated-api` multi-kit legacy/deprecated subpaths, `no-hardcoded-spacing`), mechanical auto-fixes, `gravity-ui-lint init`, or multi-workspace monorepo resolution (isolated in `phase-2-token-depth-and-rollout`).
-- Implementing heuristic advisory checks (isolated in `phase-3-advisory-tier`) or runtime Playwright/Storybook/axe QA (Phase 4, separate proposal).
+- Legacy baselines (`baseline-ceiling`), time-limited waivers (`exception-governance` beyond raw-disable bans), multi-repo CI distribution, SemVer rollout guarantees, self-serve doc sets, Tailwind color rules, or multi-kit auto-classification (all tracked in [`openspec/backlog.md`](../../backlog.md)).
+- Truecanvas setup/watch integration (isolated in `phase-1b-truecanvas-prototyping`).
+- Speculative token-depth or advisory rules (deferred to `phase-2-token-depth-and-rollout` pilot feedback and `openspec/backlog.md`).
 
 ## Decisions
 
-### 1. Monorepo-ready workspace structure for dual-package publishing
-Structure this repository as a workspace (e.g., `packages/core` publishing `@pixelinfinito/gravity-ui-compliance`, ready for `packages/truecanvas` in Phase 1b, shared `fixtures/`, `templates/`, and `.github/workflows/`), finalized by Phase 0 ADR `0005`.
-- *Rationale*: Lets `@pixelinfinito/gravity-ui-compliance-truecanvas` release on pre-1.0 Truecanvas cadence without forcing version bumps on repos that do not prototype, while sharing registry types and test fixtures.
+### 1. Versioned, Fail-Closed Policy Schema (`policy-file`)
+Define a strict JSON schema (`schemaVersion: 1`) loaded via `--policy <path>` (or default policy filename) and validated before any rule executes. Every policy section—design-system package, pinned Gravity package allowlist, checked/excluded source globs, forbidden intrinsic elements with attribute selectors (e.g., `input:not([type=hidden])`, `a[href]`), forbidden intrinsic props (`role`, `tabIndex`, `contentEditable`, `on*`), forbidden class prefixes, forbidden color literal kinds, per-app restricted entry points, optional competing-library denylist, and one accessibility-exception path—uses `additionalProperties: false`. Any unknown field, unsupported CSS/attribute selector syntax, or unanalysable JSX/CSS construct fails closed with an explicit error.
 
-### 2. UI-kit classification and multi-strategy registry extraction
-Classify installed `@gravity-ui/*` packages into UI kits vs. non-UI backend/tooling packages (ignoring `nodekit`, `expresskit`, `postgreskit`, `gateway`, `eslint-config`, `stylelint-config`, `i18n-*`, `uikit-themer`, etc. unless explicitly included). For each UI kit:
-- Traverse public root and subpath exports from `package.json#exports` (`./react`, `./uikit`, `./atoms`, `./view`, `./pages/*`, etc.), skipping private `./_/*` subpaths.
-- Fall back to `types`/`typings`/`main` + built stylesheet walking when `exports` is absent (`navigation`, `illustrations`, `onboarding`, `react-data-table`).
-- Read `@gravity-ui/icons/metadata.json` directly for structured icon indexing.
-- Record per-kit CSS variable prefixes and internal BEM class prefixes dynamically so `no-unknown-tokens` and `no-unsafe-overrides` work uniformly across all 23 kits.
+### 2. Policy-Scoped Lazy Registry (`package-registry`)
+Read only the Gravity packages listed in `policy.gravityAllowlist` plus `policy.designSystem.package` from local `node_modules` and workspace exports, cached by lockfile + policy hash under `node_modules/.cache/gravity-ui-compliance/` with zero `postinstall` hooks. Extract:
+- Design-system package exported component names (used in violation replacement suggestions).
+- CSS custom properties and internal class prefixes declared by policy-listed Gravity packages.
+- Declared prop name sets for polymorphic-generic Gravity components (`Button` in `uikit` v7 and v8).
 
-### 3. Two-speed execution model (Pure-AST fast path vs. Type-checked CI path)
-Separate pure-AST ESLint + Stylelint checks from type-checked TypeScript checks (`tsc --noEmit`, scoped `no-unsafe-*`, and later `@typescript-eslint/no-deprecated`).
-- *Rationale*: Keeps pre-commit `< 10 s` and enables `< 200 ms` reuse by Phase 1b's MCP proxy and `watch` mode without paying TypeScript program startup on every edit.
+### 3. Wrapper-Mode Primary Rule Engine (`gate-lint-rules`)
+All ESLint, Stylelint, and dependency rules consume the validated policy and registry:
+- **Wrapper import boundary:** `@gravity-ui/*` imports outside `policy.designSystem.path` fail at gate tier; messages name matching exports discovered from `policy.designSystem.package` and never suggest direct `@gravity-ui/*` imports.
+- **Allowlist & pins:** Direct dependencies and imports of `@gravity-ui/*` packages must match `policy.gravityAllowlist` (name and exact pin); optional `policy.deniedLibraries` adds competing-library blocks when configured.
+- **Forbidden intrinsics, props, and restyle:** Pure-AST ESLint checks enforce policy intrinsic selectors, forbidden intrinsic props (`role`, `tabIndex`, `contentEditable`, `on*`), `no-restyle` (banning `className` and `style` on design-system components), per-app restricted entry points, and the single configured accessibility-exception path.
+- **Type-safe props + `<Button>` excess-prop check:** Pairs `tsc --noEmit`, `@typescript-eslint/ban-ts-comment`, and scoped `no-explicit-any`/`no-unsafe-*` with a pure-AST ESLint rule validating `<Button>` JSX attributes against registry-declared props in both design-system and app code.
+- **Style & token rules:** Stylelint and ESLint check policy-configured forbidden color literal kinds (suggest-only, never auto-fixed), policy + registry forbidden class prefixes (allowing configured theme roots), and unknown tokens against policy-scoped Gravity variables.
+- **Raw suppression ban & canvas hygiene:** Unconditionally bans raw `eslint-disable*`, `stylelint-disable*`, `@ts-ignore`, and `@ts-expect-error`, lints `canvas/**/*.canvas.tsx` at gate tier, and fails when generated `routeDir` files are tracked in git.
 
-### 4. Suggest-only policy for colors, native elements, and cross-library imports
-Never register ESLint/Stylelint autofixers for `no-hardcoded-colors`, `no-native-component`, or `no-unapproved-ui-library`. Instead emit structured `replacement` payloads (including `@gravity-ui/date-components` for `input[type="date|time|datetime-local|month"]`, `@gravity-ui/table` for `table` on v8, `@gravity-ui/charts` for charting competitors, and property-appropriate semantic color tokens).
-- *Rationale*: Semantic tokens share identical hex values in light mode and diverge in dark/high-contrast themes; native and third-party components have incompatible prop contracts.
-
-### 5. Structured waiver mechanism and base-branch set-diff governance
-Implement the waiver format selected in Phase 0 ADR `0003` (defaulting to single-line IDE-compatible `eslint-disable-next-line` / `stylelint-disable-next-line` directives carrying `-- <reason> (expires YYYY-MM-DD, owner @team)`, paired with `@eslint-community/eslint-comments/no-restricted-disable` and a custom Stylelint comment rule). Enforce human approval via a CI set-diff comparator against the PR base ref rather than relying on native `CODEOWNERS` for arbitrary feature files.
-
-### 6. Fingerprint baseline & pluggable CLI extension hook
-Compute each baseline entry key from `(normalizedRepoRelativePath, ruleId, astOrSelectorFingerprint)` with occurrence counts rather than line/column numbers. Design `gravity-ui-lint` command dispatch so optional companion subcommands (`truecanvas-mcp`, `watch`, `sync-registry --truecanvas`) register dynamically when `@pixelinfinito/gravity-ui-compliance-truecanvas` is installed, while always guaranteeing the compact 3-line summary footer.
+### 4. Minimal Workspace & CLI Surface (`cli-and-distribution`)
+Ship `packages/core` (`@pixelinfinito/gravity-ui-compliance`) exporting `/eslint`, `/stylelint`, `/registry`, and `gravity-ui-lint` (`check`, `sync-registry`) with deterministic JSON output, a compact three-line stderr summary footer, and one agent stop-hook template plus one pre-commit template.
 
 ## Risks / Trade-offs
 
-- [Non-UI `@gravity-ui/*` package misclassified as a UI kit or vice versa] → Pair heuristic classification (React/UIKit peer + CSS/JSX exports) with explicit `registry.includePackages` / `registry.ignorePackages` config escapes.
-- [Denylisting `react-grid-layout` breaks repos installing `@gravity-ui/dashkit`] → Restrict dependency-diff and `no-restricted-imports` checks to direct `package.json` entries and direct source imports so transitive dependencies inside `node_modules/@gravity-ui/dashkit` remain unaffected.
-- [False positives > 2% on real pilot code for `no-hardcoded-colors` or `no-native-component`] → Ship explicit configuration escape hatches (chart palettes, SVG exemptions, router link allowlist, allowed wrapper directories) and triage >= 100 findings per rule on the pilot repo before declaring MVP exit.
-- [Kit-specific non-`--g-` prefixes create unexpected conflicts with app-local custom properties] → Extract only prefixes actually declared inside installed UI `@gravity-ui/*` stylesheets and allow per-repo `ignorePrefixes` overrides.
+- [Supported selector grammar for forbidden intrinsic elements could drift if left informal] -> Specify an explicit, minimal AST-evaluated selector subset (`tag`, `tag[attr]`, `tag[attr=val]`, `tag:not([attr=val])`) and fail closed on any selector outside that grammar.
+- [Dynamic expressions on JSX props or class names can hide violations] -> Fail closed on unanalysable spreads or dynamic tags targeting forbidden intrinsics/props rather than silently passing.
+- [Deferring baselines and waivers means legacy consumers cannot onboard without reviving backlog items] -> Intentional per ADR `0008`; revival triggers are recorded in `openspec/backlog.md`.
 
-## Migration Plan
+## Exit Verification
 
-1. Verify all Phase 0 ADRs (`0001`–`0007`) and stakeholder open questions are signed off.
-2. Publish `@pixelinfinito/gravity-ui-compliance@1.0.0-alpha` to the chosen registry and onboard the pilot repository via `baseline init` + 7-file core footprint.
-3. Run the pilot triage (target `< 2%` FP per rule, determinism diff, bypass negative suite, timing benchmarks).
-4. Onboard a second repository using only `README.md` and shipped templates to validate self-serve adoption, then tag `1.0.0`.
+A neutral fixture policy passes one valid fixture and fails six invalid fixtures:
+1. Raw `<button>` rendered in an app (or raw button allowed by misconfigured check).
+2. An application file importing directly from `@gravity-ui/*`.
+3. The configured accessibility-exception pattern used inside an application file outside the allowed exception path.
+4. A forbidden intrinsic prop (`role`, `tabIndex`, `contentEditable`, `on*`) passed on an intrinsic element.
+5. Gravity internal class names (e.g., `.g-button`) targeted in application styles.
+6. A restricted entry point imported by a denied application.

@@ -1,31 +1,26 @@
-# Proposal
+# Proposal: Pilot Feedback
 
 ## Why
 
-Once the Phase 1 MVP gate stabilizes on the pilot repository, teams need deeper design-token enforcement across all installed `@gravity-ui/*` UI kits (banning private palette vars, hardcoded typography, hardcoded border radii, deprecated/internal kit subpaths, and unstandardized spacing), safe mechanical auto-fixes where semantics are preserved, self-serve project scaffolding (`gravity-ui-lint init`), and multi-workspace monorepo resolution so adoption scales across heterogeneous repositories.
+Building speculative token-depth rules, auto-fixers, repo scaffolders, and multi-workspace monorepo machinery before observing real usage risks high maintenance overhead and false positives on rules the first consumer does not yet need. Per [ADR 0008](../../../docs/adr/0008-policy-driven-engine.md), Phase 2 is re-scoped to **Pilot feedback**: new rules and policy fields are added strictly in response to concrete compliance violations observed getting through during the first consumer's pilot journey, while previously planned token-depth, scaffolder, and monorepo requirements move to [`openspec/backlog.md`](../../backlog.md) with explicit revival triggers.
 
 ## What Changes
 
-- Add five extended compliance rules following the SemVer warn-before-gate rollout contract (`< 2%` false-positive rate over one release before promotion to error):
-  - `no-private-tokens`: flags `--g-color-private-*`, internal `--_*` calculation variables, and non-public component/kit variables across all installed UI `@gravity-ui/*` packages verified in Phase 0 ADR `0002`.
-  - `no-hardcoded-typography`: flags raw font-size/line-height/font-family literals across Stylelint and ESLint (including raw Tailwind font-size utilities when enabled).
-  - `no-hardcoded-border-radius`: flags raw `border-radius` pixel/rem literals and unmapped Tailwind radius utilities (per official `gravity-ui/skills`), suggesting `--g-border-radius-{xs|s|m|l|xl}` and component `--g-*-border-radius` tokens while allowing `0`, `50%`, and `9999px`/`full`.
-  - `no-deprecated-api`: pairs `@typescript-eslint/no-deprecated` (gating in CI) and private internal subpath blocking (`@gravity-ui/markdown-editor/_/*`) with advisory `no-restricted-imports` on legacy/deprecated kit subpaths (`@gravity-ui/uikit/legacy` with `@gravity-ui/table` / `@gravity-ui/normalized-list` routing, `@gravity-ui/dynamic-forms/deprecated`, `@gravity-ui/charts/migration/v1`, and superseded `@gravity-ui/chartkit` -> `@gravity-ui/charts`), paired with a documented re-baseline flow for major upgrades.
-  - `no-hardcoded-spacing`: ships initially at warning severity across Stylelint and ESLint before promotion to gate tier in a future major release.
-- Implement strictly mechanical, semantics-preserving auto-fixes (e.g., same-API symbol renames and subpath moves), explicitly continuing to prohibit auto-fixing color literals, native HTML elements, or cross-library imports.
-- Deliver the `gravity-ui-lint init` scaffolder auto-detecting installed UI `@gravity-ui/*` kits and generating each adopting repo's 7-file core footprint (plus the 3+ Truecanvas prototyping files when prototyping mode is selected).
-- Extend the lazy registry and `gravity-ui-lint` CLI (`--workspace <path>`) to support multi-workspace monorepos where individual packages run different `@gravity-ui/uikit` versions, companion kit sets, or lockfiles.
+- Re-scope `phase-2-token-depth-and-rollout` to a single evidence-driven capability, `pilot-feedback`:
+  - Add rules or policy checks **only** when a concrete violation escapes the Phase 1 policy-driven gate during the first consumer's pilot journey, backed by a minimal neutral regression fixture.
+  - Keep every pilot-driven addition policy-driven and consumer-agnostic (zero consumer-specific names or paths in engine code).
+  - Validate every addition for false positives on the pilot repository and neutral fixture corpus before enabling it as a blocking gate rule.
+- Move all 7 requirements of `token-and-api-depth-rules` (`no-private-tokens`, `no-hardcoded-typography`, `no-hardcoded-border-radius`, `no-deprecated-api`, legacy subpath warnings, `no-hardcoded-spacing`, mechanical auto-fixes) and all 2 requirements of `scaffolding-and-monorepo` (`gravity-ui-lint init`, per-workspace monorepo registry) to [`openspec/backlog.md`](../../backlog.md).
 
 ## Capabilities
 
 ### New Capabilities
-- `token-and-api-depth-rules`: Extended token, typography, border-radius, spacing, and multi-kit deprecated/internal-API rules (`no-private-tokens`, `no-hardcoded-typography`, `no-hardcoded-border-radius`, `no-deprecated-api`, `no-hardcoded-spacing`) plus mechanical-only safe auto-fixes and major-upgrade re-baseline flows.
-- `scaffolding-and-monorepo`: Self-serve `gravity-ui-lint init` repository scaffolder (with multi-kit auto-detection) and per-workspace registry/CLI resolution (`--workspace <path>`) for heterogeneous monorepos.
+- `pilot-feedback`: Evidence-gated rule and policy-schema additions driven exclusively by real compliance escapes observed during the first consumer's pilot journey, verified against neutral fixtures and pilot triage.
 
 ### Modified Capabilities
 
 ## Impact
 
-- Extends `@pixelinfinito/gravity-ui-compliance` (`/eslint`, `/stylelint`, `/registry`, `gravity-ui-lint` CLI), its multi-kit fixture corpus, and documentation (`docs/rules/`, `docs/configuration.md`, `docs/upgrading.md`).
-- Depends on `phase-1-mvp-compliance-gate` and Phase 0 ADRs `0002` and `0007` (component CSS variable boundaries and multi-kit deprecation inventory).
-- Releases new rules at warning severity in a minor version per strict SemVer; rule promotions to gating errors ship only after holding `< 2%` FP for one release and require a major version bump.
+- Extends `packages/core` (`@pixelinfinito/gravity-ui-compliance`) only where empirical pilot escapes demonstrate a gap in Phase 1 enforcement.
+- Preserves strict consumer neutrality: every new check is configured via the versioned policy schema rather than hardcoded consumer logic.
+- Defers speculative token-depth, scaffolder, and multi-repo requirements to `openspec/backlog.md` until triggered.
