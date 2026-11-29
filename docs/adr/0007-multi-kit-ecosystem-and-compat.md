@@ -1,6 +1,6 @@
 # ADR 0007: Multi-Kit Ecosystem Compatibility, Deprecation Boundaries, and Tooling Interop
 
-- **Status:** Proposed (Phase 0 verified against all 23 `@gravity-ui/*` UI kits; awaiting stakeholder sign-off)
+- **Status:** Proposed (Phase 0 verified against all 23 `@gravity-ui/*` UI kits; awaiting stakeholder sign-off). Superseded in part by [ADR 0008](0008-policy-driven-engine.md).
 - **Date:** 2026-11-28
 - **Evidence:** [`spikes/phase-0/outputs/peer-compatibility-23-kits.json`](../../spikes/phase-0/outputs/peer-compatibility-23-kits.json), [`spikes/phase-0/outputs/base-tools-verification.json`](../../spikes/phase-0/outputs/base-tools-verification.json), [`spikes/phase-0/outputs/registry-gravity-v7.json`](../../spikes/phase-0/outputs/registry-gravity-v7.json), [`spikes/phase-0/outputs/registry-gravity-v8.json`](../../spikes/phase-0/outputs/registry-gravity-v8.json)
 
@@ -28,7 +28,7 @@ Live audit of all 23 published `@gravity-ui/*` visual/UI kits against `@gravity-
 
 1. **Dual-Track Ecosystem Support (`uikit` v7 and v8):**
    - Core `@pixelinfinito/gravity-ui-compliance` supports **both** `uikit` v7 (`7.x`) and v8 (`8.x`) plus all 23 visual/UI kits without requiring React 19 or Node 22.
-   - Truecanvas prototyping (`@pixelinfinito/gravity-ui-compliance-truecanvas`) requires React 19 + `uikit` v8 + Node 22+ and **automatically warns** in `sync-registry --truecanvas` whenever a repo installs any of the 6 incompatible kits (`chartkit`, `markdown-editor`, `blog-constructor`, `timeline`, `graph`, `onboarding`) or conflicting peer pairs (`aikit` + `page-constructor`, `dynamic-forms` under React 19), recommending replacement (`chartkit` -> `charts`) or scoping prototyping to a separate workspace.
+   - Truecanvas prototyping (`@pixelinfinito/gravity-ui-compliance-truecanvas`) requires React 19 and Node 22+ (`uikit@8.3.0` on React `19.1.0` is verified; `uikit@7.51.x` on React 19 is peer-compatible per npm metadata and pending Phase 1b verification per ADR `0008`); the two React 18-capped kits (`graph`, `onboarding`) conflict with React 19 regardless of `uikit` major, while the four `uikit ^7`-only kits (`chartkit`, `markdown-editor`, `blog-constructor`, `timeline`) conflict specifically with `uikit` v8 (automated `sync-registry --truecanvas` compatibility warnings for these kits and conflicting peer pairs are deferred to `openspec/backlog.md` per ADR `0008`).
 2. **Explicit Subpath Bans Paired with `@typescript-eslint/no-deprecated`:**
    - Do NOT rely on `@typescript-eslint/no-deprecated` alone.
    - Block internal subpaths (`@gravity-ui/markdown-editor/_/*` and any registry-discovered `./_/*`) as **errors**.

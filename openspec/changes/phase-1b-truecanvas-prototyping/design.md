@@ -1,61 +1,41 @@
-# Design
+# Design: Slim Truecanvas Prototyping Integration
 
 ## Context
 
-See `proposal.md` for motivation, `phase-0-verification-spikes` (Track B Spikes a–e and ADR `0006`) for empirical Truecanvas `0.7.2` verification, and `phase-1-mvp-compliance-gate` for the core registry and pure-AST gate-tier fast path. This phase ships `@pixelinfinito/gravity-ui-compliance-truecanvas` as a separately versioned companion package under `packages/truecanvas` so pre-1.0 Truecanvas updates never force core package releases.
+See `proposal.md`, [ADR 0006](../../../docs/adr/0006-truecanvas-go-nogo-and-provider.md), and [ADR 0008](../../../docs/adr/0008-policy-driven-engine.md). Truecanvas is a development-only prototyping surface backed by the consumer's design-system package. This phase ships a slim `@pixelinfinito/gravity-ui-compliance-truecanvas` companion package without an MCP proxy or Tailwind v4 token bridge.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Give agents and designers immediate (`< 200 ms`) Gravity-native compliance feedback while prototyping in Truecanvas without forking Truecanvas.
-- Close Gaps 1–5 from the Truecanvas source inspection (competing-library MCP tools, raw HTML defaults, Tailwind palette fallback, `<Provider>` wrapping, and generated `routeDir` hygiene) while keeping Phase 1 pre-commit/stop-hook/CI as the non-bypassable enforcement gate.
-- Guarantee concurrent human edits survive agent MCP rollbacks via file snapshots rather than Truecanvas `undo`.
+- Pin exact `truecanvas@0.7.2` as a peer dependency in `packages/truecanvas` so pre-1.0 upstream churn stays isolated from core `@pixelinfinito/gravity-ui-compliance`.
+- Wire `truecanvas.config.json#libraries` strictly to the consumer's design-system package from the policy file and render wrapped components inside a `data-theme`-synced Gravity `<Provider>`.
+- Provide `< 200 ms` live policy-driven compliance feedback via `gravity-ui-lint watch` and an optional dev-only frame overlay.
+- Guarantee the consumer's production build contains zero Truecanvas runtime, route, or overlay code.
+- Verify rendering of a design-system-wrapped component in a Truecanvas `0.7.2` canvas on `@gravity-ui/uikit@7.51.0` + `React 19.3`.
 
 **Non-Goals:**
-- Treating the MCP proxy as a security boundary or enforcement gate (agents can still connect over direct stdio/HTTP or edit files directly; Phase 1 pre-commit, stop hooks, and CI enforce compliance).
-- Forking `truecanvas` (if Phase 0 Spike (c) fails, ADR `0006` triggers re-scoping rather than a fork).
-- Supporting high-contrast or arbitrary custom themes inside Truecanvas's literal-value visual pickers (bridge covers light and dark themes; full theming remains in Gravity CSS).
+- `truecanvas-mcp-proxy` (MCP allowlist, competing-tool blocking, token/icon tools, snapshot rollback, sketch mode) — deferred to [`openspec/backlog.md`](../../backlog.md) with Phase 0 Spike (d) evidence preserved from commit `b7b6260`.
+- Tailwind v4 token bridge (`truecanvas-gravity.css`), CI staleness check, and multi-kit direct `@gravity-ui/*` `libraries` discovery — deferred to [`openspec/backlog.md`](../../backlog.md).
+- Forking `truecanvas`.
 
 ## Decisions
 
-### 1. Separate npm package (`@pixelinfinito/gravity-ui-compliance-truecanvas`) with CLI plugin discovery
-Publish the Truecanvas integration under `packages/truecanvas` pinning exact `truecanvas` version (`0.7.2`, updated deliberately per release) as a peerDependency. `gravity-ui-lint` dynamically loads `truecanvas-mcp`, `watch`, and `sync-registry --truecanvas` when this companion package is installed.
-- *Rationale*: Keeps `@modelcontextprotocol/sdk`, Truecanvas-specific logic, and pre-1.0 pin churn completely out of non-prototyping repositories.
+### 1. Separate Companion Package (`packages/truecanvas`)
+Publish `@pixelinfinito/gravity-ui-compliance-truecanvas` declaring `"truecanvas": "0.7.2"` and `@pixelinfinito/gravity-ui-compliance` as peer dependencies, registering the `watch` subcommand lazily into `gravity-ui-lint`.
 
-### 2. Fail-closed MCP proxy wrapping upstream Truecanvas MCP transport
-Implement `gravity-ui-lint truecanvas-mcp` using `@modelcontextprotocol/sdk` to sit in front of Truecanvas's local MCP server, classifying tools into three explicit sets in a version-pinned manifest:
-- `readOnlyAllowlist`: forwarded unchanged (except `get_design_tokens`, which is intercepted to return Gravity semantic tokens).
-- `mutatingAllowlist`: snapshotted before execution, forwarded, then validated via the core pure-AST runner (`< 200 ms`) on touched files (`insert_jsx`, `replace_node`, `set_props`, `set_text`, `set_class_name`, `move_node`, `duplicate_nodes`, `wrap_nodes`, `create_frame`, `update_frame`, `create_variants_frame`, `create_canvas`, `import_page`, `explore_copy`, `apply_to_page`, `create_component`, `insert_icon`, `add_background`, `apply_preset`, `redo`).
-- `explicitlyBlocked`: `install_library`, `add_shadcn_components` (rejected with Gravity guidance).
-- Any tool not listed: rejected fail-closed.
-- Additional proxy-hosted tool: `search_gravity_icons` querying `@gravity-ui/icons/metadata.json` via the core registry (with symbol-name fallback) for keyword and tag matching.
+### 2. Design-System Wrapper `libraries` & Dev-Only Provider (`truecanvas-setup`)
+Configure `truecanvas.config.json#libraries` to point at `policy.designSystem.package` rather than direct `@gravity-ui/*` kits. Ship `<GravityCanvasProvider>` observing `document.documentElement[data-theme]` (Next.js root layout or Vite per-frame wrapper per ADR `0006`) alongside a policy-compliant starter `.canvas.tsx` and concise prototyping guide.
 
-### 3. Multi-kit Truecanvas `libraries` sync and v7-only compatibility diagnostics
-Use the core registry's UI-kit classifier inside `sync-registry --truecanvas` to recommend/sync `truecanvas.config.json#libraries` across all installed visual `@gravity-ui/*` kits (including any subpath specifiers confirmed working in Phase 0 Spike (a)), while emitting explicit warnings for installed kits that pin `uikit ^7` or `react <=18` (`markdown-editor`, `chartkit`, `blog-constructor`, `timeline`, `graph`).
+### 3. Production Build Isolation
+Generate `routeDir` beforehand (simulating an active local Truecanvas session on disk) and verify via a production build audit (`next build` / `vite build`) that both the production route manifest and emitted bundles contain zero `truecanvas` runtime modules, generated `routeDir` routes/modules, `canvas/**/*.canvas.tsx` modules, or dev-only frame overlay code.
 
-### 4. File-level snapshot rollback with concurrent-edit guard
-Before forwarding a mutating call, snapshot target file contents and mtime/hash (or diff baseline of files modified by the call). If strict-mode validation fails (or `apply_to_page` fails in sketch mode), restore only the files mutated by that call rather than sending `undo` over MCP.
-- *Rationale*: Truecanvas funnels human canvas gestures and MCP edits through one undo stack; calling `undo` risks reverting an intervening human edit.
+### 4. Pure-AST Live Feedback (`truecanvas-live-watch`)
+Run the Phase 1 policy-driven pure-AST check inside `gravity-ui-lint watch` within `< 200 ms` per save on `canvas/**/*.canvas.tsx` and linked pages, printing concise rule IDs and design-system replacement exports.
 
-### 5. Resolved literal-value Tailwind v4 token bridge
-Resolve Gravity CSS custom properties from installed `.g-root_theme_light` and `.g-root_theme_dark` stylesheets into concrete literal CSS values inside `truecanvas-gravity.css` (`@theme` with `--color-*: initial;` plus `:root` and `[data-theme="dark"]` blocks), including radius, shadow, text-size, and font tokens. Embed a header comment containing the source lockfile hash so CI verifies freshness deterministically.
-- *Rationale*: Truecanvas ignores `node_modules` and renders `var(--g-color-*)` as blank swatches; resolving literal values makes swatches usable while mapping utilities back to Gravity tokens.
-
-### 6. Phase 0 ADR-driven Provider wrapper
-Implement whichever provider path ADR `0006` selects:
-- Path (a): Next.js root-layout `<Provider>` + lightweight `data-theme` attribute observer/theme-sync helper.
-- Path (b): `<GravityCanvasProvider>` component placed inside each `<Frame>` paired with an opt-in ESLint gate rule requiring `<GravityCanvasProvider>` as the sole root child of `<Frame>`.
-- Path (c): Upstream Truecanvas frame-wrapper configuration once landed.
+### 5. Open Stack Verification (`uikit 7.51.0` + `React 19.3` + `Truecanvas 0.7.2`)
+Phase 0 verified `uikit@8.3.0` on `React 19.1.0`; `uikit@7.51.0` declares React 19 peer compatibility (`^16.14.0 || ^17.0.0 || ^18.0.0 || ^19.0.0`) but is unverified inside Truecanvas `0.7.2`. Phase 1b executes a live rendering check of a wrapped component on that stack; if it fails, the failure is recorded and escalated as a consumer decision rather than automatically reimposing a `uikit` v8 requirement.
 
 ## Risks / Trade-offs
 
-- [Agent bypasses proxy via direct HTTP port `4800`, stdio `npx truecanvas mcp`, or `npx truecanvas connect`] → Explicitly documented as non-blocking feedback; Phase 1 pre-commit, agent stop hooks, and CI still block any resulting non-compliant `.canvas.tsx` or `package.json` change, and `CODEOWNERS` protects `.mcp.json` and editor MCP configs.
-- [Snapshot rollback races with rapid human edits to the exact same file within the `< 200 ms` window] → Compare post-call file content against expected proxy mutation scope and emit a warning rather than silently overwriting unrelated concurrent edits if the file hash changed unexpectedly.
-- [Tailwind v4 remains in production code for repos using linked-page frames] → Documented explicitly in `docs/truecanvas-prototyping.md` and requires explicit stakeholder sign-off before Phase 1b adoption.
-- [Truecanvas `0.7.x` changes tool names or `tokens.ts` 40-file scan ordering] → Pinned exact version peerDependency + CI tool-list snapshot test + bridge placement verified in Phase 0 Spike (b).
-
-## Migration Plan
-
-1. Confirm Phase 0 ADR `0006` returns `go` with a concrete provider path and pinned Truecanvas version (`0.7.2`).
-2. Confirm stakeholder sign-off on Node 22 + React 19 + `uikit` v8 + Tailwind v4 in prototyping repos and strict vs. sketch default mode.
-3. Publish `@pixelinfinito/gravity-ui-compliance-truecanvas` pinned to `truecanvas@0.7.2`, add prototyping checks to the reusable GitHub Actions workflow, and verify live Truecanvas sessions on the pilot repository.
+- [Unverified `uikit@7.51.0` + `React 19.3` rendering in Truecanvas `0.7.2` could hit runtime or bundler issues] -> Executed as the first verification task in Phase 1b; failures are escalated to the consumer without silently re-requiring `uikit` v8.
+- [Without an MCP proxy, agents connecting to Truecanvas MCP directly can write non-compliant JSX before pre-commit] -> Phase 1 stop hooks, pre-commit hooks, CI, and `truecanvas-live-watch` catch violations immediately; MCP proxy revives from `openspec/backlog.md` if misses prove disruptive.
