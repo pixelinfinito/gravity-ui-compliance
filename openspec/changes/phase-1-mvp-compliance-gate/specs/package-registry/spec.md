@@ -2,45 +2,27 @@
 
 ## Purpose
 
-Provides lazy, deterministic extraction of installed `@gravity-ui/*` visual/UI kit exports, CSS custom properties, icon metadata, per-kit internal class prefixes, and native-element mappings cached by lockfile hash.
+Provides lazy, lockfile-hashed extraction of CSS tokens, internal class prefixes, component exports, and polymorphic `<Button>` prop sets scoped strictly to the Gravity packages and design-system package named in the consumer policy.
 
 ## ADDED Requirements
 
 ### Requirement: Lazy lockfile-hashed registry generation without postinstall
-The registry subsystem SHALL generate package metadata lazily on the first compliance run or explicit `gravity-ui-lint sync-registry` invocation and cache it under `node_modules/.cache/gravity-ui-compliance/` keyed by lockfile hash, without relying on npm `postinstall` hooks.
+The registry subsystem SHALL build package metadata lazily on the first compliance run or `gravity-ui-lint sync-registry` call, caching deterministic JSON under `node_modules/.cache/gravity-ui-compliance/` keyed by lockfile, policy, and design-system public-export input hashes (or refreshing workspace exports independently) without npm `postinstall` hooks.
 
-#### Scenario: Running under --ignore-scripts or pnpm v10 defaults
-- **WHEN** a repository installs `@pixelinfinito/gravity-ui-compliance` with lifecycle scripts disabled and runs `gravity-ui-lint`
-- **THEN** the registry builds on demand from `node_modules/@gravity-ui/*`, caches the result by lockfile hash, and reuses the cache on subsequent runs while the lockfile is unchanged
+#### Scenario: Running under --ignore-scripts and regenerating on lockfile or design-system export changes
+- **WHEN** `gravity-ui-lint` runs twice under `--ignore-scripts` with unchanged inputs, once after renaming a local design-system export without modifying lockfile or policy, and once after changing the lockfile
+- **THEN** the second run reuses the cached registry while both the design-system export edit and the lockfile change invalidate and refresh the registry deterministically
 
-#### Scenario: Regenerating after dependency updates
-- **WHEN** the repository lockfile changes after upgrading a `@gravity-ui/*` package
-- **THEN** the next compliance run detects the hash mismatch and regenerates the cached registry deterministically
+### Requirement: Policy-scoped Gravity and design-system export extraction
+The registry subsystem SHALL extract exported component names from the Gravity packages listed in the policy's allowlist, extract the declared prop name set for polymorphic-generic Gravity `<Button>`, and extract public exports and wrapper prop contracts (distinguishing transparent re-exports from custom wrappers) from the policy's design-system package.
 
-### Requirement: UI-kit classification and non-UI package exclusion
-The registry subsystem SHALL classify installed `@gravity-ui/*` packages so only visual/UI component, icon, and illustration kits are indexed, excluding backend, i18n, build, and lint tooling packages (such as `nodekit`, `expresskit`, `postgreskit`, `eslint-config`, `stylelint-config`, `i18n-*`, and `uikit-themer`), while supporting explicit per-repo include/ignore overrides.
+#### Scenario: Extracting exports and prop contracts for policy-named packages and the design-system wrapper
+- **WHEN** the registry runs against a policy naming `@gravity-ui/uikit` and a local design-system package exporting both a transparent re-export and a custom wrapper `<Button>`
+- **THEN** it indexes design-system export names and wrapper prop contracts alongside `@gravity-ui/uikit` exports and Gravity `<Button>` declared props without scanning unlisted packages
 
-#### Scenario: Ignoring backend and lint tooling packages in node_modules
-- **WHEN** a repository installs `@gravity-ui/uikit`, `@gravity-ui/eslint-config`, `@gravity-ui/nodekit`, and `@gravity-ui/uikit-themer`
-- **THEN** the registry indexes `@gravity-ui/uikit` components and tokens and excludes `@gravity-ui/eslint-config`, `@gravity-ui/nodekit`, and `@gravity-ui/uikit-themer` from component exports
+### Requirement: Policy-scoped CSS token and class-prefix extraction
+The registry subsystem SHALL scan built stylesheets only for the Gravity packages declared in the policy allowlist to extract declared CSS custom properties, token prefixes, and internal class prefixes.
 
-### Requirement: Multi-kit root, subpath, and icon metadata extraction
-The registry subsystem SHALL inspect every installed UI `@gravity-ui/*` kit across root and public React subpath exports (`./react`, `./uikit`, `./atoms`, `./view`, `./pages/*`, skipping internal `./_/*`), fall back to `types`/`main` scanning when `package.json#exports` is absent (`navigation`, `illustrations`, `onboarding`, `react-data-table`), and ingest `@gravity-ui/icons/metadata.json` when present.
-
-#### Scenario: Extracting from missing-exports and subpath-export UI kits
-- **WHEN** the registry runs in a repository installing `@gravity-ui/navigation`, `@gravity-ui/illustrations`, `@gravity-ui/normalized-list`, `@gravity-ui/aikit`, and `@gravity-ui/icons`
-- **THEN** it extracts root and subpath React component names and structured icon metadata from `@gravity-ui/icons/metadata.json` without hardcoding package paths
-
-### Requirement: Per-kit CSS token and internal class-prefix extraction
-The registry subsystem SHALL scan built stylesheets of every installed UI `@gravity-ui/*` kit to extract declared CSS custom properties, CSS variable prefixes, and internal BEM class prefixes (including `.g-*`, `.gn-*`, `.pc-*`, `.bc-*`, `.dk-*`, `.g-aikit-*`, `.g-md-*`, `.g-date-*`, and `--pc-*`).
-
-#### Scenario: Discovering non-uikit CSS variable and class prefixes
-- **WHEN** a repository installs `@gravity-ui/navigation`, `@gravity-ui/aikit`, and `@gravity-ui/page-constructor`
-- **THEN** the registry records each kit's CSS custom properties and internal class prefixes (`.gn-*`, `.g-aikit-*`, `.pc-*`) dynamically for token and override rules
-
-### Requirement: Version-aware and kit-aware native-element replacement mapping
-The registry subsystem SHALL expose a short, hand-maintained native-element mapping aware of `@gravity-ui/uikit` v7 versus v8 and companion UI kits: mapping `table` to `Table` on v7 and `@gravity-ui/table` on v8, and resolving polymorphic `<input type>` targets including `date`, `time`, `datetime-local`, and `month` to `@gravity-ui/date-components` (`DatePicker` / `DateField`).
-
-#### Scenario: Resolving table and date-input replacements across uikit majors and companion kits
-- **WHEN** the registry is queried for `table` and `input[type="date"]` in a v8 repository versus a v7 repository
-- **THEN** `table` resolves to `@gravity-ui/table` on v8 and `Table` on v7, and `input[type="date"]` resolves to `DatePicker` / `DateField` from `@gravity-ui/date-components`
+#### Scenario: Extracting tokens and class prefixes from policy-listed Gravity packages
+- **WHEN** the registry extracts stylesheet metadata for a policy listing `@gravity-ui/uikit`
+- **THEN** it emits the exact declared CSS variables and internal class prefixes (such as `.g-*`) for `no-unknown-tokens` and `no-unsafe-overrides`

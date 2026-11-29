@@ -1,0 +1,309 @@
+{
+  "schemaVersion": "1.0.0",
+  "package": "truecanvas",
+  "version": "0.7.2",
+  "serverInfo": {
+    "name": "truecanvas",
+    "version": "0.1.0"
+  },
+  "capturedAt": "2026-11-28T22:19:37.990Z",
+  "toolCount": 49,
+  "toolNames": [
+    "add_animation",
+    "add_background",
+    "add_shadcn_components",
+    "apply_preset",
+    "apply_to_page",
+    "create_canvas",
+    "create_component",
+    "create_frame",
+    "create_variants_frame",
+    "delete_canvas",
+    "delete_nodes",
+    "duplicate_nodes",
+    "explore_copy",
+    "focus",
+    "get_canvas",
+    "get_component",
+    "get_design_tokens",
+    "get_node",
+    "get_selection",
+    "import_page",
+    "insert_icon",
+    "insert_jsx",
+    "install_library",
+    "list_canvases",
+    "list_comments",
+    "list_components",
+    "list_libraries",
+    "list_shots",
+    "make_shot",
+    "move_node",
+    "open_component",
+    "play_frame",
+    "redo",
+    "remove_animation",
+    "rename_canvas",
+    "replace_node",
+    "reply_comment",
+    "resolve_comment",
+    "screenshot_frame",
+    "search_icons",
+    "set_class_name",
+    "set_props",
+    "set_text",
+    "share_canvas",
+    "start_session",
+    "stop_session",
+    "undo",
+    "update_frame",
+    "wrap_nodes"
+  ],
+  "tools": [
+    {
+      "name": "add_animation",
+      "title": "Animate a layer",
+      "description": "Make a layer animate in when it scrolls into view. kind \"reveal\" wraps the layer in <Reveal> (effects: fade-up, fade-down, fade-in, blur-in, scale-in, slide-left, slide-right). kind \"text\" wraps the layer's text in <TextAnimate> (effects: words, letters, blur-in, slide-up, typewriter), keeping inline elements like <em>. The first use adds both components to the project (components/motion/), plain React, no dependencies. Calling it again on an animated layer updates its settings. For a staggered list, give each item a growing delay."
+    },
+    {
+      "name": "add_background",
+      "title": "Add background",
+      "description": "Put a component (typically a shader like MeshGradient or GrainGradient) behind a frame or layer, filling it. Optionally with a named preset."
+    },
+    {
+      "name": "add_shadcn_components",
+      "title": "Add shadcn/ui components",
+      "description": "Copy shadcn/ui components into the project with the shadcn CLI (sets shadcn up first if needed). They then show up in list_components."
+    },
+    {
+      "name": "apply_preset",
+      "title": "Apply preset",
+      "description": "Apply one of a component's named presets (see get_component) to a node."
+    },
+    {
+      "name": "apply_to_page",
+      "title": "Apply exploration to page",
+      "description": "Write an exploration frame (made with explore_copy) back to its page file: the page's returned JSX is replaced with the frame's content, needed imports are added and unused ones removed. The page's layouts are not changed. Undoable."
+    },
+    {
+      "name": "create_canvas",
+      "title": "Create canvas",
+      "description": "Create a new canvas file with a starter frame."
+    },
+    {
+      "name": "create_component",
+      "title": "Create a component",
+      "description": "Create a new component file in the project's components folder. With `from` (a node id), the selected layers move into it and are replaced by <Name />, imports included. Without it, a starter component is created and, with `parent`, inserted there. Then use open_component to design it."
+    },
+    {
+      "name": "create_frame",
+      "title": "Create frame",
+      "description": "Add a frame (artboard). Placed right of existing frames unless x/y are given. Omit height to hug content."
+    },
+    {
+      "name": "create_variants_frame",
+      "title": "Variants frame",
+      "description": "New frame showing a component once per value of a union/boolean prop. Great for reviewing states."
+    },
+    {
+      "name": "delete_canvas",
+      "title": "Delete canvas",
+      "description": "Delete a canvas (page) file. Ask the user first."
+    },
+    {
+      "name": "delete_nodes",
+      "title": "Delete",
+      "description": "Delete nodes or frames."
+    },
+    {
+      "name": "duplicate_nodes",
+      "title": "Duplicate",
+      "description": "Duplicate nodes or frames in place (frames are placed to the right)."
+    },
+    {
+      "name": "explore_copy",
+      "title": "Explore a copy of a page",
+      "description": "Copy a linked frame into a new exploration frame next to it. The copy lives in the canvas file, so you can try bold changes without touching the real page. When it's good, apply_to_page writes it back."
+    },
+    {
+      "name": "focus",
+      "title": "Show in editor",
+      "description": "Select and zoom to nodes or frames in the user's editor, to show them what you did."
+    },
+    {
+      "name": "get_canvas",
+      "title": "Read canvas tree",
+      "description": "Outline of a canvas: frames and their JSX tree with node ids, props and text."
+    },
+    {
+      "name": "get_component",
+      "title": "Component details",
+      "description": "Full prop types, defaults and docs of one component."
+    },
+    {
+      "name": "get_design_tokens",
+      "title": "Design tokens",
+      "description": "The project's Tailwind theme tokens (colors, fonts, radius, shadows) to use in className."
+    },
+    {
+      "name": "get_node",
+      "title": "Read node source",
+      "description": "Exact TSX source of a node, its props, and the component's prop types."
+    },
+    {
+      "name": "get_selection",
+      "title": "Get user selection",
+      "description": "What the user currently has selected in the Truecanvas editor, with the source of each node."
+    },
+    {
+      "name": "import_page",
+      "title": "Link an app page",
+      "description": "Add a frame showing one of the app's real pages, with its layouts. By default the frame is LINKED: its layers are the page's own JSX and editing them edits the page and layout files directly (git tracks it). Pages with data or logic are view only when linked. Pass copy=true for a detached copy in the canvas file instead."
+    },
+    {
+      "name": "insert_icon",
+      "title": "Insert icon",
+      "description": "Insert an icon from an installed library as a child of a frame or node, with its import. className defaults to size-4."
+    },
+    {
+      "name": "insert_jsx",
+      "title": "Insert JSX",
+      "description": "Insert a JSX snippet as a child of a frame or node. Catalog components are imported automatically."
+    },
+    {
+      "name": "install_library",
+      "title": "Install icon library",
+      "description": "Install an icon library into the project with its package manager (adds a dependency)."
+    },
+    {
+      "name": "list_canvases",
+      "title": "List canvases",
+      "description": "List canvas files with their frames."
+    },
+    {
+      "name": "list_comments",
+      "title": "Read comments",
+      "description": "Comments people left on the canvas (pinned to frames/layers), with the source of the commented layer. Address them, then resolve_comment."
+    },
+    {
+      "name": "list_components",
+      "title": "List components",
+      "description": "The project's React components with their props (from TypeScript types)."
+    },
+    {
+      "name": "list_libraries",
+      "title": "List libraries",
+      "description": "Icon libraries (installed or available) and shadcn/ui status for this project."
+    },
+    {
+      "name": "list_shots",
+      "title": "List shots",
+      "description": "The saved shots of a canvas (made in the editor's Shot dialog or with make_shot): frame, format, backdrop, framing."
+    },
+    {
+      "name": "make_shot",
+      "title": "Make a shot",
+      "description": "Stage a frame for social posts (X, LinkedIn): the frame as the app renders it, on a backdrop (a Paper shader, a gradient or a color), with framing (margin, corners, shadow, tilt, browser or phone chrome) at a social format, exported as a PNG in the project's shots/ folder. Settings are saved in <page>.shots.json, so the user can open the shot in the editor's Shot dialog and tweak it, and it can be exported again after design changes. Changes apply on top of the frame's latest shot (or the one given by id); pass new: true for another shot of the same frame. Returns a small preview to check the result."
+    },
+    {
+      "name": "move_node",
+      "title": "Move node",
+      "description": "Move a node to another parent (frame or node) at an index."
+    },
+    {
+      "name": "open_component",
+      "title": "Open a main component",
+      "description": "Add a main component frame for a project component (Figma's main component): its layers are the component's own JSX, edits go to its file, and every instance in the app follows. Expressions inside it (props, {children}) are read-only; className={cn(\"…\", className)} edits the static classes. Reuses the frame if it's already open."
+    },
+    {
+      "name": "play_frame",
+      "title": "Play a frame",
+      "description": "Show animations in the user's editor. \"play\": the frame becomes one screen tall and scrolls inside, so scroll reveals run like on the site. \"replay\": rerun the entrance animations. \"stop\": back to the full-height view. (screenshot_frame always captures animations finished.)"
+    },
+    {
+      "name": "redo",
+      "title": "Redo",
+      "description": "Redo the last undone change."
+    },
+    {
+      "name": "remove_animation",
+      "title": "Remove an animation",
+      "description": "Unwrap a layer's <Reveal> or <TextAnimate>, leaving the layer as it was. The import goes when no longer used."
+    },
+    {
+      "name": "rename_canvas",
+      "title": "Rename canvas",
+      "description": "Rename a canvas (page). Renames its .canvas.tsx file."
+    },
+    {
+      "name": "replace_node",
+      "title": "Replace node",
+      "description": "Replace a node (and its children) with a JSX snippet."
+    },
+    {
+      "name": "reply_comment",
+      "title": "Reply to a comment",
+      "description": "Reply in a comment thread, e.g. to explain a change or ask a question."
+    },
+    {
+      "name": "resolve_comment",
+      "title": "Resolve a comment",
+      "description": "Mark a comment thread as resolved once you've addressed it, optionally with a short note of what you changed."
+    },
+    {
+      "name": "screenshot_frame",
+      "title": "Screenshot frame",
+      "description": "PNG of a frame rendered by the real app. Use it to check your work."
+    },
+    {
+      "name": "search_icons",
+      "title": "Search icons",
+      "description": "Find icon names in an installed icon library. Without a query, lists the first icons."
+    },
+    {
+      "name": "set_class_name",
+      "title": "Set Tailwind classes",
+      "description": "Replace a node's className (Tailwind). Use for layout: flex, gap-*, p-*, items-*, justify-*."
+    },
+    {
+      "name": "set_props",
+      "title": "Set props",
+      "description": "Set literal props on a node. null removes the prop (falls back to its default)."
+    },
+    {
+      "name": "set_text",
+      "title": "Set text",
+      "description": "Replace the text content of a node (or of a text node)."
+    },
+    {
+      "name": "share_canvas",
+      "title": "Share canvas",
+      "description": "Share a canvas with a client as a link: every frame is rendered by the app and frozen into static HTML (no scripts, no API calls), then published to the studio's review site as a new version of the canvas's link. Without a review site set up, returns a local preview instead. Data the app showed while rendering is in the snapshot: use sample data, never real client data."
+    },
+    {
+      "name": "start_session",
+      "title": "Start a live session",
+      "description": "Start a live session on a canvas's share link: while it runs, people with access to the link see the real frames from the app (not the frozen snapshot), they update as the canvas is edited, everyone sees each other's cursors, and comments arrive instantly. The canvas must have been shared once (share_canvas). It runs until stop_session or until Truecanvas stops. Only start one when the user asks."
+    },
+    {
+      "name": "stop_session",
+      "title": "Stop a live session",
+      "description": "Stop a canvas's live session: the link goes back to its latest published version."
+    },
+    {
+      "name": "undo",
+      "title": "Undo",
+      "description": "Undo the last change on a canvas (yours or the user's)."
+    },
+    {
+      "name": "update_frame",
+      "title": "Update frame",
+      "description": "Rename, move, resize or theme a frame. height: null = hug content; theme: null = inherit."
+    },
+    {
+      "name": "wrap_nodes",
+      "title": "Wrap in auto layout",
+      "description": "Wrap sibling nodes in a <div> with Tailwind layout classes (default: flex flex-col gap-2)."
+    }
+  ]
+}

@@ -1,0 +1,292 @@
+{
+  "schemaVersion": "1.0.0",
+  "spike": "spike-c-provider-and-assets-preview",
+  "truecanvasVersion": "0.7.2",
+  "generatedAt": "2026-11-28T21:41:35.152Z",
+  "verdict": {
+    "forkFreePathExists": true,
+    "nextRootLayout": {
+      "frameLightStyled": true,
+      "frameDarkStyled": true,
+      "assetsPreviewLightStyled": true,
+      "assetsPreviewDarkStyled": true
+    },
+    "vitePerFrameWrapper": {
+      "frameLightStyled": true,
+      "frameDarkStyled": true,
+      "assetsPreviewLightStyled": false,
+      "assetsPreviewDarkStyled": false
+    },
+    "upstreamWrapperFeasibility": {
+      "recommendedForViteAssetsPreview": true,
+      "hookPoint": "In truecanvas/dist/runtime/host.js (TruecanvasHost + Preview) and dist/chunk-7AAZCUL5.js (viteEntry), adding an optional wrapper component config (or wrapping <Preview> in a user-provided provider) is a small ~20-line upstream PR without requiring a fork."
+    },
+    "discoveredBundlerCaveats": [
+      "Including @gravity-ui/aikit in truecanvas.config.json#libraries pulls @diplodoc/transform/lib/utilsFS.js (Node fs) into Next.js client component bundles via generated app/truecanvas/components.tsx; requires a browser fs fallback alias in next.config.ts.",
+      "Including @gravity-ui/navigation@8.0.4 in libraries pulls @gravity-ui/uikit/legacy List -> optional peer dependencies react-virtualized-auto-sizer and react-window into generated app/truecanvas/components.tsx; requires installing those optional peers or aliasing them.",
+      "Truecanvas generated components.tsx keys lazy imports by bare component name (Record<string, ComponentType>), so colliding names across kits (e.g. Alert in both @gravity-ui/uikit and @gravity-ui/aikit) overwrite each other depending on sort order."
+    ]
+  },
+  "sandboxes": {
+    "next": {
+      "framework": "next",
+      "appUrl": "http://localhost:3019",
+      "tcPort": 4820,
+      "checks": {
+        "frame-light": {
+          "url": "http://localhost:3019/truecanvas/main?frame=Light%20Frame&theme=light",
+          "screenshot": "spikes/phase-0/outputs/screenshots/next-frame-light.png",
+          "errors": [],
+          "htmlDataTheme": "light",
+          "htmlColorScheme": "light",
+          "hasGRoot": true,
+          "gRootClasses": [
+            "g-root",
+            "g-root_theme_light"
+          ],
+          "bodyClasses": [
+            "g-root",
+            "g-root_theme_light"
+          ],
+          "buttonFound": true,
+          "buttonClasses": [
+            "g-button",
+            "g-button_view_action",
+            "g-button_size_m",
+            "g-button_pin_round-round"
+          ],
+          "buttonBgColor": "rgba(0, 0, 0, 0)",
+          "buttonBeforeBgColor": "rgb(255, 190, 92)",
+          "buttonColor": "rgba(0, 0, 0, 0.85)",
+          "buttonFontFamily": "Inter, \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "buttonBeforeBorderRadius": "6px",
+          "cssVarBaseBackground": "#fff",
+          "cssVarBaseBrand": "#ffbe5c",
+          "bodyText": "Gravity UI Light (Root Layout Provider)\nAction Button"
+        },
+        "frame-dark": {
+          "url": "http://localhost:3019/truecanvas/main?frame=Dark%20Frame&theme=dark",
+          "screenshot": "spikes/phase-0/outputs/screenshots/next-frame-dark.png",
+          "errors": [],
+          "htmlDataTheme": "dark",
+          "htmlColorScheme": "dark",
+          "hasGRoot": true,
+          "gRootClasses": [
+            "g-root",
+            "g-root_theme_dark"
+          ],
+          "bodyClasses": [
+            "g-root",
+            "g-root_theme_dark"
+          ],
+          "buttonFound": true,
+          "buttonClasses": [
+            "g-button",
+            "g-button_view_action",
+            "g-button_size_m",
+            "g-button_pin_round-round"
+          ],
+          "buttonBgColor": "rgba(0, 0, 0, 0)",
+          "buttonBeforeBgColor": "rgb(255, 190, 92)",
+          "buttonColor": "rgba(0, 0, 0, 0.9)",
+          "buttonFontFamily": "Inter, \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "buttonBeforeBorderRadius": "6px",
+          "cssVarBaseBackground": "#221d22",
+          "cssVarBaseBrand": "#ffbe5c",
+          "bodyText": "Gravity UI Dark (Root Layout Provider)\nAction Button"
+        },
+        "assets-preview-light": {
+          "url": "http://localhost:3019/truecanvas/__preview?component=Button&props=%7B%22view%22%3A%22action%22%2C%22size%22%3A%22m%22%2C%22children%22%3A%22Preview%20Button%22%7D&theme=light",
+          "screenshot": "spikes/phase-0/outputs/screenshots/next-assets-preview-light.png",
+          "errors": [],
+          "htmlDataTheme": "light",
+          "htmlColorScheme": "light",
+          "hasGRoot": true,
+          "gRootClasses": [
+            "g-root",
+            "g-root_theme_light"
+          ],
+          "bodyClasses": [
+            "g-root",
+            "g-root_theme_light"
+          ],
+          "buttonFound": true,
+          "buttonClasses": [
+            "g-button",
+            "g-button_view_action",
+            "g-button_size_m",
+            "g-button_pin_round-round"
+          ],
+          "buttonBgColor": "rgba(0, 0, 0, 0)",
+          "buttonBeforeBgColor": "rgb(255, 190, 92)",
+          "buttonColor": "rgba(0, 0, 0, 0.85)",
+          "buttonFontFamily": "Inter, \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "buttonBeforeBorderRadius": "6px",
+          "cssVarBaseBackground": "#fff",
+          "cssVarBaseBrand": "#ffbe5c",
+          "bodyText": "Preview Button"
+        },
+        "assets-preview-dark": {
+          "url": "http://localhost:3019/truecanvas/__preview?component=Button&props=%7B%22view%22%3A%22action%22%2C%22size%22%3A%22m%22%2C%22children%22%3A%22Preview%20Button%22%7D&theme=dark",
+          "screenshot": "spikes/phase-0/outputs/screenshots/next-assets-preview-dark.png",
+          "errors": [],
+          "htmlDataTheme": "dark",
+          "htmlColorScheme": "dark",
+          "hasGRoot": true,
+          "gRootClasses": [
+            "g-root",
+            "g-root_theme_dark"
+          ],
+          "bodyClasses": [
+            "g-root",
+            "g-root_theme_dark"
+          ],
+          "buttonFound": true,
+          "buttonClasses": [
+            "g-button",
+            "g-button_view_action",
+            "g-button_size_m",
+            "g-button_pin_round-round"
+          ],
+          "buttonBgColor": "rgba(0, 0, 0, 0)",
+          "buttonBeforeBgColor": "rgb(255, 190, 92)",
+          "buttonColor": "rgba(0, 0, 0, 0.9)",
+          "buttonFontFamily": "Inter, \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "buttonBeforeBorderRadius": "6px",
+          "cssVarBaseBackground": "#221d22",
+          "cssVarBaseBrand": "#ffbe5c",
+          "bodyText": "Preview Button"
+        }
+      },
+      "tcLogTail": [
+        "  Editor   http://localhost:4820",
+        "  MCP      http://localhost:4820/mcp",
+        "  App      http://localhost:3019 (not running)",
+        "  Canvases main",
+        "",
+        "  Connect your agent: npx truecanvas connect (writes .mcp.json; commit it for your team)"
+      ]
+    },
+    "vite": {
+      "framework": "vite",
+      "appUrl": "http://localhost:5179",
+      "tcPort": 4819,
+      "checks": {
+        "frame-light": {
+          "url": "http://localhost:5179/truecanvas/main?frame=Light%20Frame&theme=light",
+          "screenshot": "spikes/phase-0/outputs/screenshots/vite-frame-light.png",
+          "errors": [],
+          "htmlDataTheme": "light",
+          "htmlColorScheme": "light",
+          "hasGRoot": true,
+          "gRootClasses": [
+            "g-root",
+            "g-root_theme_light"
+          ],
+          "bodyClasses": [],
+          "buttonFound": true,
+          "buttonClasses": [
+            "g-button",
+            "g-button_view_action",
+            "g-button_size_m",
+            "g-button_pin_round-round"
+          ],
+          "buttonBgColor": "rgba(0, 0, 0, 0)",
+          "buttonBeforeBgColor": "rgb(255, 190, 92)",
+          "buttonColor": "rgba(0, 0, 0, 0.85)",
+          "buttonFontFamily": "Inter, \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "buttonBeforeBorderRadius": "6px",
+          "cssVarBaseBackground": "rgb(255 255 255)",
+          "cssVarBaseBrand": "rgb(255 190 92)",
+          "bodyText": "Gravity UI Light\nAction Button"
+        },
+        "frame-dark": {
+          "url": "http://localhost:5179/truecanvas/main?frame=Dark%20Frame&theme=dark",
+          "screenshot": "spikes/phase-0/outputs/screenshots/vite-frame-dark.png",
+          "errors": [],
+          "htmlDataTheme": "dark",
+          "htmlColorScheme": "dark",
+          "hasGRoot": true,
+          "gRootClasses": [
+            "g-root",
+            "g-root_theme_dark"
+          ],
+          "bodyClasses": [],
+          "buttonFound": true,
+          "buttonClasses": [
+            "g-button",
+            "g-button_view_action",
+            "g-button_size_m",
+            "g-button_pin_round-round"
+          ],
+          "buttonBgColor": "rgba(0, 0, 0, 0)",
+          "buttonBeforeBgColor": "rgb(255, 190, 92)",
+          "buttonColor": "rgba(0, 0, 0, 0.9)",
+          "buttonFontFamily": "Inter, \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "buttonBeforeBorderRadius": "6px",
+          "cssVarBaseBackground": "rgb(34,29,34)",
+          "cssVarBaseBrand": "rgb(255 190 92)",
+          "bodyText": "Gravity UI Dark\nAction Button"
+        },
+        "assets-preview-light": {
+          "url": "http://localhost:5179/truecanvas/__preview?component=Button&props=%7B%22view%22%3A%22action%22%2C%22size%22%3A%22m%22%2C%22children%22%3A%22Preview%20Button%22%7D&theme=light",
+          "screenshot": "spikes/phase-0/outputs/screenshots/vite-assets-preview-light.png",
+          "errors": [],
+          "htmlDataTheme": "light",
+          "htmlColorScheme": "light",
+          "hasGRoot": false,
+          "gRootClasses": [],
+          "bodyClasses": [],
+          "buttonFound": true,
+          "buttonClasses": [
+            "g-button",
+            "g-button_view_action",
+            "g-button_size_m",
+            "g-button_pin_round-round"
+          ],
+          "buttonBgColor": "rgba(0, 0, 0, 0)",
+          "buttonBeforeBgColor": "rgba(0, 0, 0, 0)",
+          "buttonColor": "rgb(0, 0, 0)",
+          "buttonFontFamily": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", \"Noto Sans\", Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\"",
+          "buttonBeforeBorderRadius": "0px",
+          "cssVarBaseBackground": null,
+          "cssVarBaseBrand": null,
+          "bodyText": "Preview Button"
+        },
+        "assets-preview-dark": {
+          "url": "http://localhost:5179/truecanvas/__preview?component=Button&props=%7B%22view%22%3A%22action%22%2C%22size%22%3A%22m%22%2C%22children%22%3A%22Preview%20Button%22%7D&theme=dark",
+          "screenshot": "spikes/phase-0/outputs/screenshots/vite-assets-preview-dark.png",
+          "errors": [],
+          "htmlDataTheme": "dark",
+          "htmlColorScheme": "dark",
+          "hasGRoot": false,
+          "gRootClasses": [],
+          "bodyClasses": [],
+          "buttonFound": true,
+          "buttonClasses": [
+            "g-button",
+            "g-button_view_action",
+            "g-button_size_m",
+            "g-button_pin_round-round"
+          ],
+          "buttonBgColor": "rgba(0, 0, 0, 0)",
+          "buttonBeforeBgColor": "rgba(0, 0, 0, 0)",
+          "buttonColor": "rgb(255, 255, 255)",
+          "buttonFontFamily": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", \"Noto Sans\", Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\"",
+          "buttonBeforeBorderRadius": "0px",
+          "cssVarBaseBackground": null,
+          "cssVarBaseBrand": null,
+          "bodyText": "Preview Button"
+        }
+      },
+      "tcLogTail": [
+        "  Editor   http://localhost:4819",
+        "  MCP      http://localhost:4819/mcp",
+        "  App      http://localhost:5179 (already running)",
+        "  Canvases main",
+        "",
+        "  Connect your agent: npx truecanvas connect (writes .mcp.json; commit it for your team)"
+      ]
+    }
+  }
+}

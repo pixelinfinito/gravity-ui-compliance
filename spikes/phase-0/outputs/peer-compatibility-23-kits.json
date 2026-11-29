@@ -1,0 +1,1130 @@
+{
+  "schemaVersion": "1.0.0",
+  "probe": "peer-compatibility-23-kits",
+  "generatedAt": "2026-11-28T21:16:59.582Z",
+  "summary": {
+    "totalKits": 23,
+    "targetUikit": "8.3.0",
+    "targetReact": "19.1.0",
+    "v8AndReact19Ready": [
+      "@gravity-ui/uikit",
+      "@gravity-ui/components",
+      "@gravity-ui/navigation",
+      "@gravity-ui/table",
+      "@gravity-ui/date-components",
+      "@gravity-ui/icons",
+      "@gravity-ui/illustrations",
+      "@gravity-ui/charts",
+      "@gravity-ui/yagr",
+      "@gravity-ui/dashkit",
+      "@gravity-ui/aikit",
+      "@gravity-ui/page-constructor",
+      "@gravity-ui/dynamic-forms",
+      "@gravity-ui/dialog-fields",
+      "@gravity-ui/normalized-list",
+      "@gravity-ui/querieskit",
+      "@gravity-ui/react-data-table"
+    ],
+    "v7OnlyKits": [
+      {
+        "name": "@gravity-ui/chartkit",
+        "version": "8.14.1",
+        "uikitPeer": "^7.0.0"
+      },
+      {
+        "name": "@gravity-ui/markdown-editor",
+        "version": "15.50.0",
+        "uikitPeer": "^7.1.0"
+      },
+      {
+        "name": "@gravity-ui/blog-constructor",
+        "version": "11.3.0",
+        "uikitPeer": "^7.1.1"
+      },
+      {
+        "name": "@gravity-ui/timeline",
+        "version": "1.32.2",
+        "uikitPeer": "^7.18.0"
+      }
+    ],
+    "react18CappedKits": [
+      {
+        "name": "@gravity-ui/graph",
+        "version": "1.13.1",
+        "reactPeer": "^17.0.0 || ^18.0.0"
+      },
+      {
+        "name": "@gravity-ui/onboarding",
+        "version": "1.12.4",
+        "reactPeer": "^18.0.0"
+      }
+    ],
+    "missingExportsFieldKits": [
+      "@gravity-ui/navigation",
+      "@gravity-ui/illustrations",
+      "@gravity-ui/onboarding",
+      "@gravity-ui/react-data-table"
+    ]
+  },
+  "sharedPeerAudit": {
+    "react-window": [
+      {
+        "kit": "@gravity-ui/uikit",
+        "version": "8.3.0",
+        "range": "^1"
+      },
+      {
+        "kit": "@gravity-ui/dynamic-forms",
+        "version": "6.1.0",
+        "range": "^1.8.11"
+      }
+    ],
+    "@hello-pangea/dnd": [
+      {
+        "kit": "@gravity-ui/uikit",
+        "version": "8.3.0",
+        "range": "^18"
+      },
+      {
+        "kit": "@gravity-ui/dynamic-forms",
+        "version": "6.1.0",
+        "range": "^18.0.1"
+      },
+      {
+        "kit": "@gravity-ui/dialog-fields",
+        "version": "7.0.2",
+        "range": "^18.0.1"
+      }
+    ],
+    "@tanstack/react-virtual": [
+      {
+        "kit": "@gravity-ui/uikit",
+        "version": "8.3.0",
+        "range": "^3"
+      },
+      {
+        "kit": "@gravity-ui/dialog-fields",
+        "version": "7.0.2",
+        "range": "^3.14.26"
+      }
+    ],
+    "react-virtualized-auto-sizer": [
+      {
+        "kit": "@gravity-ui/uikit",
+        "version": "8.3.0",
+        "range": "^1"
+      },
+      {
+        "kit": "@gravity-ui/dynamic-forms",
+        "version": "6.1.0",
+        "range": "^1.0.26"
+      }
+    ],
+    "@gravity-ui/icons": [
+      {
+        "kit": "@gravity-ui/navigation",
+        "version": "8.0.4",
+        "range": "^2.2.0"
+      },
+      {
+        "kit": "@gravity-ui/table",
+        "version": "2.0.0",
+        "range": "^2.0.0"
+      },
+      {
+        "kit": "@gravity-ui/dashkit",
+        "version": "11.0.0",
+        "range": "^2.20.0"
+      },
+      {
+        "kit": "@gravity-ui/aikit",
+        "version": "3.11.1",
+        "range": "^2.16.0"
+      },
+      {
+        "kit": "@gravity-ui/dialog-fields",
+        "version": "7.0.2",
+        "range": "^2.0.0"
+      },
+      {
+        "kit": "@gravity-ui/normalized-list",
+        "version": "1.0.0",
+        "range": "^2.16.0"
+      },
+      {
+        "kit": "@gravity-ui/querieskit",
+        "version": "4.7.0",
+        "range": ">=2.0.0"
+      }
+    ],
+    "@bem-react/classname": [
+      {
+        "kit": "@gravity-ui/navigation",
+        "version": "8.0.4",
+        "range": "^1.6.0"
+      },
+      {
+        "kit": "@gravity-ui/dialog-fields",
+        "version": "7.0.2",
+        "range": "^1.6.0"
+      }
+    ],
+    "highlight.js": [
+      {
+        "kit": "@gravity-ui/aikit",
+        "version": "3.11.1",
+        "range": "^11.11.1"
+      },
+      {
+        "kit": "@gravity-ui/markdown-editor",
+        "version": "15.50.0",
+        "range": "^11.8.0"
+      }
+    ],
+    "@gravity-ui/i18n": [
+      {
+        "kit": "@gravity-ui/aikit",
+        "version": "3.11.1",
+        "range": "^1.8.0"
+      },
+      {
+        "kit": "@gravity-ui/dialog-fields",
+        "version": "7.0.2",
+        "range": "^1.0.0"
+      }
+    ],
+    "@diplodoc/transform": [
+      {
+        "kit": "@gravity-ui/aikit",
+        "version": "3.11.1",
+        "range": "^4.63.3"
+      },
+      {
+        "kit": "@gravity-ui/markdown-editor",
+        "version": "15.50.0",
+        "range": "^4.43.0"
+      },
+      {
+        "kit": "@gravity-ui/page-constructor",
+        "version": "9.0.0",
+        "range": "^5.0.0"
+      },
+      {
+        "kit": "@gravity-ui/blog-constructor",
+        "version": "11.3.0",
+        "range": "^4.10.7"
+      }
+    ],
+    "react-is": [
+      {
+        "kit": "@gravity-ui/page-constructor",
+        "version": "9.0.0",
+        "range": "^18.0.0 || ^19.0.0"
+      },
+      {
+        "kit": "@gravity-ui/dynamic-forms",
+        "version": "6.1.0",
+        "range": "^18.0.0 || ^19.0.0"
+      }
+    ],
+    "final-form": [
+      {
+        "kit": "@gravity-ui/dynamic-forms",
+        "version": "6.1.0",
+        "range": "^4.20.2"
+      },
+      {
+        "kit": "@gravity-ui/dialog-fields",
+        "version": "7.0.2",
+        "range": "^4.20.7"
+      }
+    ],
+    "react-final-form": [
+      {
+        "kit": "@gravity-ui/dynamic-forms",
+        "version": "6.1.0",
+        "range": "^6.5.3"
+      },
+      {
+        "kit": "@gravity-ui/dialog-fields",
+        "version": "7.0.2",
+        "range": "^6.5.9"
+      }
+    ]
+  },
+  "kits": [
+    {
+      "name": "@gravity-ui/uikit",
+      "latestVersion": "8.3.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./i18n",
+        "./legacy",
+        "./server",
+        "./styles/*",
+        "./unstable",
+        "./virtualizer",
+        "./hello-pangea-dnd",
+        "./toaster-singleton"
+      ],
+      "main": "./build/cjs/index.js",
+      "types": "./build/cjs/index.d.ts",
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+        "react-dom": "^18.0.0 || ^19.0.0",
+        "@types/react": "^18.0.0 || ^19.0.0",
+        "react-window": "^1",
+        "@hello-pangea/dnd": "^18",
+        "@tanstack/react-virtual": "^3",
+        "react-virtualized-auto-sizer": "^1"
+      },
+      "uikitPeer": "8.3.0 (self)",
+      "uikitOptional": false,
+      "reactPeer": "^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": true,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/components",
+      "latestVersion": "5.1.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        "."
+      ],
+      "main": "./build/cjs/index.js",
+      "types": "./build/cjs/index.d.ts",
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+        "react-dom": "^18.0.0 || ^19.0.0",
+        "@gravity-ui/uikit": "^8.0.0"
+      },
+      "uikitPeer": "^8.0.0",
+      "uikitOptional": false,
+      "reactPeer": "^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": false,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/navigation",
+      "latestVersion": "8.0.4",
+      "hasExportsField": false,
+      "exportsKeys": null,
+      "main": "build/cjs",
+      "types": "build/esm/index.d.ts",
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+        "react-dom": "^18.0.0 || ^19.0.0",
+        "@gravity-ui/icons": "^2.2.0",
+        "@gravity-ui/uikit": "^8.0.0",
+        "@bem-react/classname": "^1.6.0"
+      },
+      "uikitPeer": "^8.0.0",
+      "uikitOptional": false,
+      "reactPeer": "^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": false,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/table",
+      "latestVersion": "2.0.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./tanstack",
+        "./tanstack-virtual"
+      ],
+      "main": "./build/cjs/index.js",
+      "types": "./build/esm/index.d.ts",
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+        "lodash": "^4.18.1",
+        "react-dom": "^18.0.0 || ^19.0.0",
+        "@dnd-kit/core": "^6.3.0",
+        "@dnd-kit/sortable": "^10.0.0",
+        "@gravity-ui/icons": "^2.0.0",
+        "@gravity-ui/uikit": "^8.0.0"
+      },
+      "uikitPeer": "^8.0.0",
+      "uikitOptional": false,
+      "reactPeer": "^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": false,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/date-components",
+      "latestVersion": "5.0.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./package.json"
+      ],
+      "main": "dist/cjs/index.js",
+      "types": "./dist/cjs/index.d.ts",
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+        "react-dom": "^18.0.0 || ^19.0.0",
+        "@types/react": "^18.0.0 || ^19.0.0",
+        "@gravity-ui/uikit": "^8.0.0",
+        "@gravity-ui/date-utils": "^2.6.0"
+      },
+      "uikitPeer": "^8.0.0",
+      "uikitOptional": false,
+      "reactPeer": "^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": false,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/icons",
+      "latestVersion": "2.24.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./*",
+        "./svgs/*",
+        "./package.json",
+        "./metadata.json"
+      ],
+      "main": null,
+      "types": "./index.d.ts",
+      "peerDependencies": {
+        "react": "*"
+      },
+      "uikitPeer": null,
+      "uikitOptional": false,
+      "reactPeer": "*",
+      "reactOptional": true,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": true,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/illustrations",
+      "latestVersion": "3.0.0",
+      "hasExportsField": false,
+      "exportsKeys": null,
+      "main": null,
+      "types": "./index.d.ts",
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+        "react-dom": "^18.0.0 || ^19.0.0",
+        "@gravity-ui/uikit": "^8.0.0"
+      },
+      "uikitPeer": "^8.0.0",
+      "uikitOptional": false,
+      "reactPeer": "^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": false,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/charts",
+      "latestVersion": "2.1.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./migration/v1",
+        "./package.json",
+        "./chart-config.d.ts",
+        "./chart-config.schema.json"
+      ],
+      "main": "./dist/cjs/index.js",
+      "types": "./dist/cjs/index.d.ts",
+      "peerDependencies": {
+        "react": ">=18.0.0",
+        "react-dom": ">=18.0.0",
+        "@gravity-ui/uikit": "^8.0.0"
+      },
+      "uikitPeer": "^8.0.0",
+      "uikitOptional": false,
+      "reactPeer": ">=18.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": false,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/chartkit",
+      "latestVersion": "8.14.1",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./yagr",
+        "./indicator",
+        "./highcharts",
+        "./gravity-charts"
+      ],
+      "main": "build/index.js",
+      "types": "build/index.d.ts",
+      "peerDependencies": {
+        "react": "^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+        "@gravity-ui/uikit": "^7.0.0"
+      },
+      "uikitPeer": "^7.0.0",
+      "uikitOptional": false,
+      "reactPeer": "^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": false,
+      "uikitV7Compatible": true,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": false,
+      "status": "v7-only",
+      "blockers": [
+        "uikit-v7-only (peer: ^7.0.0)"
+      ]
+    },
+    {
+      "name": "@gravity-ui/yagr",
+      "latestVersion": "5.3.1",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./react",
+        "./index.css",
+        "./package.json"
+      ],
+      "main": null,
+      "types": null,
+      "peerDependencies": {},
+      "uikitPeer": null,
+      "uikitOptional": false,
+      "reactPeer": null,
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": true,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "peer-independent",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/dashkit",
+      "latestVersion": "11.0.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./helpers",
+        "./package.json"
+      ],
+      "main": "./build/cjs/index.js",
+      "types": "./build/esm/index.d.ts",
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+        "react-dom": "^18.0.0 || ^19.0.0",
+        "@gravity-ui/icons": "^2.20.0",
+        "@gravity-ui/uikit": "^8.0.0"
+      },
+      "uikitPeer": "^8.0.0",
+      "uikitOptional": false,
+      "reactPeer": "^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": false,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/aikit",
+      "latestVersion": "3.11.1",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./Tabs",
+        "./Alert",
+        "./atoms",
+        "./hooks",
+        "./pages",
+        "./types",
+        "./utils",
+        "./Header",
+        "./Loader",
+        "./styles",
+        "./History",
+        "./Shimmer",
+        "./ChatDate",
+        "./DiffStat",
+        "./FileIcon",
+        "./FileItem",
+        "./adapters",
+        "./molecules",
+        "./organisms",
+        "./templates",
+        "./Disclaimer",
+        "./StarRating",
+        "./ToolFooter",
+        "./ToolHeader",
+        "./ToolStatus",
+        "./ActionPopup",
+        "./BaseMessage",
+        "./ButtonGroup",
+        "./ChatContent",
+        "./ContextItem",
+        "./MessageList",
+        "./PromptInput",
+        "./RatingBlock",
+        "./Suggestions",
+        "./ToolMessage",
+        "./UserMessage",
+        "./themes/dark",
+        "./AIStudioChat",
+        "./ActionButton",
+        "./ActivityList",
+        "./FeedbackForm",
+        "./FileDropZone",
+        "./InputContext",
+        "./SubmitButton",
+        "./experimental",
+        "./package.json",
+        "./themes/light",
+        "./ChatContainer",
+        "./ToolIndicator",
+        "./server/openai",
+        "./themes/common",
+        "./utils/toolset",
+        "./EmptyContainer",
+        "./InlineCitation",
+        "./MessageBalloon",
+        "./AskUserQuestion",
+        "./PromptInputBody",
+        "./ThinkingMessage",
+        "./custom-markdown",
+        "./utils/chatUtils",
+        "./AssistantMessage",
+        "./AttachmentPicker",
+        "./ContextIndicator",
+        "./FileUploadDialog",
+        "./MarkdownRenderer",
+        "./PromptInputPanel",
+        "./themes/variables",
+        "./utils/validation",
+        "./PromptInputFooter",
+        "./PromptInputHeader",
+        "./utils/messageUtils",
+        "./ThinkingMessageGroup",
+        "./utils/aiAgentContext",
+        "./utils/clipboardUtils",
+        "./IntersectionContainer",
+        "./UserInstructionsScreen",
+        "./utils/messageTypeRegistry"
+      ],
+      "main": "./build/cjs/index.js",
+      "types": "./build/cjs/index.d.ts",
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+        "mermaid": "^11.17.2",
+        "react-dom": "^18.0.0 || ^19.0.0",
+        "highlight.js": "^11.11.1",
+        "@gravity-ui/i18n": "^1.8.0",
+        "@gravity-ui/icons": "^2.16.0",
+        "@gravity-ui/uikit": "^8.0.0",
+        "@diplodoc/transform": "^4.63.3"
+      },
+      "uikitPeer": "^8.0.0",
+      "uikitOptional": false,
+      "reactPeer": "^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": false,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/markdown-editor",
+      "latestVersion": "15.50.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./_/*",
+        "./cm/*",
+        "./core",
+        "./i18n",
+        "./pm/*",
+        "./view",
+        "./specs",
+        "./view/*",
+        "./styles/*",
+        "./toolbars",
+        "./extensions",
+        "./extensions/*",
+        "./markdown-it/*"
+      ],
+      "main": "build/cjs/index.js",
+      "types": "build/esm/index.d.ts",
+      "peerDependencies": {
+        "katex": "^0.16.9",
+        "react": "^16.14.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+        "lowlight": "^3.0.0",
+        "react-dom": "^16.14.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+        "markdown-it": "^13.0.0",
+        "highlight.js": "^11.8.0",
+        "@gravity-ui/uikit": "^7.1.0",
+        "@diplodoc/transform": "^4.43.0",
+        "@gravity-ui/components": "^4.10.0",
+        "@diplodoc/cut-extension": "^0.5.0 || ^0.6.1 || ^0.7.1 || ^1.0.0",
+        "@diplodoc/file-extension": "^0.2.1",
+        "@diplodoc/html-extension": "^2.3.2",
+        "@diplodoc/tabs-extension": "^3.5.1",
+        "@diplodoc/latex-extension": "^1.0.3 || ^2.0.0",
+        "@diplodoc/mermaid-extension": "^1.0.0 || ^2.0.0",
+        "@diplodoc/quote-link-extension": "^0.1.3",
+        "@diplodoc/folding-headings-extension": "^0.1.0"
+      },
+      "uikitPeer": "^7.1.0",
+      "uikitOptional": false,
+      "reactPeer": "^16.14.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": false,
+      "uikitV7Compatible": true,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": false,
+      "status": "v7-only",
+      "blockers": [
+        "uikit-v7-only (peer: ^7.1.0)"
+      ]
+    },
+    {
+      "name": "@gravity-ui/page-constructor",
+      "latestVersion": "9.0.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./editor",
+        "./schema",
+        "./server",
+        "./schema/*",
+        "./styles/*",
+        "./widget/*"
+      ],
+      "main": "./build/cjs/index.js",
+      "types": "./build/cjs/index.d.ts",
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+        "react-is": "^18.0.0 || ^19.0.0",
+        "react-dom": "^18.0.0 || ^19.0.0",
+        "@gravity-ui/uikit": "^8.0.0",
+        "@diplodoc/transform": "^5.0.0"
+      },
+      "uikitPeer": "^8.0.0",
+      "uikitOptional": false,
+      "reactPeer": "^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": false,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/blog-constructor",
+      "latestVersion": "11.3.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./schema",
+        "./server",
+        "./styles/*"
+      ],
+      "main": "build/cjs/index.js",
+      "types": "build/esm/index.d.ts",
+      "peerDependencies": {
+        "react": "^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+        "@gravity-ui/uikit": "^7.1.1",
+        "@diplodoc/transform": "^4.10.7",
+        "@gravity-ui/page-constructor": "^8.23.4"
+      },
+      "uikitPeer": "^7.1.1",
+      "uikitOptional": false,
+      "reactPeer": "^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": false,
+      "uikitV7Compatible": true,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": false,
+      "status": "v7-only",
+      "blockers": [
+        "uikit-v7-only (peer: ^7.1.1)"
+      ]
+    },
+    {
+      "name": "@gravity-ui/dynamic-forms",
+      "latestVersion": "6.1.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./deprecated"
+      ],
+      "main": "build/cjs/index.js",
+      "types": "build/esm/index.d.ts",
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+        "react-is": "^18.0.0 || ^19.0.0",
+        "react-dom": "^18.0.0 || ^19.0.0",
+        "final-form": "^4.20.2",
+        "react-window": "^1.8.11",
+        "react-final-form": "^6.5.3",
+        "@gravity-ui/uikit": "^8.0.0",
+        "@hello-pangea/dnd": "^18.0.1",
+        "react-virtualized-auto-sizer": "^1.0.26"
+      },
+      "uikitPeer": "^8.0.0",
+      "uikitOptional": false,
+      "reactPeer": "^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": false,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/dialog-fields",
+      "latestVersion": "7.0.2",
+      "hasExportsField": true,
+      "exportsKeys": [
+        "."
+      ],
+      "main": "build/cjs/index.js",
+      "types": "types/src/index.d.ts",
+      "peerDependencies": {
+        "final-form": "^4.20.7",
+        "@gravity-ui/i18n": "^1.0.0",
+        "react-final-form": "^6.5.9",
+        "@gravity-ui/icons": "^2.0.0",
+        "@gravity-ui/uikit": "^8.0.0",
+        "@hello-pangea/dnd": "^18.0.1",
+        "final-form-arrays": "^3.0.2",
+        "@bem-react/classname": "^1.6.0",
+        "final-form-calculate": "^1.3.2",
+        "@tanstack/react-virtual": "^3.14.26",
+        "react-final-form-arrays": "^3.1.3"
+      },
+      "uikitPeer": "^8.0.0",
+      "uikitOptional": false,
+      "reactPeer": null,
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": false,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/graph",
+      "latestVersion": "1.13.1",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./react",
+        "./playwright"
+      ],
+      "main": "build/index.js",
+      "types": "build/index.d.ts",
+      "peerDependencies": {
+        "react": "^17.0.0 || ^18.0.0",
+        "react-dom": "^17.0.0 || ^18.0.0"
+      },
+      "uikitPeer": null,
+      "uikitOptional": false,
+      "reactPeer": "^17.0.0 || ^18.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": true,
+      "react19Compatible": false,
+      "react18Compatible": true,
+      "truecanvasEligible": false,
+      "status": "react-18-capped",
+      "blockers": [
+        "react-capped-below-19 (peer: ^17.0.0 || ^18.0.0)"
+      ]
+    },
+    {
+      "name": "@gravity-ui/timeline",
+      "latestVersion": "1.32.2",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./react",
+        "./react/uikit"
+      ],
+      "main": "build/index.js",
+      "types": "build/index.d.ts",
+      "peerDependencies": {
+        "@gravity-ui/uikit": "^7.18.0"
+      },
+      "uikitPeer": "^7.18.0",
+      "uikitOptional": true,
+      "reactPeer": null,
+      "reactOptional": false,
+      "uikitV8Compatible": false,
+      "uikitV7Compatible": true,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": false,
+      "status": "v7-only",
+      "blockers": [
+        "uikit-v7-only (peer: ^7.18.0)"
+      ]
+    },
+    {
+      "name": "@gravity-ui/normalized-list",
+      "latestVersion": "1.0.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./uikit"
+      ],
+      "main": "./build/cjs/index.js",
+      "types": "./build/esm/index.d.ts",
+      "peerDependencies": {
+        "react": "^16.14.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+        "react-dom": "^16.14.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+        "@gravity-ui/icons": "^2.16.0",
+        "@gravity-ui/uikit": "^8.0.0",
+        "@floating-ui/react": "^0.27.0"
+      },
+      "uikitPeer": "^8.0.0",
+      "uikitOptional": true,
+      "reactPeer": "^16.14.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": false,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/onboarding",
+      "latestVersion": "1.12.4",
+      "hasExportsField": false,
+      "exportsKeys": null,
+      "main": "dist/index.js",
+      "types": "./dist/index.d.ts",
+      "peerDependencies": {
+        "react": "^18.0.0",
+        "react-dom": "^18.0.0"
+      },
+      "uikitPeer": null,
+      "uikitOptional": false,
+      "reactPeer": "^18.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": true,
+      "react19Compatible": false,
+      "react18Compatible": true,
+      "truecanvasEligible": false,
+      "status": "react-18-capped",
+      "blockers": [
+        "react-capped-below-19 (peer: ^18.0.0)"
+      ]
+    },
+    {
+      "name": "@gravity-ui/querieskit",
+      "latestVersion": "4.7.0",
+      "hasExportsField": true,
+      "exportsKeys": [
+        ".",
+        "./build/*",
+        "./build/cjs",
+        "./build/esm",
+        "./package.json",
+        "./pages/QueryPage",
+        "./components/Chart",
+        "./modules/RowsList",
+        "./modules/QueryTabs",
+        "./components/RowLink",
+        "./modules/HistoryRow",
+        "./modules/QueriesVcs",
+        "./modules/QueryShare",
+        "./components/LazyList",
+        "./modules/Attachments",
+        "./modules/ChartEditor",
+        "./modules/QueriesList",
+        "./modules/QueryEditor",
+        "./modules/TutorialRow",
+        "./widgets/QueryEditor",
+        "./components/Dashboard",
+        "./components/DataTable",
+        "./components/ErrorTree",
+        "./components/FormField",
+        "./modules/ClustersList",
+        "./modules/QueryResults",
+        "./modules/SavedQueries",
+        "./widgets/SavedQueries",
+        "./components/ClusterRow",
+        "./components/PathEditor",
+        "./components/QueryGraph",
+        "./components/SimpleForm",
+        "./modules/HistoryHeader",
+        "./modules/HistoryLayout",
+        "./modules/QueryProgress",
+        "./modules/QuerySettings",
+        "./modules/QueryTimeline",
+        "./modules/SavedQueryRow",
+        "./components/Breadcrumbs",
+        "./components/ListSpinner",
+        "./modules/NavigationMeta",
+        "./modules/NavigationView",
+        "./modules/QueriesHistory",
+        "./widgets/QueriesHistory",
+        "./widgets/QueriesSidebar",
+        "./components/EmptyContent",
+        "./components/MonacoEditor",
+        "./components/ResizeHandle",
+        "./components/SkeletonRows",
+        "./modules/QueryComparison",
+        "./modules/QueryPageLayout",
+        "./modules/QueryParameters",
+        "./modules/QueryStatistics",
+        "./widgets/DashboardCharts",
+        "./components/DataTypePopup",
+        "./components/HistoryFilter",
+        "./components/QueryDuration",
+        "./helpers/chartDefinitions",
+        "./modules/HistorySearchRow",
+        "./modules/NavigationDetail",
+        "./modules/NavigationHeader",
+        "./modules/NavigationSchema",
+        "./modules/TutorialsHistory",
+        "./widgets/TutorialsHistory",
+        "./components/AddChartButton",
+        "./components/AttachmentList",
+        "./components/FieldsSelector",
+        "./components/RowActionsMenu",
+        "./helpers/queryEditorPreset",
+        "./modules/ChartFieldsEditor",
+        "./modules/NavigationPreview",
+        "./modules/QueriesNavigation",
+        "./modules/TutorialSearchRow",
+        "./widgets/QueriesNavigation",
+        "./components/ChartEditorForm",
+        "./components/ChartFieldsForm",
+        "./components/QueryStatusIcon",
+        "./components/SearchRowLayout",
+        "./components/EditableRowTitle",
+        "./components/MonacoDiffEditor",
+        "./modules/NavigationItemsList",
+        "./modules/SavedQuerySearchRow",
+        "./widgets/QueryExecutionPanel",
+        "./components/ChartConfigFields",
+        "./components/NavigationItemRow",
+        "./components/QueryResultsTable",
+        "./components/SearchWithButtons",
+        "./modules/QueryWorkspaceLayout",
+        "./components/HistoryGroupHeader",
+        "./components/HistoryPrivateIcon",
+        "./modules/QueryAttributesEditor",
+        "./components/FieldsSearchToolbar",
+        "./components/NavigationActionsMenu",
+        "./helpers/createTabularChartSource",
+        "./modules/HistoryComparisonActions",
+        "./components/NavigationActionButtons",
+        "./helpers/validateChartConfiguration",
+        "./widgets/QueryEditor/presets/builtin",
+        "./components/AttachmentListPlaceholder",
+        "./helpers/createEditorCommandsExtension"
+      ],
+      "main": "./build/cjs/index.js",
+      "types": "./build/esm/index.d.ts",
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+        "react-dom": "^18.0.0 || ^19.0.0",
+        "@gravity-ui/icons": ">=2.0.0",
+        "@gravity-ui/uikit": ">=7.18.0"
+      },
+      "uikitPeer": ">=7.18.0",
+      "uikitOptional": false,
+      "reactPeer": "^18.0.0 || ^19.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": true,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    },
+    {
+      "name": "@gravity-ui/react-data-table",
+      "latestVersion": "3.0.0",
+      "hasExportsField": false,
+      "exportsKeys": null,
+      "main": "build/esm/lib/index.js",
+      "types": "build/esm/lib/index.d.ts",
+      "peerDependencies": {
+        "react": ">=18.0.0"
+      },
+      "uikitPeer": null,
+      "uikitOptional": false,
+      "reactPeer": ">=18.0.0",
+      "reactOptional": false,
+      "uikitV8Compatible": true,
+      "uikitV7Compatible": true,
+      "react19Compatible": true,
+      "react18Compatible": true,
+      "truecanvasEligible": true,
+      "status": "v8-and-react19-ready",
+      "blockers": []
+    }
+  ]
+}

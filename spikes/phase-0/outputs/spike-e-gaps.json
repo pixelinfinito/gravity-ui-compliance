@@ -1,0 +1,46 @@
+{
+  "schemaVersion": "1.0.0",
+  "spike": "spike-e-mcp-tools-and-gaps",
+  "truecanvasVersion": "0.7.2",
+  "generatedAt": "2026-11-28T22:19:38.010Z",
+  "toolsSnapshotPath": "spikes/phase-0/truecanvas-0.7.2-tools.json",
+  "toolCount": 49,
+  "gaps": {
+    "gap1_install_library": {
+      "presentInMcp": true,
+      "status": "unchanged-from-0.7.0",
+      "detail": "install_library is still exposed over MCP and installs only Lucide/Tabler/Phosphor/Heroicons/Radix (not @gravity-ui/icons). Must be blocked in compliance MCP proxy."
+    },
+    "gap2_add_shadcn_components": {
+      "presentInMcp": true,
+      "status": "unchanged-from-0.7.0",
+      "detail": "add_shadcn_components is still exposed over MCP and scaffolds shadcn/ui components. Must be blocked in compliance MCP proxy."
+    },
+    "gap3_basics_panel_raw_html": {
+      "presentInEditorBundle": true,
+      "status": "unchanged-from-0.7.0",
+      "rawHtmlTagsFound": [
+        "p",
+        "h1",
+        "h2",
+        "h3",
+        "a",
+        "button",
+        "ul",
+        "div"
+      ],
+      "detail": "Editor Basics panel still inserts raw HTML tags with hardcoded Tailwind neutral-* classes."
+    },
+    "gap4_starter_canvas_inline_styles": {
+      "presentInPackage": true,
+      "status": "unchanged-from-0.7.0",
+      "detail": "STARTER_CANVAS still uses raw <div>/<h1>/<p>/<svg> with inline style={{ ... }} and hardcoded hex/light-dark() colors."
+    },
+    "gap5_eslint_disable_generated_routeDir": {
+      "presentInCanvasesTsx": true,
+      "presentInEntryTsx": true,
+      "status": "unchanged-from-0.7.0",
+      "detail": "Generated routeDir files (.truecanvas/* and app/truecanvas/*) still prepend /* eslint-disable */ and must be gitignored and excluded from lint."
+    }
+  }
+}

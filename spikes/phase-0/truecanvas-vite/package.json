@@ -1,0 +1,37 @@
+{
+  "name": "spike-phase-0-truecanvas-vite",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@gravity-ui/icons": "2.24.0",
+    "@gravity-ui/uikit": "8.3.0",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "19.1.2",
+    "@types/react-dom": "19.1.2",
+    "@vitejs/plugin-react": "^4.4.0",
+    "tailwindcss": "^4.1.0",
+    "truecanvas": "0.7.2",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.0"
+  },
+  "overrides": {
+    "react-window": {
+      "react": "$react",
+      "react-dom": "$react-dom"
+    },
+    "react-virtualized-auto-sizer": {
+      "react": "$react",
+      "react-dom": "$react-dom"
+    }
+  }
+}

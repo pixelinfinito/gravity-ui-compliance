@@ -1,0 +1,1977 @@
+{
+  "schemaVersion": "1.0.0",
+  "spike": "spike-a-catalog-libraries",
+  "truecanvasVersion": "0.7.2",
+  "generatedAt": "2026-11-28T21:29:59.315Z",
+  "verdict": {
+    "uikitPass": true,
+    "companionRootKitsPass": true,
+    "subpathSpecifiersPass": {
+      "@gravity-ui/normalized-list/uikit": true,
+      "@gravity-ui/aikit/atoms": true
+    },
+    "uikitUnionPropsPopulated": true
+  },
+  "sandboxes": {
+    "next": {
+      "sandbox": "truecanvas-next",
+      "configuredLibraries": [
+        "@gravity-ui/uikit",
+        "@gravity-ui/navigation",
+        "@gravity-ui/components",
+        "@gravity-ui/date-components",
+        "@gravity-ui/aikit",
+        "@gravity-ui/normalized-list/uikit",
+        "@gravity-ui/aikit/atoms"
+      ],
+      "perLibrary": {
+        "@gravity-ui/uikit": {
+          "pass": true,
+          "elapsedMs": 3191,
+          "componentCount": 97,
+          "components": [
+            "Accordion",
+            "ActionsPanel",
+            "ActionTooltip",
+            "Alert",
+            "ArrowToggle",
+            "Avatar",
+            "AvatarStack",
+            "Box",
+            "Breadcrumbs",
+            "Button",
+            "ButtonIcon",
+            "Card",
+            "Checkbox",
+            "ClipboardButton",
+            "ClipboardIcon",
+            "Col",
+            "ColorPicker",
+            "Container",
+            "CopyToClipboard",
+            "DEFAULT_RENDER_POPUP",
+            "DefaultPropsProvider",
+            "DefinitionList",
+            "DefinitionListItem",
+            "Dialog",
+            "DialogBody",
+            "DialogDivider",
+            "DialogFooter",
+            "DialogHeader",
+            "Disclosure",
+            "Divider",
+            "Drawer",
+            "FileDropZone",
+            "FilePreview",
+            "Flex",
+            "Grid",
+            "HelpMark",
+            "Hotkey",
+            "Icon",
+            "Label",
+            "LangProvider",
+            "LayoutProvider",
+            "Link",
+            "List",
+            "ListDndContext",
+            "ListItemView",
+            "Loader",
+            "Menu",
+            "MenuDivider",
+            "MenuItem",
+            "MenuTrigger",
+            "MobileContext",
+            "MobileProvider",
+            "Modal",
+            "NumberInput",
+            "Option",
+            "OptionGroup",
+            "Overlay",
+            "Pagination",
+            "Palette",
+            "PasswordInput",
+            "PinInput",
+            "PlaceholderContainer",
+            "Popover",
+            "Popup",
+            "Portal",
+            "PortalProvider",
+            "Progress",
+            "Provider",
+            "Radio",
+            "RadioGroup",
+            "Row",
+            "SegmentedRadioGroup",
+            "SegmentedRadioGroupOption",
+            "Select",
+            "Sheet",
+            "Skeleton",
+            "Slider",
+            "Spin",
+            "Stepper",
+            "Switch",
+            "Tab",
+            "TabList",
+            "TabPanel",
+            "TabProvider",
+            "Text",
+            "TextArea",
+            "TextInput",
+            "ThemeContext",
+            "ThemeProvider",
+            "ThemeSettingsContext",
+            "Toast",
+            "ToasterComponent",
+            "ToasterProvider",
+            "Toc",
+            "Tooltip",
+            "User",
+            "UserLabel"
+          ],
+          "hasViewOrSizeEnumControls": true,
+          "unionPropSamples": {
+            "Button": [
+              {
+                "name": "view",
+                "type": "enum",
+                "options": [
+                  "action",
+                  "normal",
+                  "outlined",
+                  "flat",
+                  "contrast",
+                  "contrast-inverted",
+                  "contrast-light",
+                  "contrast-dark",
+                  "outlined-info",
+                  "outlined-success",
+                  "outlined-warning",
+                  "outlined-danger",
+                  "outlined-utility",
+                  "outlined-action",
+                  "raised",
+                  "flat-secondary",
+                  "flat-info",
+                  "flat-success",
+                  "flat-warning",
+                  "flat-danger",
+                  "flat-utility",
+                  "flat-action"
+                ],
+                "typeText": "\"action\" | \"normal\" | \"outlined\" | \"flat\" | \"contrast\" | \"contrast-inverted\" | \"contrast-light\" | \"contrast-dark\" | \"outlined-info\" | \"outlined-success\" | \"outlined-warning\" | \"outlined-danger\" | \"outlined-utility\" | \"outlined-action\" | \"raised\" | \"flat-secondary\" | \"flat-info\" | \"flat-success\" | \"flat-warning\" | \"flat-danger\" | \"flat-utility\" | \"flat-action\" | undefined"
+              },
+              {
+                "name": "size",
+                "type": "enum",
+                "options": [
+                  "xs",
+                  "s",
+                  "m",
+                  "l",
+                  "xl"
+                ],
+                "typeText": "ButtonSize | undefined"
+              },
+              {
+                "name": "pin",
+                "type": "enum",
+                "options": [
+                  "round-round",
+                  "brick-brick",
+                  "clear-clear",
+                  "circle-circle",
+                  "round-brick",
+                  "brick-round",
+                  "round-clear",
+                  "clear-round",
+                  "brick-clear",
+                  "clear-brick",
+                  "circle-brick",
+                  "brick-circle",
+                  "circle-clear",
+                  "clear-circle"
+                ],
+                "typeText": "ButtonPin | undefined"
+              },
+              {
+                "name": "width",
+                "type": "enum",
+                "options": [
+                  "auto",
+                  "max"
+                ],
+                "typeText": "ButtonWidth | undefined"
+              }
+            ],
+            "Accordion": [
+              {
+                "name": "size",
+                "type": "enum",
+                "options": [
+                  "m",
+                  "l",
+                  "xl"
+                ],
+                "typeText": "AccordionSize | undefined"
+              },
+              {
+                "name": "view",
+                "type": "enum",
+                "options": [
+                  "solid",
+                  "top-bottom"
+                ],
+                "typeText": "AccordionView | undefined"
+              }
+            ]
+          },
+          "error": null
+        },
+        "@gravity-ui/navigation": {
+          "pass": true,
+          "elapsedMs": 1802,
+          "componentCount": 16,
+          "components": [
+            "AsideFallback",
+            "AsideHeader",
+            "AsideHeaderContextProvider",
+            "Footer",
+            "FooterItem",
+            "FooterItem",
+            "HotkeysPanel",
+            "Logo",
+            "MobileFooter",
+            "MobileHeader",
+            "MobileLogo",
+            "PageLayout",
+            "PageLayoutAside",
+            "PublicActionBar",
+            "Settings",
+            "Title"
+          ],
+          "hasViewOrSizeEnumControls": true,
+          "unionPropSamples": {
+            "Footer": [
+              {
+                "name": "view",
+                "type": "enum",
+                "options": [
+                  "normal",
+                  "clear"
+                ],
+                "typeText": "\"normal\" | \"clear\" | undefined"
+              }
+            ]
+          },
+          "error": null
+        },
+        "@gravity-ui/components": {
+          "pass": true,
+          "elapsedMs": 2516,
+          "componentCount": 35,
+          "components": [
+            "ChangelogDialog",
+            "ConfirmDialog",
+            "ConsentNotification",
+            "ConsentPopup",
+            "CookieConsent",
+            "DelayedTextInput",
+            "Field",
+            "FormRow",
+            "Gallery",
+            "GalleryFallbackText",
+            "GalleryItem",
+            "GalleryItemName",
+            "GalleryProvider",
+            "InfiniteScroll",
+            "Notification",
+            "NotificationAction",
+            "Notifications",
+            "NotificationsPopupWrapper",
+            "NotificationSwipeAction",
+            "NotificationWithSwipe",
+            "OnboardingMenu",
+            "PromoSheet",
+            "Reaction",
+            "Reactions",
+            "ReactionsContainer",
+            "SharePopover",
+            "SimpleConsent",
+            "StoreBadge",
+            "Stories",
+            "StoriesGroup",
+            "Suggestions",
+            "Token",
+            "TokenizedInput",
+            "TokenList",
+            "Wrapper"
+          ],
+          "hasViewOrSizeEnumControls": true,
+          "unionPropSamples": {
+            "DelayedTextInput": [
+              {
+                "name": "pin",
+                "type": "enum",
+                "options": [
+                  "round-round",
+                  "brick-brick",
+                  "clear-clear",
+                  "round-brick",
+                  "brick-round",
+                  "round-clear",
+                  "clear-round",
+                  "brick-clear",
+                  "clear-brick"
+                ],
+                "typeText": "InputControlPin | undefined"
+              },
+              {
+                "name": "size",
+                "type": "enum",
+                "options": [
+                  "s",
+                  "m",
+                  "l",
+                  "xl"
+                ],
+                "typeText": "InputControlSize | undefined"
+              },
+              {
+                "name": "view",
+                "type": "enum",
+                "options": [
+                  "normal",
+                  "clear"
+                ],
+                "typeText": "InputControlView | undefined"
+              }
+            ]
+          },
+          "error": null
+        },
+        "@gravity-ui/date-components": {
+          "pass": true,
+          "elapsedMs": 2473,
+          "componentCount": 12,
+          "components": [
+            "Calendar",
+            "DateField",
+            "DatePicker",
+            "PickerDialog",
+            "PickerForm",
+            "RangeCalendar",
+            "RangeDateField",
+            "RangeDatePicker",
+            "RangeDateSelection",
+            "RelativeDateField",
+            "RelativeDatePicker",
+            "RelativeRangeDatePicker"
+          ],
+          "hasViewOrSizeEnumControls": true,
+          "unionPropSamples": {
+            "Calendar": [
+              {
+                "name": "size",
+                "type": "enum",
+                "options": [
+                  "m",
+                  "l",
+                  "xl"
+                ],
+                "typeText": "CalendarSize | undefined"
+              }
+            ]
+          },
+          "error": null
+        },
+        "@gravity-ui/aikit": {
+          "pass": true,
+          "elapsedMs": 4407,
+          "componentCount": 64,
+          "components": [
+            "ActionButton",
+            "ActionPopup",
+            "ActivityList",
+            "AIAgentContextProvider",
+            "AIData",
+            "AIStudioChat",
+            "Alert",
+            "AskUserQuestion",
+            "AssistantMessage",
+            "AttachmentPicker",
+            "BaseMessage",
+            "ButtonGroup",
+            "ChatContainer",
+            "ChatContent",
+            "ChatDate",
+            "ChatItem",
+            "ContextIndicator",
+            "ContextItem",
+            "DateHeaderItem",
+            "DiffStat",
+            "Disclaimer",
+            "EmptyContainer",
+            "FeedbackForm",
+            "FileDropZone",
+            "FileIcon",
+            "FileItem",
+            "FileUploadDialog",
+            "Header",
+            "History",
+            "HistoryList",
+            "InlineCitation",
+            "InputContext",
+            "InputContextProvider",
+            "IntersectionContainer",
+            "Loader",
+            "MarkdownProvider",
+            "MarkdownRenderer",
+            "MdxDataContext",
+            "MessageBalloon",
+            "MessageList",
+            "PromptInput",
+            "PromptInputBody",
+            "PromptInputFooter",
+            "PromptInputFull",
+            "PromptInputHeader",
+            "PromptInputPanel",
+            "PromptInputSimple",
+            "PromptInputWithPanels",
+            "PromptInputWithSuggestions",
+            "RatingBlock",
+            "Shimmer",
+            "StarRating",
+            "SubmitButton",
+            "Suggestions",
+            "Tabs",
+            "ThinkingMessage",
+            "ThinkingMessageGroup",
+            "ToolFooter",
+            "ToolHeader",
+            "ToolIndicator",
+            "ToolMessage",
+            "ToolStatus",
+            "UserInstructionsScreen",
+            "UserMessage"
+          ],
+          "hasViewOrSizeEnumControls": true,
+          "unionPropSamples": {
+            "ActionButton": [
+              {
+                "name": "view",
+                "type": "enum",
+                "options": [
+                  "normal",
+                  "action",
+                  "contrast",
+                  "contrast-inverted",
+                  "contrast-light",
+                  "contrast-dark",
+                  "outlined",
+                  "outlined-info",
+                  "outlined-success",
+                  "outlined-warning",
+                  "outlined-danger",
+                  "outlined-utility",
+                  "outlined-action",
+                  "raised",
+                  "flat",
+                  "flat-secondary",
+                  "flat-info",
+                  "flat-success",
+                  "flat-warning",
+                  "flat-danger",
+                  "flat-utility",
+                  "flat-action"
+                ],
+                "typeText": "\"normal\" | \"action\" | \"contrast\" | \"contrast-inverted\" | \"contrast-light\" | \"contrast-dark\" | \"outlined\" | \"outlined-info\" | \"outlined-success\" | \"outlined-warning\" | \"outlined-danger\" | \"outlined-utility\" | \"outlined-action\" | \"raised\" | \"flat\" | \"flat-secondary\" | \"flat-info\" | \"flat-success\" | \"flat-warning\" | \"flat-danger\" | \"flat-utility\" | \"flat-action\" | undefined"
+              },
+              {
+                "name": "size",
+                "type": "enum",
+                "options": [
+                  "xs",
+                  "s",
+                  "m",
+                  "l",
+                  "xl"
+                ],
+                "typeText": "ButtonSize | undefined"
+              },
+              {
+                "name": "pin",
+                "type": "enum",
+                "options": [
+                  "round-round",
+                  "brick-brick",
+                  "clear-clear",
+                  "circle-circle",
+                  "round-brick",
+                  "brick-round",
+                  "round-clear",
+                  "clear-round",
+                  "brick-clear",
+                  "clear-brick",
+                  "circle-brick",
+                  "brick-circle",
+                  "circle-clear",
+                  "clear-circle"
+                ],
+                "typeText": "ButtonPin | undefined"
+              },
+              {
+                "name": "width",
+                "type": "enum",
+                "options": [
+                  "auto",
+                  "max"
+                ],
+                "typeText": "ButtonWidth | undefined"
+              }
+            ]
+          },
+          "error": null
+        },
+        "@gravity-ui/normalized-list/uikit": {
+          "pass": true,
+          "elapsedMs": 1932,
+          "componentCount": 8,
+          "components": [
+            "UIKitListItemExpandIcon",
+            "UIKitListItemView",
+            "UIKitListItemViewContent",
+            "UIKitNormalizedList",
+            "UIKitNormalizedSelect",
+            "UIKitNormalizedSelectClear",
+            "UIKitNormalizedSelectControl",
+            "UIKitNormalizedSelectPopup"
+          ],
+          "hasViewOrSizeEnumControls": true,
+          "unionPropSamples": {
+            "UIKitListItemView": [
+              {
+                "name": "size",
+                "type": "enum",
+                "options": [
+                  "s",
+                  "m",
+                  "l",
+                  "xl"
+                ],
+                "typeText": "ListItemSize | undefined"
+              }
+            ]
+          },
+          "error": null
+        },
+        "@gravity-ui/aikit/atoms": {
+          "pass": true,
+          "elapsedMs": 2811,
+          "componentCount": 17,
+          "components": [
+            "ActionButton",
+            "Alert",
+            "ChatDate",
+            "ContextIndicator",
+            "ContextItem",
+            "DiffStat",
+            "Disclaimer",
+            "FileIcon",
+            "InlineCitation",
+            "IntersectionContainer",
+            "Loader",
+            "MarkdownRenderer",
+            "MdxDataContext",
+            "MessageBalloon",
+            "Shimmer",
+            "SubmitButton",
+            "ToolIndicator"
+          ],
+          "hasViewOrSizeEnumControls": true,
+          "unionPropSamples": {
+            "ActionButton": [
+              {
+                "name": "view",
+                "type": "enum",
+                "options": [
+                  "normal",
+                  "action",
+                  "contrast",
+                  "contrast-inverted",
+                  "contrast-light",
+                  "contrast-dark",
+                  "outlined",
+                  "outlined-info",
+                  "outlined-success",
+                  "outlined-warning",
+                  "outlined-danger",
+                  "outlined-utility",
+                  "outlined-action",
+                  "raised",
+                  "flat",
+                  "flat-secondary",
+                  "flat-info",
+                  "flat-success",
+                  "flat-warning",
+                  "flat-danger",
+                  "flat-utility",
+                  "flat-action"
+                ],
+                "typeText": "\"normal\" | \"action\" | \"contrast\" | \"contrast-inverted\" | \"contrast-light\" | \"contrast-dark\" | \"outlined\" | \"outlined-info\" | \"outlined-success\" | \"outlined-warning\" | \"outlined-danger\" | \"outlined-utility\" | \"outlined-action\" | \"raised\" | \"flat\" | \"flat-secondary\" | \"flat-info\" | \"flat-success\" | \"flat-warning\" | \"flat-danger\" | \"flat-utility\" | \"flat-action\" | undefined"
+              },
+              {
+                "name": "size",
+                "type": "enum",
+                "options": [
+                  "xs",
+                  "s",
+                  "m",
+                  "l",
+                  "xl"
+                ],
+                "typeText": "ButtonSize | undefined"
+              },
+              {
+                "name": "pin",
+                "type": "enum",
+                "options": [
+                  "round-round",
+                  "brick-brick",
+                  "clear-clear",
+                  "circle-circle",
+                  "round-brick",
+                  "brick-round",
+                  "round-clear",
+                  "clear-round",
+                  "brick-clear",
+                  "clear-brick",
+                  "circle-brick",
+                  "brick-circle",
+                  "circle-clear",
+                  "clear-circle"
+                ],
+                "typeText": "ButtonPin | undefined"
+              },
+              {
+                "name": "width",
+                "type": "enum",
+                "options": [
+                  "auto",
+                  "max"
+                ],
+                "typeText": "ButtonWidth | undefined"
+              }
+            ]
+          },
+          "error": null
+        }
+      },
+      "combined": {
+        "elapsedMs": 4167,
+        "totalComponents": 250,
+        "countsByLibrary": {
+          "(project)": 1,
+          "@gravity-ui/aikit": 64,
+          "@gravity-ui/aikit/atoms": 17,
+          "@gravity-ui/components": 35,
+          "@gravity-ui/date-components": 12,
+          "@gravity-ui/navigation": 16,
+          "@gravity-ui/normalized-list/uikit": 8,
+          "@gravity-ui/uikit": 97
+        }
+      },
+      "uikitInspectorDetails": {
+        "Button": {
+          "acceptsClassName": true,
+          "acceptsChildren": true,
+          "propCount": 14,
+          "enumProps": [
+            {
+              "name": "view",
+              "options": [
+                "action",
+                "normal",
+                "outlined",
+                "flat",
+                "contrast",
+                "contrast-inverted",
+                "contrast-light",
+                "contrast-dark",
+                "outlined-info",
+                "outlined-success",
+                "outlined-warning",
+                "outlined-danger",
+                "outlined-utility",
+                "outlined-action",
+                "raised",
+                "flat-secondary",
+                "flat-info",
+                "flat-success",
+                "flat-warning",
+                "flat-danger",
+                "flat-utility",
+                "flat-action"
+              ]
+            },
+            {
+              "name": "size",
+              "options": [
+                "xs",
+                "s",
+                "m",
+                "l",
+                "xl"
+              ]
+            },
+            {
+              "name": "pin",
+              "options": [
+                "round-round",
+                "brick-brick",
+                "clear-clear",
+                "circle-circle",
+                "round-brick",
+                "brick-round",
+                "round-clear",
+                "clear-round",
+                "brick-clear",
+                "clear-brick",
+                "circle-brick",
+                "brick-circle",
+                "circle-clear",
+                "clear-circle"
+              ]
+            },
+            {
+              "name": "width",
+              "options": [
+                "auto",
+                "max"
+              ]
+            }
+          ],
+          "viewProp": {
+            "name": "view",
+            "type": "enum",
+            "options": [
+              "action",
+              "normal",
+              "outlined",
+              "flat",
+              "contrast",
+              "contrast-inverted",
+              "contrast-light",
+              "contrast-dark",
+              "outlined-info",
+              "outlined-success",
+              "outlined-warning",
+              "outlined-danger",
+              "outlined-utility",
+              "outlined-action",
+              "raised",
+              "flat-secondary",
+              "flat-info",
+              "flat-success",
+              "flat-warning",
+              "flat-danger",
+              "flat-utility",
+              "flat-action"
+            ],
+            "typeText": "\"action\" | \"normal\" | \"outlined\" | \"flat\" | \"contrast\" | \"contrast-inverted\" | \"contrast-light\" | \"contrast-dark\" | \"outlined-info\" | \"outlined-success\" | \"outlined-warning\" | \"outlined-danger\" | \"outlined-utility\" | \"outlined-action\" | \"raised\" | \"flat-secondary\" | \"flat-info\" | \"flat-success\" | \"flat-warning\" | \"flat-danger\" | \"flat-utility\" | \"flat-action\" | undefined",
+            "optional": true
+          },
+          "sizeProp": {
+            "name": "size",
+            "type": "enum",
+            "options": [
+              "xs",
+              "s",
+              "m",
+              "l",
+              "xl"
+            ],
+            "typeText": "ButtonSize | undefined",
+            "optional": true
+          }
+        },
+        "Card": {
+          "acceptsClassName": true,
+          "acceptsChildren": true,
+          "propCount": 82,
+          "enumProps": [
+            {
+              "name": "type",
+              "options": [
+                "selection",
+                "action",
+                "container"
+              ]
+            },
+            {
+              "name": "view",
+              "options": [
+                "clear",
+                "outlined",
+                "filled",
+                "raised"
+              ]
+            },
+            {
+              "name": "theme",
+              "options": [
+                "normal",
+                "info",
+                "success",
+                "warning",
+                "danger",
+                "utility"
+              ]
+            },
+            {
+              "name": "size",
+              "options": [
+                "m",
+                "l"
+              ]
+            }
+          ],
+          "viewProp": {
+            "name": "view",
+            "type": "enum",
+            "options": [
+              "clear",
+              "outlined",
+              "filled",
+              "raised"
+            ],
+            "typeText": "CardView | undefined",
+            "optional": true,
+            "description": "Available for type: 'container' and 'selection'"
+          },
+          "sizeProp": {
+            "name": "size",
+            "type": "enum",
+            "options": [
+              "m",
+              "l"
+            ],
+            "typeText": "CardSize | undefined",
+            "optional": true,
+            "description": "Card's size affects on available properties"
+          }
+        },
+        "Text": {
+          "acceptsClassName": true,
+          "acceptsChildren": false,
+          "propCount": 10,
+          "enumProps": [
+            {
+              "name": "variant",
+              "options": [
+                "inherit",
+                "display-4",
+                "display-3",
+                "display-2",
+                "display-1",
+                "header-2",
+                "header-1",
+                "subheader-3",
+                "subheader-2",
+                "subheader-1",
+                "body-3",
+                "body-2",
+                "body-1",
+                "body-short",
+                "caption-2",
+                "caption-1",
+                "code-3",
+                "code-inline-3",
+                "code-2",
+                "code-inline-2",
+                "code-1",
+                "code-inline-1"
+              ]
+            },
+            {
+              "name": "whiteSpace",
+              "options": [
+                "nowrap",
+                "break-spaces"
+              ]
+            },
+            {
+              "name": "wordBreak",
+              "options": [
+                "break-all",
+                "break-word"
+              ]
+            }
+          ],
+          "viewProp": null,
+          "sizeProp": null
+        },
+        "Alert": {
+          "acceptsClassName": true,
+          "acceptsChildren": false,
+          "propCount": 15,
+          "enumProps": [
+            {
+              "name": "theme",
+              "options": [
+                "clear",
+                "normal",
+                "info",
+                "success",
+                "warning",
+                "danger",
+                "utility"
+              ]
+            },
+            {
+              "name": "size",
+              "options": [
+                "s",
+                "m",
+                "l"
+              ]
+            },
+            {
+              "name": "corners",
+              "options": [
+                "rounded",
+                "square"
+              ]
+            },
+            {
+              "name": "align",
+              "options": [
+                "center",
+                "baseline"
+              ]
+            },
+            {
+              "name": "layout",
+              "options": [
+                "vertical",
+                "horizontal"
+              ]
+            },
+            {
+              "name": "actionsLayout",
+              "options": [
+                "vertical",
+                "horizontal"
+              ]
+            },
+            {
+              "name": "view",
+              "options": [
+                "filled",
+                "outlined"
+              ]
+            }
+          ],
+          "viewProp": {
+            "name": "view",
+            "type": "enum",
+            "options": [
+              "filled",
+              "outlined"
+            ],
+            "typeText": "AlertView | undefined",
+            "optional": true
+          },
+          "sizeProp": {
+            "name": "size",
+            "type": "enum",
+            "options": [
+              "s",
+              "m",
+              "l"
+            ],
+            "typeText": "AlertSize | undefined",
+            "optional": true
+          }
+        },
+        "TextInput": {
+          "acceptsClassName": true,
+          "acceptsChildren": false,
+          "propCount": 33,
+          "enumProps": [
+            {
+              "name": "errorPlacement",
+              "options": [
+                "outside",
+                "inside"
+              ]
+            },
+            {
+              "name": "validationState",
+              "options": [
+                "invalid"
+              ]
+            },
+            {
+              "name": "pin",
+              "options": [
+                "round-round",
+                "brick-brick",
+                "clear-clear",
+                "round-brick",
+                "brick-round",
+                "round-clear",
+                "clear-round",
+                "brick-clear",
+                "clear-brick"
+              ]
+            },
+            {
+              "name": "size",
+              "options": [
+                "s",
+                "m",
+                "l",
+                "xl"
+              ]
+            },
+            {
+              "name": "view",
+              "options": [
+                "normal",
+                "clear"
+              ]
+            },
+            {
+              "name": "type",
+              "options": [
+                "email",
+                "number",
+                "password",
+                "search",
+                "tel",
+                "text",
+                "url"
+              ]
+            }
+          ],
+          "viewProp": {
+            "name": "view",
+            "type": "enum",
+            "options": [
+              "normal",
+              "clear"
+            ],
+            "typeText": "InputControlView | undefined",
+            "optional": true,
+            "description": "The control's view. `'normal'` by default"
+          },
+          "sizeProp": {
+            "name": "size",
+            "type": "enum",
+            "options": [
+              "s",
+              "m",
+              "l",
+              "xl"
+            ],
+            "typeText": "InputControlSize | undefined",
+            "optional": true,
+            "description": "The control's size. `'m'` by default"
+          }
+        },
+        "Label": {
+          "acceptsClassName": true,
+          "acceptsChildren": true,
+          "propCount": 19,
+          "enumProps": [
+            {
+              "name": "theme",
+              "options": [
+                "normal",
+                "info",
+                "danger",
+                "warning",
+                "success",
+                "utility",
+                "unknown",
+                "clear"
+              ]
+            },
+            {
+              "name": "type",
+              "options": [
+                "default",
+                "copy",
+                "close",
+                "info"
+              ]
+            },
+            {
+              "name": "size",
+              "options": [
+                "2xs",
+                "xs",
+                "s",
+                "m"
+              ]
+            },
+            {
+              "name": "width",
+              "options": [
+                "auto"
+              ]
+            }
+          ],
+          "viewProp": null,
+          "sizeProp": {
+            "name": "size",
+            "type": "enum",
+            "options": [
+              "2xs",
+              "xs",
+              "s",
+              "m"
+            ],
+            "typeText": "\"m\" | \"s\" | \"2xs\" | \"xs\" | undefined",
+            "optional": true,
+            "description": "Label size"
+          }
+        },
+        "Select": {
+          "acceptsClassName": true,
+          "acceptsChildren": true,
+          "propCount": 60,
+          "enumProps": [
+            {
+              "name": "selectionStyle",
+              "options": [
+                "auto",
+                "none"
+              ]
+            },
+            {
+              "name": "view",
+              "options": [
+                "normal",
+                "clear"
+              ]
+            },
+            {
+              "name": "size",
+              "options": [
+                "s",
+                "m",
+                "l",
+                "xl"
+              ]
+            },
+            {
+              "name": "pin",
+              "options": [
+                "round-round",
+                "brick-brick",
+                "clear-clear",
+                "round-brick",
+                "brick-round",
+                "round-clear",
+                "clear-round",
+                "brick-clear",
+                "clear-brick"
+              ]
+            },
+            {
+              "name": "errorPlacement",
+              "options": [
+                "outside",
+                "inside"
+              ]
+            },
+            {
+              "name": "validationState",
+              "options": [
+                "invalid"
+              ]
+            }
+          ],
+          "viewProp": {
+            "name": "view",
+            "type": "enum",
+            "options": [
+              "normal",
+              "clear"
+            ],
+            "typeText": "InputControlView | undefined",
+            "optional": true
+          },
+          "sizeProp": {
+            "name": "size",
+            "type": "enum",
+            "options": [
+              "s",
+              "m",
+              "l",
+              "xl"
+            ],
+            "typeText": "InputControlSize | undefined",
+            "optional": true
+          }
+        }
+      }
+    },
+    "vite": {
+      "sandbox": "truecanvas-vite",
+      "configuredLibraries": [
+        "@gravity-ui/uikit"
+      ],
+      "perLibrary": {
+        "@gravity-ui/uikit": {
+          "pass": true,
+          "elapsedMs": 2871,
+          "componentCount": 97,
+          "components": [
+            "Accordion",
+            "ActionsPanel",
+            "ActionTooltip",
+            "Alert",
+            "ArrowToggle",
+            "Avatar",
+            "AvatarStack",
+            "Box",
+            "Breadcrumbs",
+            "Button",
+            "ButtonIcon",
+            "Card",
+            "Checkbox",
+            "ClipboardButton",
+            "ClipboardIcon",
+            "Col",
+            "ColorPicker",
+            "Container",
+            "CopyToClipboard",
+            "DEFAULT_RENDER_POPUP",
+            "DefaultPropsProvider",
+            "DefinitionList",
+            "DefinitionListItem",
+            "Dialog",
+            "DialogBody",
+            "DialogDivider",
+            "DialogFooter",
+            "DialogHeader",
+            "Disclosure",
+            "Divider",
+            "Drawer",
+            "FileDropZone",
+            "FilePreview",
+            "Flex",
+            "Grid",
+            "HelpMark",
+            "Hotkey",
+            "Icon",
+            "Label",
+            "LangProvider",
+            "LayoutProvider",
+            "Link",
+            "List",
+            "ListDndContext",
+            "ListItemView",
+            "Loader",
+            "Menu",
+            "MenuDivider",
+            "MenuItem",
+            "MenuTrigger",
+            "MobileContext",
+            "MobileProvider",
+            "Modal",
+            "NumberInput",
+            "Option",
+            "OptionGroup",
+            "Overlay",
+            "Pagination",
+            "Palette",
+            "PasswordInput",
+            "PinInput",
+            "PlaceholderContainer",
+            "Popover",
+            "Popup",
+            "Portal",
+            "PortalProvider",
+            "Progress",
+            "Provider",
+            "Radio",
+            "RadioGroup",
+            "Row",
+            "SegmentedRadioGroup",
+            "SegmentedRadioGroupOption",
+            "Select",
+            "Sheet",
+            "Skeleton",
+            "Slider",
+            "Spin",
+            "Stepper",
+            "Switch",
+            "Tab",
+            "TabList",
+            "TabPanel",
+            "TabProvider",
+            "Text",
+            "TextArea",
+            "TextInput",
+            "ThemeContext",
+            "ThemeProvider",
+            "ThemeSettingsContext",
+            "Toast",
+            "ToasterComponent",
+            "ToasterProvider",
+            "Toc",
+            "Tooltip",
+            "User",
+            "UserLabel"
+          ],
+          "hasViewOrSizeEnumControls": true,
+          "unionPropSamples": {
+            "Button": [
+              {
+                "name": "view",
+                "type": "enum",
+                "options": [
+                  "action",
+                  "normal",
+                  "outlined",
+                  "flat",
+                  "contrast",
+                  "contrast-inverted",
+                  "contrast-light",
+                  "contrast-dark",
+                  "outlined-info",
+                  "outlined-success",
+                  "outlined-warning",
+                  "outlined-danger",
+                  "outlined-utility",
+                  "outlined-action",
+                  "raised",
+                  "flat-secondary",
+                  "flat-info",
+                  "flat-success",
+                  "flat-warning",
+                  "flat-danger",
+                  "flat-utility",
+                  "flat-action"
+                ],
+                "typeText": "\"action\" | \"normal\" | \"outlined\" | \"flat\" | \"contrast\" | \"contrast-inverted\" | \"contrast-light\" | \"contrast-dark\" | \"outlined-info\" | \"outlined-success\" | \"outlined-warning\" | \"outlined-danger\" | \"outlined-utility\" | \"outlined-action\" | \"raised\" | \"flat-secondary\" | \"flat-info\" | \"flat-success\" | \"flat-warning\" | \"flat-danger\" | \"flat-utility\" | \"flat-action\" | undefined"
+              },
+              {
+                "name": "size",
+                "type": "enum",
+                "options": [
+                  "xs",
+                  "s",
+                  "m",
+                  "l",
+                  "xl"
+                ],
+                "typeText": "ButtonSize | undefined"
+              },
+              {
+                "name": "pin",
+                "type": "enum",
+                "options": [
+                  "round-round",
+                  "brick-brick",
+                  "clear-clear",
+                  "circle-circle",
+                  "round-brick",
+                  "brick-round",
+                  "round-clear",
+                  "clear-round",
+                  "brick-clear",
+                  "clear-brick",
+                  "circle-brick",
+                  "brick-circle",
+                  "circle-clear",
+                  "clear-circle"
+                ],
+                "typeText": "ButtonPin | undefined"
+              },
+              {
+                "name": "width",
+                "type": "enum",
+                "options": [
+                  "auto",
+                  "max"
+                ],
+                "typeText": "ButtonWidth | undefined"
+              }
+            ],
+            "Accordion": [
+              {
+                "name": "size",
+                "type": "enum",
+                "options": [
+                  "m",
+                  "l",
+                  "xl"
+                ],
+                "typeText": "AccordionSize | undefined"
+              },
+              {
+                "name": "view",
+                "type": "enum",
+                "options": [
+                  "solid",
+                  "top-bottom"
+                ],
+                "typeText": "AccordionView | undefined"
+              }
+            ]
+          },
+          "error": null
+        }
+      },
+      "combined": {
+        "elapsedMs": 2853,
+        "totalComponents": 99,
+        "countsByLibrary": {
+          "(project)": 2,
+          "@gravity-ui/uikit": 97
+        }
+      },
+      "uikitInspectorDetails": {
+        "Button": {
+          "acceptsClassName": true,
+          "acceptsChildren": true,
+          "propCount": 14,
+          "enumProps": [
+            {
+              "name": "view",
+              "options": [
+                "action",
+                "normal",
+                "outlined",
+                "flat",
+                "contrast",
+                "contrast-inverted",
+                "contrast-light",
+                "contrast-dark",
+                "outlined-info",
+                "outlined-success",
+                "outlined-warning",
+                "outlined-danger",
+                "outlined-utility",
+                "outlined-action",
+                "raised",
+                "flat-secondary",
+                "flat-info",
+                "flat-success",
+                "flat-warning",
+                "flat-danger",
+                "flat-utility",
+                "flat-action"
+              ]
+            },
+            {
+              "name": "size",
+              "options": [
+                "xs",
+                "s",
+                "m",
+                "l",
+                "xl"
+              ]
+            },
+            {
+              "name": "pin",
+              "options": [
+                "round-round",
+                "brick-brick",
+                "clear-clear",
+                "circle-circle",
+                "round-brick",
+                "brick-round",
+                "round-clear",
+                "clear-round",
+                "brick-clear",
+                "clear-brick",
+                "circle-brick",
+                "brick-circle",
+                "circle-clear",
+                "clear-circle"
+              ]
+            },
+            {
+              "name": "width",
+              "options": [
+                "auto",
+                "max"
+              ]
+            }
+          ],
+          "viewProp": {
+            "name": "view",
+            "type": "enum",
+            "options": [
+              "action",
+              "normal",
+              "outlined",
+              "flat",
+              "contrast",
+              "contrast-inverted",
+              "contrast-light",
+              "contrast-dark",
+              "outlined-info",
+              "outlined-success",
+              "outlined-warning",
+              "outlined-danger",
+              "outlined-utility",
+              "outlined-action",
+              "raised",
+              "flat-secondary",
+              "flat-info",
+              "flat-success",
+              "flat-warning",
+              "flat-danger",
+              "flat-utility",
+              "flat-action"
+            ],
+            "typeText": "\"action\" | \"normal\" | \"outlined\" | \"flat\" | \"contrast\" | \"contrast-inverted\" | \"contrast-light\" | \"contrast-dark\" | \"outlined-info\" | \"outlined-success\" | \"outlined-warning\" | \"outlined-danger\" | \"outlined-utility\" | \"outlined-action\" | \"raised\" | \"flat-secondary\" | \"flat-info\" | \"flat-success\" | \"flat-warning\" | \"flat-danger\" | \"flat-utility\" | \"flat-action\" | undefined",
+            "optional": true
+          },
+          "sizeProp": {
+            "name": "size",
+            "type": "enum",
+            "options": [
+              "xs",
+              "s",
+              "m",
+              "l",
+              "xl"
+            ],
+            "typeText": "ButtonSize | undefined",
+            "optional": true
+          }
+        },
+        "Card": {
+          "acceptsClassName": true,
+          "acceptsChildren": true,
+          "propCount": 82,
+          "enumProps": [
+            {
+              "name": "type",
+              "options": [
+                "selection",
+                "action",
+                "container"
+              ]
+            },
+            {
+              "name": "view",
+              "options": [
+                "clear",
+                "outlined",
+                "filled",
+                "raised"
+              ]
+            },
+            {
+              "name": "theme",
+              "options": [
+                "normal",
+                "info",
+                "success",
+                "warning",
+                "danger",
+                "utility"
+              ]
+            },
+            {
+              "name": "size",
+              "options": [
+                "m",
+                "l"
+              ]
+            }
+          ],
+          "viewProp": {
+            "name": "view",
+            "type": "enum",
+            "options": [
+              "clear",
+              "outlined",
+              "filled",
+              "raised"
+            ],
+            "typeText": "CardView | undefined",
+            "optional": true,
+            "description": "Available for type: 'container' and 'selection'"
+          },
+          "sizeProp": {
+            "name": "size",
+            "type": "enum",
+            "options": [
+              "m",
+              "l"
+            ],
+            "typeText": "CardSize | undefined",
+            "optional": true,
+            "description": "Card's size affects on available properties"
+          }
+        },
+        "Text": {
+          "acceptsClassName": true,
+          "acceptsChildren": false,
+          "propCount": 10,
+          "enumProps": [
+            {
+              "name": "variant",
+              "options": [
+                "inherit",
+                "display-4",
+                "display-3",
+                "display-2",
+                "display-1",
+                "header-2",
+                "header-1",
+                "subheader-3",
+                "subheader-2",
+                "subheader-1",
+                "body-3",
+                "body-2",
+                "body-1",
+                "body-short",
+                "caption-2",
+                "caption-1",
+                "code-3",
+                "code-inline-3",
+                "code-2",
+                "code-inline-2",
+                "code-1",
+                "code-inline-1"
+              ]
+            },
+            {
+              "name": "whiteSpace",
+              "options": [
+                "nowrap",
+                "break-spaces"
+              ]
+            },
+            {
+              "name": "wordBreak",
+              "options": [
+                "break-all",
+                "break-word"
+              ]
+            }
+          ],
+          "viewProp": null,
+          "sizeProp": null
+        },
+        "Alert": {
+          "acceptsClassName": true,
+          "acceptsChildren": false,
+          "propCount": 15,
+          "enumProps": [
+            {
+              "name": "theme",
+              "options": [
+                "clear",
+                "normal",
+                "info",
+                "success",
+                "warning",
+                "danger",
+                "utility"
+              ]
+            },
+            {
+              "name": "size",
+              "options": [
+                "s",
+                "m",
+                "l"
+              ]
+            },
+            {
+              "name": "corners",
+              "options": [
+                "rounded",
+                "square"
+              ]
+            },
+            {
+              "name": "align",
+              "options": [
+                "center",
+                "baseline"
+              ]
+            },
+            {
+              "name": "layout",
+              "options": [
+                "vertical",
+                "horizontal"
+              ]
+            },
+            {
+              "name": "actionsLayout",
+              "options": [
+                "vertical",
+                "horizontal"
+              ]
+            },
+            {
+              "name": "view",
+              "options": [
+                "filled",
+                "outlined"
+              ]
+            }
+          ],
+          "viewProp": {
+            "name": "view",
+            "type": "enum",
+            "options": [
+              "filled",
+              "outlined"
+            ],
+            "typeText": "AlertView | undefined",
+            "optional": true
+          },
+          "sizeProp": {
+            "name": "size",
+            "type": "enum",
+            "options": [
+              "s",
+              "m",
+              "l"
+            ],
+            "typeText": "AlertSize | undefined",
+            "optional": true
+          }
+        },
+        "TextInput": {
+          "acceptsClassName": true,
+          "acceptsChildren": false,
+          "propCount": 33,
+          "enumProps": [
+            {
+              "name": "errorPlacement",
+              "options": [
+                "outside",
+                "inside"
+              ]
+            },
+            {
+              "name": "validationState",
+              "options": [
+                "invalid"
+              ]
+            },
+            {
+              "name": "pin",
+              "options": [
+                "round-round",
+                "brick-brick",
+                "clear-clear",
+                "round-brick",
+                "brick-round",
+                "round-clear",
+                "clear-round",
+                "brick-clear",
+                "clear-brick"
+              ]
+            },
+            {
+              "name": "size",
+              "options": [
+                "s",
+                "m",
+                "l",
+                "xl"
+              ]
+            },
+            {
+              "name": "view",
+              "options": [
+                "normal",
+                "clear"
+              ]
+            },
+            {
+              "name": "type",
+              "options": [
+                "email",
+                "number",
+                "password",
+                "search",
+                "tel",
+                "text",
+                "url"
+              ]
+            }
+          ],
+          "viewProp": {
+            "name": "view",
+            "type": "enum",
+            "options": [
+              "normal",
+              "clear"
+            ],
+            "typeText": "InputControlView | undefined",
+            "optional": true,
+            "description": "The control's view. `'normal'` by default"
+          },
+          "sizeProp": {
+            "name": "size",
+            "type": "enum",
+            "options": [
+              "s",
+              "m",
+              "l",
+              "xl"
+            ],
+            "typeText": "InputControlSize | undefined",
+            "optional": true,
+            "description": "The control's size. `'m'` by default"
+          }
+        },
+        "Label": {
+          "acceptsClassName": true,
+          "acceptsChildren": true,
+          "propCount": 19,
+          "enumProps": [
+            {
+              "name": "theme",
+              "options": [
+                "normal",
+                "info",
+                "danger",
+                "warning",
+                "success",
+                "utility",
+                "unknown",
+                "clear"
+              ]
+            },
+            {
+              "name": "type",
+              "options": [
+                "default",
+                "copy",
+                "close",
+                "info"
+              ]
+            },
+            {
+              "name": "size",
+              "options": [
+                "2xs",
+                "xs",
+                "s",
+                "m"
+              ]
+            },
+            {
+              "name": "width",
+              "options": [
+                "auto"
+              ]
+            }
+          ],
+          "viewProp": null,
+          "sizeProp": {
+            "name": "size",
+            "type": "enum",
+            "options": [
+              "2xs",
+              "xs",
+              "s",
+              "m"
+            ],
+            "typeText": "\"m\" | \"s\" | \"2xs\" | \"xs\" | undefined",
+            "optional": true,
+            "description": "Label size"
+          }
+        },
+        "Select": {
+          "acceptsClassName": true,
+          "acceptsChildren": true,
+          "propCount": 60,
+          "enumProps": [
+            {
+              "name": "selectionStyle",
+              "options": [
+                "auto",
+                "none"
+              ]
+            },
+            {
+              "name": "view",
+              "options": [
+                "normal",
+                "clear"
+              ]
+            },
+            {
+              "name": "size",
+              "options": [
+                "s",
+                "m",
+                "l",
+                "xl"
+              ]
+            },
+            {
+              "name": "pin",
+              "options": [
+                "round-round",
+                "brick-brick",
+                "clear-clear",
+                "round-brick",
+                "brick-round",
+                "round-clear",
+                "clear-round",
+                "brick-clear",
+                "clear-brick"
+              ]
+            },
+            {
+              "name": "errorPlacement",
+              "options": [
+                "outside",
+                "inside"
+              ]
+            },
+            {
+              "name": "validationState",
+              "options": [
+                "invalid"
+              ]
+            }
+          ],
+          "viewProp": {
+            "name": "view",
+            "type": "enum",
+            "options": [
+              "normal",
+              "clear"
+            ],
+            "typeText": "InputControlView | undefined",
+            "optional": true
+          },
+          "sizeProp": {
+            "name": "size",
+            "type": "enum",
+            "options": [
+              "s",
+              "m",
+              "l",
+              "xl"
+            ],
+            "typeText": "InputControlSize | undefined",
+            "optional": true
+          }
+        }
+      }
+    }
+  }
+}

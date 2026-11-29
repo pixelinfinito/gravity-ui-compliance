@@ -1,0 +1,3816 @@
+{
+  "schemaVersion": "1.0.0",
+  "extractorVersion": "0.1.0",
+  "sandbox": "gravity-v8",
+  "lockfile": "package-lock.json",
+  "lockfileHash": "52abc227b542d1d99bff8ef38ffd18cdfe0266e41067e96e32e80eaa8607f7d3",
+  "cacheKey": "4d3d4542d13e047e",
+  "summary": {
+    "uiKitCount": 12,
+    "excludedPackageCount": 5,
+    "uikitVersion": "8.3.0",
+    "fallbackKits": [
+      "@gravity-ui/illustrations",
+      "@gravity-ui/navigation"
+    ],
+    "totalCssVariables": 1055
+  },
+  "uiKits": {
+    "@gravity-ui/aikit": {
+      "classificationReason": "depends-on-uikit",
+      "name": "@gravity-ui/aikit",
+      "version": "3.11.1",
+      "directDependency": true,
+      "extractionStrategy": "exports-map",
+      "hasExportsField": true,
+      "subpaths": {
+        ".": {
+          "kind": "public",
+          "dtsPath": "build/esm/index.d.ts",
+          "symbolCount": 148,
+          "componentCount": 69,
+          "components": [
+            "AIAgentContextProvider",
+            "AIData",
+            "AIPrompt",
+            "AIStudioChat",
+            "ActionButton",
+            "ActionPopup",
+            "ActivityList",
+            "Alert",
+            "AskUserQuestion",
+            "AssistantMessage",
+            "AttachmentPicker",
+            "BaseMessage",
+            "BaseMessageActionType",
+            "ButtonGroup",
+            "ChatContainer",
+            "ChatContent",
+            "ChatDate",
+            "ChatItem",
+            "ContextIndicator",
+            "ContextItem",
+            "DateHeaderItem",
+            "DiffStat",
+            "Disclaimer",
+            "EmptyContainer",
+            "FeedbackForm",
+            "FileDropZone",
+            "FileIcon",
+            "FileItem",
+            "FileUploadDialog",
+            "Header",
+            "HeaderAction",
+            "HeaderActionGroup",
+            "History",
+            "HistoryList",
+            "InlineCitation",
+            "InputContext",
+            "InputContextProvider",
+            "IntersectionContainer",
+            "Loader",
+            "MarkdownProvider",
+            "MarkdownRenderer",
+            "MdxDataContext",
+            "MessageBalloon",
+            "MessageList",
+            "MessageListQa",
+            "PromptInput",
+            "PromptInputBody",
+            "PromptInputFooter",
+            "PromptInputFull",
+            "PromptInputHeader",
+            "PromptInputPanel",
+            "PromptInputSimple",
+            "PromptInputWithPanels",
+            "PromptInputWithSuggestions",
+            "RatingBlock",
+            "Shimmer",
+            "StarRating",
+            "SubmitButton",
+            "Suggestions",
+            "Tabs",
+            "ThinkingMessage",
+            "ThinkingMessageGroup",
+            "ToolFooter",
+            "ToolHeader",
+            "ToolIndicator",
+            "ToolMessage",
+            "ToolStatus",
+            "UserInstructionsScreen",
+            "UserMessage"
+          ],
+          "deprecatedSymbols": [
+            "ThinkingMessageGroup"
+          ]
+        },
+        "./AIStudioChat": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/pages/AIStudioChat/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "AIStudioChat"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ActionButton": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/ActionButton/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ActionButton"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ActionPopup": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/ActionPopup/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ActionPopup"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ActivityList": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/ActivityList/index.d.ts",
+          "symbolCount": 3,
+          "componentCount": 1,
+          "components": [
+            "ActivityList"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./Alert": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/Alert/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "Alert"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./AskUserQuestion": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/AskUserQuestion/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "AskUserQuestion"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./AssistantMessage": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/AssistantMessage/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "AssistantMessage"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./AttachmentPicker": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/AttachmentPicker/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "AttachmentPicker"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./BaseMessage": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/BaseMessage/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "BaseMessage"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ButtonGroup": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/ButtonGroup/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ButtonGroup"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ChatContainer": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/pages/ChatContainer/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ChatContainer"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ChatContent": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/templates/ChatContent/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ChatContent"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ChatDate": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/ChatDate/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ChatDate"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ContextIndicator": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/ContextIndicator/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ContextIndicator"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ContextItem": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/ContextItem/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ContextItem"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./DiffStat": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/DiffStat/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "DiffStat"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./Disclaimer": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/Disclaimer/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "Disclaimer"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./EmptyContainer": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/templates/EmptyContainer/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "EmptyContainer"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./FeedbackForm": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/FeedbackForm/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "FeedbackForm"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./FileDropZone": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/FileDropZone/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "FileDropZone"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./FileIcon": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/FileIcon/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "FileIcon"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./FileItem": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/FileItem/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "FileItem"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./FileUploadDialog": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/FileUploadDialog/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "FileUploadDialog"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./Header": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/Header/index.d.ts",
+          "symbolCount": 4,
+          "componentCount": 3,
+          "components": [
+            "Header",
+            "HeaderAction",
+            "HeaderActionGroup"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./History": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/templates/History/index.d.ts",
+          "symbolCount": 4,
+          "componentCount": 4,
+          "components": [
+            "ChatItem",
+            "DateHeaderItem",
+            "History",
+            "HistoryList"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./InlineCitation": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/InlineCitation/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "InlineCitation"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./InputContext": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/InputContext/index.d.ts",
+          "symbolCount": 3,
+          "componentCount": 2,
+          "components": [
+            "InputContext",
+            "InputContextProvider"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./IntersectionContainer": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/IntersectionContainer/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "IntersectionContainer"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./Loader": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/Loader/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "Loader"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./MarkdownRenderer": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/MarkdownRenderer/index.d.ts",
+          "symbolCount": 3,
+          "componentCount": 2,
+          "components": [
+            "MarkdownRenderer",
+            "MdxDataContext"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./MessageBalloon": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/MessageBalloon/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "MessageBalloon"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./MessageList": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/MessageList/index.d.ts",
+          "symbolCount": 2,
+          "componentCount": 2,
+          "components": [
+            "MessageList",
+            "MessageListQa"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./PromptInput": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/PromptInput/index.d.ts",
+          "symbolCount": 7,
+          "componentCount": 5,
+          "components": [
+            "PromptInput",
+            "PromptInputFull",
+            "PromptInputSimple",
+            "PromptInputWithPanels",
+            "PromptInputWithSuggestions"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./PromptInputBody": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/PromptInputBody/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "PromptInputBody"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./PromptInputFooter": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/PromptInputFooter/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "PromptInputFooter"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./PromptInputHeader": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/PromptInputHeader/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "PromptInputHeader"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./PromptInputPanel": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/PromptInputPanel/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "PromptInputPanel"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./RatingBlock": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/RatingBlock/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "RatingBlock"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./Shimmer": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/Shimmer/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "Shimmer"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./StarRating": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/StarRating/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "StarRating"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./SubmitButton": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/SubmitButton/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "SubmitButton"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./Suggestions": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/Suggestions/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "Suggestions"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./Tabs": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/Tabs/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "Tabs"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ThinkingMessage": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/ThinkingMessage/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ThinkingMessage"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ThinkingMessageGroup": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/ThinkingMessageGroup/index.d.ts",
+          "symbolCount": 3,
+          "componentCount": 1,
+          "components": [
+            "ThinkingMessageGroup"
+          ],
+          "deprecatedSymbols": [
+            "ThinkingMessageGroup"
+          ]
+        },
+        "./ToolFooter": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/ToolFooter/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ToolFooter"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ToolHeader": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/ToolHeader/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ToolHeader"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ToolIndicator": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/ToolIndicator/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ToolIndicator"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ToolMessage": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/ToolMessage/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ToolMessage"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./ToolStatus": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/ToolStatus/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "ToolStatus"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./UserInstructionsScreen": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/templates/UserInstructionsScreen/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "UserInstructionsScreen"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./UserMessage": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/UserMessage/index.d.ts",
+          "symbolCount": 1,
+          "componentCount": 1,
+          "components": [
+            "UserMessage"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./adapters": {
+          "kind": "public",
+          "dtsPath": "build/esm/adapters/index.d.ts",
+          "symbolCount": 10,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./atoms": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/atoms/index.d.ts",
+          "symbolCount": 18,
+          "componentCount": 17,
+          "components": [
+            "ActionButton",
+            "Alert",
+            "ChatDate",
+            "ContextIndicator",
+            "ContextItem",
+            "DiffStat",
+            "Disclaimer",
+            "FileIcon",
+            "InlineCitation",
+            "IntersectionContainer",
+            "Loader",
+            "MarkdownRenderer",
+            "MdxDataContext",
+            "MessageBalloon",
+            "Shimmer",
+            "SubmitButton",
+            "ToolIndicator"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./custom-markdown": {
+          "kind": "public",
+          "dtsPath": "build/esm/custom-markdown/index.d.ts",
+          "symbolCount": 89,
+          "componentCount": 15,
+          "components": [
+            "AIAgentContextProvider",
+            "AIData",
+            "AIPrompt",
+            "AIStudioChat",
+            "ActivityList",
+            "AssistantMessage",
+            "BaseMessageActionType",
+            "ChatContainer",
+            "ChatContent",
+            "MarkdownProvider",
+            "MessageList",
+            "MessageListQa",
+            "ThinkingMessage",
+            "ThinkingMessageGroup",
+            "UserMessage"
+          ],
+          "deprecatedSymbols": [
+            "ThinkingMessage",
+            "ThinkingMessageGroup"
+          ]
+        },
+        "./experimental": {
+          "kind": "public",
+          "dtsPath": "build/esm/experimental/index.d.ts",
+          "symbolCount": 10,
+          "componentCount": 9,
+          "components": [
+            "AgentChat",
+            "AgentComposer",
+            "AgentToolAttention",
+            "ChangedFilesSummary",
+            "ChatContentV2",
+            "PlanProgress",
+            "PlanStepList",
+            "RunActivity",
+            "ScrollToBottomButton"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./hooks": {
+          "kind": "public",
+          "dtsPath": "build/esm/hooks/index.d.ts",
+          "symbolCount": 26,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./molecules": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/molecules/index.d.ts",
+          "symbolCount": 20,
+          "componentCount": 19,
+          "components": [
+            "ActionPopup",
+            "BaseMessage",
+            "ButtonGroup",
+            "FeedbackForm",
+            "FileDropZone",
+            "FileItem",
+            "InputContext",
+            "InputContextProvider",
+            "PromptInputBody",
+            "PromptInputFooter",
+            "PromptInputHeader",
+            "PromptInputPanel",
+            "RatingBlock",
+            "StarRating",
+            "Suggestions",
+            "Tabs",
+            "ToolFooter",
+            "ToolHeader",
+            "ToolStatus"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./organisms": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/organisms/index.d.ts",
+          "symbolCount": 24,
+          "componentCount": 19,
+          "components": [
+            "ActivityList",
+            "AskUserQuestion",
+            "AssistantMessage",
+            "AttachmentPicker",
+            "FileUploadDialog",
+            "Header",
+            "HeaderAction",
+            "HeaderActionGroup",
+            "MessageList",
+            "MessageListQa",
+            "PromptInput",
+            "PromptInputFull",
+            "PromptInputSimple",
+            "PromptInputWithPanels",
+            "PromptInputWithSuggestions",
+            "ThinkingMessage",
+            "ThinkingMessageGroup",
+            "ToolMessage",
+            "UserMessage"
+          ],
+          "deprecatedSymbols": [
+            "ThinkingMessageGroup"
+          ]
+        },
+        "./pages": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/pages/index.d.ts",
+          "symbolCount": 2,
+          "componentCount": 2,
+          "components": [
+            "AIStudioChat",
+            "ChatContainer"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./server/openai": {
+          "kind": "public",
+          "dtsPath": "build/server/esm/openai/index.d.ts",
+          "symbolCount": 3,
+          "componentCount": 2,
+          "components": [
+            "OpenAIService",
+            "ResponseStream"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./templates": {
+          "kind": "public",
+          "dtsPath": "build/esm/components/templates/index.d.ts",
+          "symbolCount": 7,
+          "componentCount": 7,
+          "components": [
+            "ChatContent",
+            "ChatItem",
+            "DateHeaderItem",
+            "EmptyContainer",
+            "History",
+            "HistoryList",
+            "UserInstructionsScreen"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./themes/common": {
+          "kind": "public",
+          "dtsPath": null,
+          "symbolCount": 0,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./themes/dark": {
+          "kind": "public",
+          "dtsPath": null,
+          "symbolCount": 0,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./themes/light": {
+          "kind": "public",
+          "dtsPath": null,
+          "symbolCount": 0,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./themes/variables": {
+          "kind": "public",
+          "dtsPath": null,
+          "symbolCount": 0,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./types": {
+          "kind": "public",
+          "dtsPath": "build/esm/types/index.d.ts",
+          "symbolCount": 2,
+          "componentCount": 1,
+          "components": [
+            "BaseMessageActionType"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./utils": {
+          "kind": "public",
+          "dtsPath": "build/esm/utils/index.d.ts",
+          "symbolCount": 38,
+          "componentCount": 3,
+          "components": [
+            "AIAgentContextProvider",
+            "AIData",
+            "AIPrompt"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./utils/aiAgentContext": {
+          "kind": "public",
+          "dtsPath": "build/esm/utils/aiAgentContext/index.d.ts",
+          "symbolCount": 7,
+          "componentCount": 3,
+          "components": [
+            "AIAgentContextProvider",
+            "AIData",
+            "AIPrompt"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./utils/chatUtils": {
+          "kind": "public",
+          "dtsPath": "build/esm/utils/chatUtils.d.ts",
+          "symbolCount": 2,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./utils/clipboardUtils": {
+          "kind": "public",
+          "dtsPath": "build/esm/utils/clipboardUtils.d.ts",
+          "symbolCount": 2,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./utils/messageTypeRegistry": {
+          "kind": "public",
+          "dtsPath": "build/esm/utils/messageTypeRegistry.d.ts",
+          "symbolCount": 4,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./utils/messageUtils": {
+          "kind": "public",
+          "dtsPath": "build/esm/utils/messageUtils.d.ts",
+          "symbolCount": 5,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./utils/toolset": {
+          "kind": "public",
+          "dtsPath": "build/esm/utils/toolset/index.d.ts",
+          "symbolCount": 5,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./utils/validation": {
+          "kind": "public",
+          "dtsPath": "build/esm/utils/validation.d.ts",
+          "symbolCount": 2,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        }
+      },
+      "deprecatedSubpaths": [],
+      "internalSubpaths": [],
+      "styleSubpaths": [
+        "./styles"
+      ],
+      "iconsMetadata": null,
+      "css": {
+        "styleSource": "css",
+        "cssFileCount": 140,
+        "cssFilesSample": [
+          "build/cjs/components/atoms/Alert/Alert.css",
+          "build/cjs/components/atoms/ChatDate/ChatDate.css",
+          "build/cjs/components/atoms/ContextIndicator/ContextIndicator.css",
+          "build/cjs/components/atoms/ContextItem/ContextItem.css",
+          "build/cjs/components/atoms/DiffStat/DiffStat.css",
+          "build/cjs/components/atoms/Disclaimer/Disclaimer.css",
+          "build/cjs/components/atoms/FileIcon/FileIcon.css",
+          "build/cjs/components/atoms/InlineCitation/InlineCitation.css",
+          "build/cjs/components/atoms/IntersectionContainer/IntersectionContainer.css",
+          "build/cjs/components/atoms/Loader/Loader.css"
+        ],
+        "declaredCssVariablesCount": 160,
+        "declaredCssVariables": [
+          "--_--background-color",
+          "--_step-height",
+          "--agent-confirmation-angle",
+          "--g-aikit-accent-color",
+          "--g-aikit-action-popup-max-width",
+          "--g-aikit-action-popup-min-width",
+          "--g-aikit-bg-message-assistant",
+          "--g-aikit-bg-message-user",
+          "--g-aikit-bg-secondary",
+          "--g-aikit-border-color",
+          "--g-aikit-button-group-gap",
+          "--g-aikit-chat-container-background",
+          "--g-aikit-chat-container-content-background",
+          "--g-aikit-chat-container-content-chat-background",
+          "--g-aikit-chat-container-content-empty-background",
+          "--g-aikit-chat-container-focus-guard-time",
+          "--g-aikit-chat-container-footer-background",
+          "--g-aikit-chat-container-footer-chat-background",
+          "--g-aikit-chat-container-footer-empty-background",
+          "--g-aikit-chat-container-header-background",
+          "--g-aikit-chat-container-header-height",
+          "--g-aikit-chat-container-mobile-body-2-font-size",
+          "--g-aikit-chat-container-mobile-body-2-line-height",
+          "--g-aikit-chat-container-mobile-empty-container-padding",
+          "--g-aikit-chat-container-mobile-font-size",
+          "--g-aikit-chat-container-mobile-footer-empty-padding",
+          "--g-aikit-chat-container-mobile-footer-padding",
+          "--g-aikit-chat-container-mobile-header-height",
+          "--g-aikit-chat-container-mobile-header-padding",
+          "--g-aikit-chat-container-mobile-keyboard-empty-container-padding",
+          "--g-aikit-chat-container-mobile-keyboard-suggestions-display",
+          "--g-aikit-chat-container-mobile-line-height",
+          "--g-aikit-chat-container-mobile-message-list-inline-padding",
+          "--g-aikit-chat-container-mobile-padding",
+          "--g-aikit-chat-container-mobile-suggestions-max-height",
+          "--g-aikit-chat-container-mobile-suggestions-title-min-height",
+          "--g-aikit-chat-content-background",
+          "--g-aikit-chat-content-message-list-inline-padding",
+          "--g-aikit-chat-content-padding",
+          "--g-aikit-ci-color-progress-1",
+          "--g-aikit-ci-color-progress-2",
+          "--g-aikit-ci-color-progress-3",
+          "--g-aikit-color-bg-message-assistant",
+          "--g-aikit-color-bg-message-user",
+          "--g-aikit-color-bg-primary",
+          "--g-aikit-color-bg-secondary",
+          "--g-aikit-disclaimer-gap",
+          "--g-aikit-empty-container-background",
+          "--g-aikit-empty-container-content-gap",
+          "--g-aikit-empty-container-content-justify-content",
+          "--g-aikit-empty-container-content-overflow-y",
+          "--g-aikit-empty-container-hero-visibility",
+          "--g-aikit-empty-container-mobile-content-gap",
+          "--g-aikit-empty-container-mobile-padding",
+          "--g-aikit-empty-container-mobile-welcome-gap",
+          "--g-aikit-empty-container-padding",
+          "--g-aikit-empty-container-suggestions-align-self",
+          "--g-aikit-empty-container-suggestions-display",
+          "--g-aikit-empty-container-suggestions-flex",
+          "--g-aikit-empty-container-suggestions-list-min-height",
+          "--g-aikit-empty-container-suggestions-max-width",
+          "--g-aikit-empty-container-welcome-gap",
+          "--g-aikit-header-background",
+          "--g-aikit-header-menu-item-font-size",
+          "--g-aikit-header-menu-item-icon-gap",
+          "--g-aikit-header-menu-item-inline-padding",
+          "--g-aikit-header-menu-item-min-height",
+          "--g-aikit-header-menu-sheet-bottom-padding",
+          "--g-aikit-header-menu-sheet-inline-padding",
+          "--g-aikit-history-item-height",
+          "--g-aikit-history-max-height",
+          "--g-aikit-history-mobile-item-font-size",
+          "--g-aikit-history-mobile-item-line-height",
+          "--g-aikit-history-sheet-bottom-padding",
+          "--g-aikit-history-sheet-filter-border-bottom",
+          "--g-aikit-history-sheet-filter-inline-padding",
+          "--g-aikit-history-sheet-inline-padding",
+          "--g-aikit-history-sheet-item-inline-end-padding",
+          "--g-aikit-history-sheet-list-padding",
+          "--g-aikit-history-width",
+          "--g-aikit-layout-base-padding-m",
+          "--g-aikit-line-brand",
+          "--g-aikit-markdown-renderer-table-cell-max-width",
+          "--g-aikit-message-list-footer-content-padding",
+          "--g-aikit-prompt-input-body-textarea-max-height",
+          "--g-aikit-prompt-input-full-padding",
+          "--g-aikit-prompt-input-panel-max-height",
+          "--g-aikit-prompt-input-simple-padding",
+          "--g-aikit-scroll-overscroll-behavior",
+          "--g-aikit-sheet-bottom-padding",
+          "--g-aikit-sheet-inline-padding",
+          "--g-aikit-shimmer-color-from",
+          "--g-aikit-shimmer-color-to",
+          "--g-aikit-shimmer-duration",
+          "--g-aikit-shimmer-gradient-size",
+          "--g-aikit-suggestions-box-shadow",
+          "--g-aikit-text-message-assistant",
+          "--g-aikit-text-message-user",
+          "--g-aikit-text-primary",
+          "--g-aikit-text-secondary",
+          "--g-button-background-color-hover",
+          "--g-button-border-radius",
+          "--g-button-focus-outline-offset",
+          "--g-button-font-size",
+          "--g-button-padding",
+          "--g-button-text-color",
+          "--g-button-text-color-hover",
+          "--g-color-line-brand",
+          "--g-popup-border-radius",
+          "--g-sheet-content-padding",
+          "--g-spin-color",
+          "--g-text-body-1-font-size",
+          "--g-text-body-1-line-height",
+          "--g-text-body-2-font-size",
+          "--g-text-body-2-line-height",
+          "--g-text-input-placeholder-color",
+          "--g-text-input-text-indent",
+          "--percentage",
+          "--progress-color",
+          "--select-popup-list-max-height",
+          "--yfm-color-accent",
+          "--yfm-color-base",
+          "--yfm-color-border",
+          "--yfm-color-code-background",
+          "--yfm-color-code-hovered-background",
+          "--yfm-color-hljs-addition",
+          "--yfm-color-hljs-background",
+          "--yfm-color-hljs-comment",
+          "--yfm-color-hljs-deletion",
+          "--yfm-color-hljs-literal",
+          "--yfm-color-hljs-meta",
+          "--yfm-color-hljs-meta-string",
+          "--yfm-color-hljs-pseudo",
+          "--yfm-color-hljs-section",
+          "--yfm-color-hljs-subst",
+          "--yfm-color-inline-code",
+          "--yfm-color-inline-code-background",
+          "--yfm-color-link",
+          "--yfm-color-link-hover",
+          "--yfm-color-note-important",
+          "--yfm-color-note-important-background",
+          "--yfm-color-note-info",
+          "--yfm-color-note-info-background",
+          "--yfm-color-note-tip",
+          "--yfm-color-note-tip-background",
+          "--yfm-color-note-warning",
+          "--yfm-color-note-warning-background",
+          "--yfm-color-table",
+          "--yfm-color-table-background",
+          "--yfm-color-table-border",
+          "--yfm-color-table-row-background",
+          "--yfm-color-text",
+          "--yfm-font-line-height",
+          "--yfm-font-line-height-h4",
+          "--yfm-font-line-height-h5",
+          "--yfm-font-line-height-h6",
+          "--yfm-font-size",
+          "--yfm-font-size-h4",
+          "--yfm-font-size-h5",
+          "--yfm-font-size-h6"
+        ],
+        "referencedCssVariablesCount": 208,
+        "variablePrefixes": [
+          {
+            "prefix": "--g-aikit-*",
+            "count": 97
+          },
+          {
+            "prefix": "--yfm-color-*",
+            "count": 32
+          },
+          {
+            "prefix": "--yfm-font-*",
+            "count": 8
+          },
+          {
+            "prefix": "--g-button-*",
+            "count": 7
+          },
+          {
+            "prefix": "--g-text-*",
+            "count": 6
+          },
+          {
+            "prefix": "--_*",
+            "count": 2
+          },
+          {
+            "prefix": "--agent-confirmation-*",
+            "count": 1
+          },
+          {
+            "prefix": "--g-color-*",
+            "count": 1
+          },
+          {
+            "prefix": "--g-popup-*",
+            "count": 1
+          },
+          {
+            "prefix": "--g-sheet-*",
+            "count": 1
+          },
+          {
+            "prefix": "--g-spin-*",
+            "count": 1
+          },
+          {
+            "prefix": "--percentage",
+            "count": 1
+          },
+          {
+            "prefix": "--progress-*",
+            "count": 1
+          },
+          {
+            "prefix": "--select-popup-*",
+            "count": 1
+          }
+        ],
+        "classCount": 489,
+        "internalClassPrefixes": [
+          {
+            "prefix": ".g-aikit-*",
+            "count": 455
+          },
+          {
+            "prefix": ".g-*",
+            "count": 23
+          },
+          {
+            "prefix": ".agent-*",
+            "count": 6
+          },
+          {
+            "prefix": ".yfm-*",
+            "count": 3
+          }
+        ]
+      }
+    },
+    "@gravity-ui/charts": {
+      "classificationReason": "depends-on-uikit",
+      "name": "@gravity-ui/charts",
+      "version": "2.1.0",
+      "directDependency": true,
+      "extractionStrategy": "exports-map",
+      "hasExportsField": true,
+      "subpaths": {
+        ".": {
+          "kind": "public",
+          "dtsPath": "dist/esm/index.d.ts",
+          "symbolCount": 9,
+          "componentCount": 3,
+          "components": [
+            "Chart",
+            "ChartTooltipContent",
+            "CustomShapeRenderer"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./chart-config.d.ts": {
+          "kind": "public",
+          "dtsPath": "dist/config/chart-config.d.ts",
+          "symbolCount": 0,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./migration/v1": {
+          "kind": "deprecated",
+          "dtsPath": "dist/esm/migration/v1/index.d.ts",
+          "symbolCount": 2,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        }
+      },
+      "deprecatedSubpaths": [
+        "./migration/v1"
+      ],
+      "internalSubpaths": [],
+      "styleSubpaths": [],
+      "iconsMetadata": null,
+      "css": {
+        "styleSource": "css",
+        "cssFileCount": 20,
+        "cssFilesSample": [
+          "dist/cjs/components/AxisX/styles.css",
+          "dist/cjs/components/AxisY/styles.css",
+          "dist/cjs/components/ChartInner/styles.css",
+          "dist/cjs/components/Legend/styles.css",
+          "dist/cjs/components/LegendTooltip/styles.css",
+          "dist/cjs/components/PlotTitle/styles.css",
+          "dist/cjs/components/RangeSlider/styles.css",
+          "dist/cjs/components/Tooltip/styles.css",
+          "dist/cjs/hooks/useBrush/styles.css",
+          "dist/cjs/hooks/useShapes/styles.css"
+        ],
+        "declaredCssVariablesCount": 5,
+        "declaredCssVariables": [
+          "--gcharts-axis-tick-color",
+          "--gcharts-brush-border-color",
+          "--gcharts-brush-color",
+          "--gcharts-data-labels",
+          "--gcharts-shape-border-color"
+        ],
+        "referencedCssVariablesCount": 23,
+        "variablePrefixes": [
+          {
+            "prefix": "--gcharts-brush-*",
+            "count": 2
+          },
+          {
+            "prefix": "--gcharts-axis-*",
+            "count": 1
+          },
+          {
+            "prefix": "--gcharts-data-*",
+            "count": 1
+          },
+          {
+            "prefix": "--gcharts-shape-*",
+            "count": 1
+          }
+        ],
+        "classCount": 72,
+        "internalClassPrefixes": [
+          {
+            "prefix": ".gcharts-*",
+            "count": 70
+          }
+        ]
+      }
+    },
+    "@gravity-ui/components": {
+      "classificationReason": "depends-on-uikit",
+      "name": "@gravity-ui/components",
+      "version": "5.1.0",
+      "directDependency": true,
+      "extractionStrategy": "exports-map",
+      "hasExportsField": true,
+      "subpaths": {
+        ".": {
+          "kind": "public",
+          "dtsPath": "build/esm/index.d.ts",
+          "symbolCount": 69,
+          "componentCount": 46,
+          "components": [
+            "AdditionalConsentParams",
+            "ChangelogDialog",
+            "ConfirmDialog",
+            "ConsentManager",
+            "ConsentMode",
+            "ConsentNotification",
+            "ConsentPopup",
+            "ConsentPopupStep",
+            "ConsentType",
+            "CookieConsent",
+            "DelayedTextInput",
+            "FormRow",
+            "Gallery",
+            "GalleryFallbackText",
+            "GalleryItem",
+            "GalleryItemName",
+            "GalleryProvider",
+            "InfiniteScroll",
+            "ItemSelector",
+            "Notification",
+            "NotificationAction",
+            "NotificationSwipeAction",
+            "NotificationWithSwipe",
+            "Notifications",
+            "NotificationsPopupWrapper",
+            "OnboardingMenu",
+            "PromoSheet",
+            "Reaction",
+            "Reactions",
+            "ReactionsContainer",
+            "ShareLayoutDirection",
+            "ShareList",
+            "ShareOptions",
+            "SharePopover",
+            "SimpleConsent",
+            "StoreBadge",
+            "Stories",
+            "StoriesGroup",
+            "StoriesMediaBlockStyle",
+            "StoriesTextBlockStyle",
+            "TokenizedInput",
+            "TokenizedInputFieldComponent",
+            "TokenizedInputListComponent",
+            "TokenizedInputSuggestionsComponent",
+            "TokenizedInputTokenComponent",
+            "TokenizedInputWrapperComponent"
+          ],
+          "deprecatedSymbols": []
+        }
+      },
+      "deprecatedSubpaths": [],
+      "internalSubpaths": [],
+      "styleSubpaths": [],
+      "iconsMetadata": null,
+      "css": {
+        "styleSource": "css",
+        "cssFileCount": 80,
+        "cssFilesSample": [
+          "build/cjs/components/ChangelogDialog/ChangelogDialog.css",
+          "build/cjs/components/ChangelogDialog/components/Item/Item.css",
+          "build/cjs/components/ChangelogDialog/components/Picture/Picture.css",
+          "build/cjs/components/ConfirmDialog/ConfirmDialog.css",
+          "build/cjs/components/CookieConsent/components/ConsentNotification/ConsentNotification.css",
+          "build/cjs/components/CookieConsent/components/ConsentPopup/ConsentPopup.css",
+          "build/cjs/components/CookieConsent/components/FoldableList/FoldableList.css",
+          "build/cjs/components/CookieConsent/components/SimpleConsent/SimpleConsent.css",
+          "build/cjs/components/FormRow/FormRow.css",
+          "build/cjs/components/Gallery/components/DesktopGalleryHeader/DesktopGalleryHeader.css"
+        ],
+        "declaredCssVariablesCount": 44,
+        "declaredCssVariables": [
+          "--g-border-radius-xl",
+          "--g-button-background-color",
+          "--g-button-background-color-hover",
+          "--g-button-border-color",
+          "--g-button-border-radius",
+          "--g-button-focus-outline-color",
+          "--g-button-focus-outline-offset",
+          "--g-button-padding",
+          "--g-button-text-color",
+          "--g-button-text-color-hover",
+          "--g-color-base-generic",
+          "--g-list-item-view-border-radius",
+          "--g-list-item-view-min-height",
+          "--g-list-item-view-padding-block",
+          "--g-list-item-view-padding-inline",
+          "--g-modal-border-radius",
+          "--g-modal-margin",
+          "--g-modal-max-width",
+          "--g-modal-width",
+          "--g-progress-empty-background-color",
+          "--g-progress-filled-background-color",
+          "--g-sheet-content-padding",
+          "--gc-changelog-dialog-max-height",
+          "--gc-changelog-dialog-meta-width",
+          "--gc-form-row-field-height",
+          "--gc-form-row-label-width",
+          "--gc-promo-sheet-background",
+          "--gc-promo-sheet-border-radius",
+          "--gc-promo-sheet-foreground",
+          "--gc-promo-sheet-header-margin",
+          "--gc-promo-sheet-image-margin",
+          "--gc-promo-sheet-margin",
+          "--gc-promo-sheet-message-margin",
+          "--gc-promo-sheet-padding",
+          "--gc-tokenized-input-clear-button-size",
+          "--gc-tokenized-input-field-edge-padding-inline",
+          "--gc-tokenized-input-field-padding-block",
+          "--gc-tokenized-input-field-padding-inline",
+          "--gc-tokenized-input-padding",
+          "--gc-tokenized-input-suggestion-loading-height",
+          "--gc-tokenized-input-suggestion-padding-block",
+          "--gc-tokenized-input-suggestion-padding-inline",
+          "--gc-tokenized-input-token-border-radius",
+          "--gc-tokenized-input-token-height"
+        ],
+        "referencedCssVariablesCount": 102,
+        "variablePrefixes": [
+          {
+            "prefix": "--gc-tokenized-*",
+            "count": 10
+          },
+          {
+            "prefix": "--g-button-*",
+            "count": 9
+          },
+          {
+            "prefix": "--gc-promo-*",
+            "count": 8
+          },
+          {
+            "prefix": "--g-list-*",
+            "count": 4
+          },
+          {
+            "prefix": "--g-modal-*",
+            "count": 4
+          },
+          {
+            "prefix": "--g-progress-*",
+            "count": 2
+          },
+          {
+            "prefix": "--gc-changelog-*",
+            "count": 2
+          },
+          {
+            "prefix": "--gc-form-*",
+            "count": 2
+          },
+          {
+            "prefix": "--g-border-*",
+            "count": 1
+          },
+          {
+            "prefix": "--g-color-*",
+            "count": 1
+          },
+          {
+            "prefix": "--g-sheet-*",
+            "count": 1
+          }
+        ],
+        "classCount": 325,
+        "internalClassPrefixes": [
+          {
+            "prefix": ".gc-*",
+            "count": 316
+          },
+          {
+            "prefix": ".g-*",
+            "count": 9
+          }
+        ]
+      }
+    },
+    "@gravity-ui/date-components": {
+      "classificationReason": "depends-on-uikit",
+      "name": "@gravity-ui/date-components",
+      "version": "5.0.0",
+      "directDependency": true,
+      "extractionStrategy": "exports-map",
+      "hasExportsField": true,
+      "subpaths": {
+        ".": {
+          "kind": "public",
+          "dtsPath": "dist/esm/index.d.ts",
+          "symbolCount": 34,
+          "componentCount": 12,
+          "components": [
+            "Calendar",
+            "DateField",
+            "DatePicker",
+            "RangeCalendar",
+            "RangeDateField",
+            "RangeDatePicker",
+            "RangeDateSelection",
+            "RelativeDateField",
+            "RelativeDatePicker",
+            "RelativeRangeDatePicker",
+            "RelativeRangeDatePickerDialog",
+            "RelativeRangeDatePickerForm"
+          ],
+          "deprecatedSymbols": []
+        }
+      },
+      "deprecatedSubpaths": [],
+      "internalSubpaths": [],
+      "styleSubpaths": [],
+      "iconsMetadata": null,
+      "css": {
+        "styleSource": "css",
+        "cssFileCount": 46,
+        "cssFilesSample": [
+          "dist/cjs/components/CalendarView/Calendar.css",
+          "dist/cjs/components/DateField/DateField.css",
+          "dist/cjs/components/DatePicker/DatePicker.css",
+          "dist/cjs/components/DatePicker/MobileCalendar.css",
+          "dist/cjs/components/DatePicker/StubButton.css",
+          "dist/cjs/components/mixins.css",
+          "dist/cjs/components/RangeDateField/RangeDateField.css",
+          "dist/cjs/components/RangeDatePicker/RangeDatePicker.css",
+          "dist/cjs/components/RangeDateSelection/components/NowLine/NowLine.css",
+          "dist/cjs/components/RangeDateSelection/components/RulerViewport/RulerViewport.css"
+        ],
+        "declaredCssVariablesCount": 20,
+        "declaredCssVariables": [
+          "--_--calendar-day-size",
+          "--_--calendar-days-gap",
+          "--_--calendar-grid-height",
+          "--_--calendar-padding",
+          "--_--calendar-width",
+          "--_--g-date-mobile-trigger-button-width",
+          "--_--g-date-mobile-trigger-clear-width",
+          "--_--g-date-mobile-trigger-errors-width",
+          "--_--g-date-picker-presets-padding",
+          "--_--g-date-ruler-viewport-background",
+          "--_--g-date-timeline-color-selection",
+          "--_--g-date-timeline-color-selection-handle",
+          "--_--g-date-timeline-color-selection-handle-hover",
+          "--_--g-date-timeline-color-selection-hover",
+          "--_--popup-content-padding",
+          "--g-button-background-color-hover",
+          "--g-date-calendar-day-size",
+          "--g-date-thin-timeline-height",
+          "--g-date-thin-timeline-now-color",
+          "--g-tabs-border-width"
+        ],
+        "referencedCssVariablesCount": 52,
+        "variablePrefixes": [
+          {
+            "prefix": "--_*",
+            "count": 15
+          },
+          {
+            "prefix": "--g-date-*",
+            "count": 3
+          },
+          {
+            "prefix": "--g-button-*",
+            "count": 1
+          },
+          {
+            "prefix": "--g-tabs-*",
+            "count": 1
+          }
+        ],
+        "classCount": 126,
+        "internalClassPrefixes": [
+          {
+            "prefix": ".g-date-*",
+            "count": 125
+          },
+          {
+            "prefix": ".g-*",
+            "count": 1
+          }
+        ]
+      }
+    },
+    "@gravity-ui/dynamic-forms": {
+      "classificationReason": "depends-on-uikit",
+      "name": "@gravity-ui/dynamic-forms",
+      "version": "6.1.0",
+      "directDependency": true,
+      "extractionStrategy": "exports-map",
+      "hasExportsField": true,
+      "subpaths": {
+        ".": {
+          "kind": "public",
+          "dtsPath": "build/esm/index.d.ts",
+          "symbolCount": 101,
+          "componentCount": 70,
+          "components": [
+            "Accordeon",
+            "Alert",
+            "ArrayEntity",
+            "ArrayRemoveButton",
+            "ArrayTable",
+            "BooleanValue",
+            "Card",
+            "CheckboxGroupInput",
+            "CheckboxInput",
+            "ColorPickerInput",
+            "ColorPickerValue",
+            "CopyButton",
+            "DASH",
+            "DateInput",
+            "DateValue",
+            "DotValue",
+            "DropButton",
+            "EmptyEntityValue",
+            "EntityContainer",
+            "EntityDescription",
+            "EntityError",
+            "EntityTitle",
+            "FewOfNested",
+            "FileInput",
+            "FormColumn",
+            "FormRow",
+            "HTMLContent",
+            "JsonSchemaType",
+            "Label",
+            "Lang",
+            "LayoutButtons",
+            "LayoutContainer",
+            "LongValue",
+            "Monaco",
+            "MonacoContainer",
+            "MultiSelectInput",
+            "NodeType",
+            "NumberInput",
+            "NumberValue",
+            "NumberWithScaleInput",
+            "NumberWithScaleValue",
+            "ObjectEntity",
+            "ObjectInline",
+            "OneOfNested",
+            "OverviewColumn",
+            "OverviewRow",
+            "PasswordInput",
+            "PrimitiveArrayValue",
+            "RadioGroupInput",
+            "RangeInput",
+            "RangeSliderInput",
+            "RangeValue",
+            "SchemaRenderer",
+            "SchemaRendererEventType",
+            "SchemaRendererMode",
+            "SchemaRendererNode",
+            "SchemaRendererNodeContext",
+            "Section",
+            "SegmentedRadioGroupInput",
+            "SelectInput",
+            "SliderInput",
+            "StringInput",
+            "StringNumberWithScaleInput",
+            "StringNumberWithScaleValue",
+            "StringValue",
+            "StructureBuilder",
+            "SwitchInput",
+            "TextAreaInput",
+            "TextContent",
+            "Transparent"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./deprecated": {
+          "kind": "deprecated",
+          "dtsPath": "build/esm/deprecated.d.ts",
+          "symbolCount": 76,
+          "componentCount": 24,
+          "components": [
+            "AccordeonCard",
+            "Card",
+            "CardAccordeon",
+            "CardOneOfView",
+            "CardSection",
+            "CopyButton",
+            "DynamicField",
+            "DynamicView",
+            "ErrorMessages",
+            "ErrorWrapper",
+            "FROM",
+            "GenerateRandomValueButton",
+            "GroupIndent",
+            "Lang",
+            "LazyLoader",
+            "LongValue",
+            "SimpleVerticalAccordeon",
+            "SpecTypes",
+            "TO",
+            "TextContentView",
+            "TogglerCard",
+            "ViewCardAccordeon",
+            "ViewCardSection",
+            "ViewController"
+          ],
+          "deprecatedSymbols": []
+        }
+      },
+      "deprecatedSubpaths": [
+        "./deprecated"
+      ],
+      "internalSubpaths": [],
+      "styleSubpaths": [],
+      "iconsMetadata": null,
+      "css": {
+        "styleSource": "css",
+        "cssFileCount": 196,
+        "cssFilesSample": [
+          "build/cjs/lib/deprecated/core/components/Form/hooks/useSearch/useSearch.css",
+          "build/cjs/lib/deprecated/kit/components/AccordeonCard/AccordeonCard.css",
+          "build/cjs/lib/deprecated/kit/components/Card/Card.css",
+          "build/cjs/lib/deprecated/kit/components/CopyButton/CopyButton.css",
+          "build/cjs/lib/deprecated/kit/components/ErrorWrapper/ErrorWrapper.css",
+          "build/cjs/lib/deprecated/kit/components/GenerateRandomValueButton/GenerateRandomValueButton.css",
+          "build/cjs/lib/deprecated/kit/components/GroupIndent/GroupIndent.css",
+          "build/cjs/lib/deprecated/kit/components/Inputs/ArrayBase/ArrayBase.css",
+          "build/cjs/lib/deprecated/kit/components/Inputs/Checkbox/Checkbox.css",
+          "build/cjs/lib/deprecated/kit/components/Inputs/CheckboxGroup/CheckboxGroup.css"
+        ],
+        "declaredCssVariablesCount": 1,
+        "declaredCssVariables": [
+          "--size"
+        ],
+        "referencedCssVariablesCount": 179,
+        "variablePrefixes": [
+          {
+            "prefix": "--size",
+            "count": 1
+          }
+        ],
+        "classCount": 414,
+        "internalClassPrefixes": [
+          {
+            "prefix": ".df-*",
+            "count": 212
+          },
+          {
+            "prefix": ".sr-*",
+            "count": 155
+          },
+          {
+            "prefix": ".g-*",
+            "count": 36
+          },
+          {
+            "prefix": ".yc-*",
+            "count": 8
+          },
+          {
+            "prefix": ".g-date-*",
+            "count": 1
+          },
+          {
+            "prefix": ".gc-*",
+            "count": 1
+          },
+          {
+            "prefix": ".simple-*",
+            "count": 1
+          }
+        ]
+      }
+    },
+    "@gravity-ui/icons": {
+      "classificationReason": "core-visual-kit",
+      "name": "@gravity-ui/icons",
+      "version": "2.24.0",
+      "directDependency": true,
+      "extractionStrategy": "exports-map",
+      "hasExportsField": true,
+      "subpaths": {
+        ".": {
+          "kind": "icons-metadata",
+          "symbolCount": 816,
+          "components": [
+            "AbbrApi",
+            "AbbrMl",
+            "AbbrQl",
+            "AbbrSql",
+            "AbbrZip",
+            "Alarm",
+            "AlarmFill",
+            "AlmostEqual",
+            "AntennaSignal",
+            "Aperture",
+            "Archive",
+            "ArrowChevronDown",
+            "ArrowChevronLeft",
+            "ArrowChevronRight",
+            "ArrowChevronUp",
+            "ArrowDown",
+            "ArrowDownFromLine",
+            "ArrowDownLeft",
+            "ArrowDownRight",
+            "ArrowDownToLine"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./*": {
+          "kind": "wildcard",
+          "components": [],
+          "symbolCount": 0,
+          "deprecatedSymbols": []
+        },
+        "./svgs/*": {
+          "kind": "wildcard",
+          "components": [],
+          "symbolCount": 0,
+          "deprecatedSymbols": []
+        }
+      },
+      "deprecatedSubpaths": [],
+      "internalSubpaths": [],
+      "styleSubpaths": [],
+      "iconsMetadata": {
+        "source": "metadata.json",
+        "iconCount": 816,
+        "styles": [
+          "fill",
+          "regular"
+        ],
+        "categories": [
+          "arrows",
+          "brands",
+          "charts",
+          "cloud",
+          "commerce",
+          "communication",
+          "development",
+          "devices",
+          "editor",
+          "files",
+          "finance",
+          "food",
+          "games",
+          "health",
+          "layout",
+          "maps",
+          "math",
+          "media",
+          "people",
+          "security",
+          "shapes",
+          "status",
+          "text",
+          "time",
+          "tools",
+          "transport",
+          "unassigned",
+          "weather"
+        ],
+        "sampleComponents": [
+          "AbbrApi",
+          "AbbrMl",
+          "AbbrQl",
+          "AbbrSql",
+          "AbbrZip",
+          "Alarm",
+          "AlarmFill",
+          "AlmostEqual",
+          "AntennaSignal",
+          "Aperture",
+          "Archive",
+          "ArrowChevronDown",
+          "ArrowChevronLeft",
+          "ArrowChevronRight",
+          "ArrowChevronUp",
+          "ArrowDown",
+          "ArrowDownFromLine",
+          "ArrowDownLeft",
+          "ArrowDownRight",
+          "ArrowDownToLine"
+        ]
+      },
+      "css": {
+        "styleSource": "none",
+        "cssFileCount": 0,
+        "cssFilesSample": [],
+        "declaredCssVariablesCount": 0,
+        "declaredCssVariables": [],
+        "referencedCssVariablesCount": 0,
+        "variablePrefixes": [],
+        "classCount": 0,
+        "internalClassPrefixes": []
+      }
+    },
+    "@gravity-ui/illustrations": {
+      "classificationReason": "core-visual-kit",
+      "name": "@gravity-ui/illustrations",
+      "version": "3.0.0",
+      "directDependency": true,
+      "extractionStrategy": "main-types-fallback",
+      "hasExportsField": false,
+      "subpaths": {
+        ".": {
+          "kind": "public-fallback",
+          "dtsPath": "index.d.ts",
+          "symbolCount": 21,
+          "componentCount": 21,
+          "components": [
+            "AccessDenied",
+            "Bucket",
+            "Chart",
+            "Database",
+            "Detail",
+            "Disk",
+            "Feature",
+            "Folder",
+            "History",
+            "Identity",
+            "InternalError",
+            "Network",
+            "NoSearchResults",
+            "NotFound",
+            "Project",
+            "Queue",
+            "Snapshot",
+            "SuccessOperation",
+            "Template",
+            "UnableToDisplay",
+            "VirtualMachine"
+          ],
+          "deprecatedSymbols": []
+        }
+      },
+      "deprecatedSubpaths": [],
+      "internalSubpaths": [],
+      "styleSubpaths": [],
+      "iconsMetadata": null,
+      "css": {
+        "styleSource": "scss-fallback",
+        "cssFileCount": 2,
+        "cssFilesSample": [
+          "styles/styles.scss",
+          "styles/theme.scss"
+        ],
+        "declaredCssVariablesCount": 8,
+        "declaredCssVariables": [
+          "--gil-color-background-lines",
+          "--gil-color-background-shapes",
+          "--gil-color-object-accent-heavy",
+          "--gil-color-object-accent-light",
+          "--gil-color-object-base",
+          "--gil-color-object-danger",
+          "--gil-color-object-hightlight",
+          "--gil-color-shadow-over-object"
+        ],
+        "referencedCssVariablesCount": 12,
+        "variablePrefixes": [
+          {
+            "prefix": "--gil-color-*",
+            "count": 8
+          }
+        ],
+        "classCount": 4,
+        "internalClassPrefixes": [
+          {
+            "prefix": ".g-*",
+            "count": 4
+          }
+        ]
+      }
+    },
+    "@gravity-ui/navigation": {
+      "classificationReason": "depends-on-uikit",
+      "name": "@gravity-ui/navigation",
+      "version": "8.0.4",
+      "directDependency": true,
+      "extractionStrategy": "main-types-fallback",
+      "hasExportsField": false,
+      "subpaths": {
+        ".": {
+          "kind": "public-fallback",
+          "dtsPath": "build/esm/index.d.ts",
+          "symbolCount": 21,
+          "componentCount": 16,
+          "components": [
+            "ActionBar",
+            "AsideFallback",
+            "AsideHeader",
+            "AsideHeaderContextProvider",
+            "Footer",
+            "FooterItem",
+            "HotkeysPanel",
+            "Logo",
+            "MobileFooter",
+            "MobileHeader",
+            "MobileHeaderFooterItem",
+            "MobileLogo",
+            "PageLayout",
+            "PageLayoutAside",
+            "Settings",
+            "Title"
+          ],
+          "deprecatedSymbols": []
+        }
+      },
+      "deprecatedSubpaths": [],
+      "internalSubpaths": [],
+      "styleSubpaths": [],
+      "iconsMetadata": null,
+      "css": {
+        "styleSource": "css",
+        "cssFileCount": 68,
+        "cssFilesSample": [
+          "build/cjs/components/ActionBar/ActionBar.css",
+          "build/cjs/components/ActionBar/Group/ActionBarGroup.css",
+          "build/cjs/components/ActionBar/Item/ActionBarItem.css",
+          "build/cjs/components/ActionBar/Section/ActionBarSection.css",
+          "build/cjs/components/ActionBar/Separator/ActionBarSeparator.css",
+          "build/cjs/components/AsideHeader/AsideHeader.css",
+          "build/cjs/components/AsideHeader/components/AllPagesPanel/AllPagesListItem/AllPagesListItem.css",
+          "build/cjs/components/AsideHeader/components/AllPagesPanel/AllPagesPanel.css",
+          "build/cjs/components/AsideHeader/components/CollapseButton/CollapseButton.css",
+          "build/cjs/components/AsideHeader/components/CompositeBar/CompositeBar.css"
+        ],
+        "declaredCssVariablesCount": 54,
+        "declaredCssVariables": [
+          "--_--background-color",
+          "--_--collapse-icon-direction",
+          "--_--collapse-tab-hover",
+          "--_--decoration-collapsed-background-color",
+          "--_--decoration-expanded-background-color",
+          "--_--floating-surface-box-shadow-default",
+          "--_--gn-aside-collapse-geometry-transition",
+          "--_--gn-aside-drawer-transition",
+          "--_--gn-aside-width-transition",
+          "--_--gn-logo-height",
+          "--_--header-padding-bottom",
+          "--_--horizontal-divider-line-color",
+          "--_--item-action-color",
+          "--_--item-action-color-hover",
+          "--_--item-background-color-hover",
+          "--_--item-chevron-padding-right",
+          "--_--item-collapsed-radius",
+          "--_--item-expanded-radius",
+          "--_--item-general-icon-color",
+          "--_--item-icon-background-size",
+          "--_--item-icon-color",
+          "--_--item-line-height",
+          "--_--item-margin-inline",
+          "--_--item-min-height",
+          "--_--item-padding-block",
+          "--_--item-selected-background-color",
+          "--_--item-selected-background-color-active",
+          "--_--item-selected-text-color",
+          "--_--item-text-color",
+          "--_--menu-group-tree-connector-hook-inset-block",
+          "--_--menu-group-tree-connector-width",
+          "--_--menu-group-tree-hook-top",
+          "--_--menu-group-tree-line-width",
+          "--_--menu-item-gap",
+          "--_--popup-icon-place-width",
+          "--_--popup-min-width",
+          "--_--popup-row-padding-inline",
+          "--_--row-surface-color",
+          "--_--scrollbar-thumb-width",
+          "--_--scrollbar-width",
+          "--_--section-divider-gap",
+          "--_--vertical-divider-line-color",
+          "--gn-aside-header-header-divider-height",
+          "--gn-aside-header-item-icon-background-size",
+          "--gn-aside-header-item-icon-color",
+          "--gn-aside-header-min-width",
+          "--gn-composite-bar-item-action-size",
+          "--gn-drawer-item-position",
+          "--gradient-height",
+          "--hotkeys-panel-horizontal-padding",
+          "--hotkeys-panel-vertical-padding",
+          "--hotkeys-panel-width",
+          "--mobile-header-icon-size",
+          "--mobile-header-min-heigth"
+        ],
+        "referencedCssVariablesCount": 161,
+        "variablePrefixes": [
+          {
+            "prefix": "--_*",
+            "count": 42
+          },
+          {
+            "prefix": "--gn-aside-*",
+            "count": 4
+          },
+          {
+            "prefix": "--hotkeys-panel-*",
+            "count": 3
+          },
+          {
+            "prefix": "--mobile-header-*",
+            "count": 2
+          },
+          {
+            "prefix": "--gn-composite-*",
+            "count": 1
+          },
+          {
+            "prefix": "--gn-drawer-*",
+            "count": 1
+          },
+          {
+            "prefix": "--gradient-*",
+            "count": 1
+          }
+        ],
+        "classCount": 289,
+        "internalClassPrefixes": [
+          {
+            "prefix": ".gn-*",
+            "count": 273
+          },
+          {
+            "prefix": ".g-*",
+            "count": 16
+          }
+        ]
+      }
+    },
+    "@gravity-ui/normalized-list": {
+      "classificationReason": "depends-on-uikit",
+      "name": "@gravity-ui/normalized-list",
+      "version": "1.0.0",
+      "directDependency": true,
+      "extractionStrategy": "exports-map",
+      "hasExportsField": true,
+      "subpaths": {
+        ".": {
+          "kind": "public",
+          "dtsPath": "build/esm/index.d.ts",
+          "symbolCount": 18,
+          "componentCount": 7,
+          "components": [
+            "ListContainer",
+            "ListContainerView",
+            "ListItemRecursiveRenderer",
+            "ListItemView",
+            "NormalizedList",
+            "NormalizedSelect",
+            "NormalizedSelectQa"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./uikit": {
+          "kind": "public",
+          "dtsPath": "build/esm/uikit/index.d.ts",
+          "symbolCount": 9,
+          "componentCount": 9,
+          "components": [
+            "NormalizedSelectQa",
+            "UIKitListItemExpandIcon",
+            "UIKitListItemView",
+            "UIKitListItemViewContent",
+            "UIKitNormalizedList",
+            "UIKitNormalizedSelect",
+            "UIKitNormalizedSelectClear",
+            "UIKitNormalizedSelectControl",
+            "UIKitNormalizedSelectPopup"
+          ],
+          "deprecatedSymbols": []
+        }
+      },
+      "deprecatedSubpaths": [],
+      "internalSubpaths": [],
+      "styleSubpaths": [],
+      "iconsMetadata": null,
+      "css": {
+        "styleSource": "css",
+        "cssFileCount": 30,
+        "cssFilesSample": [
+          "build/cjs/components/NormalizedSelect/components/fallback/FallbackNormalizedSelectControl/FallbackNormalizedSelectControl.css",
+          "build/cjs/components/NormalizedSelect/components/fallback/FallbackNormalizedSelectError/FallbackNormalizedSelectError.css",
+          "build/cjs/components/NormalizedSelect/components/fallback/FallbackNormalizedSelectPopup/FallbackNormalizedSelectPopup.css",
+          "build/cjs/components/NormalizedSelect/NormalizedSelect.css",
+          "build/cjs/components/useNormalizedList/components/fallback/FallbackListItemExpandIcon/FallbackListItemExpandIcon.css",
+          "build/cjs/components/useNormalizedList/components/fallback/FallbackListItemViewContent/FallbackListItemViewContent.css",
+          "build/cjs/components/useNormalizedList/components/ListContainerView/ListContainerView.css",
+          "build/cjs/components/useNormalizedList/components/ListItemView/ListItemView.css",
+          "build/cjs/components/useNormalizedList/components/ListRecursiveRenderer/ListRecursiveRenderer.css",
+          "build/cjs/components/variables.css"
+        ],
+        "declaredCssVariablesCount": 18,
+        "declaredCssVariables": [
+          "--_--border-radius",
+          "--_--focus-outline-color",
+          "--_--text-right-padding",
+          "--g-nl-fallback-normalized-select-control-bg",
+          "--g-nl-fallback-normalized-select-control-border",
+          "--g-nl-fallback-normalized-select-control-border-error",
+          "--g-nl-fallback-normalized-select-control-border-hover",
+          "--g-nl-fallback-normalized-select-control-disabled",
+          "--g-nl-fallback-normalized-select-control-placeholder",
+          "--g-nl-fallback-normalized-select-control-text",
+          "--g-nl-fallback-normalized-select-popup-bg",
+          "--g-nl-fallback-normalized-select-popup-border",
+          "--g-nl-fallback-normalized-select-popup-shadow",
+          "--g-nl-fallback-normalized-select-popup-z-index",
+          "--g-nl-list-item-background-dragging",
+          "--g-nl-list-item-background-hover",
+          "--g-nl-list-item-background-selected",
+          "--g-nl-list-item-dragging-z-index"
+        ],
+        "referencedCssVariablesCount": 50,
+        "variablePrefixes": [
+          {
+            "prefix": "--g-nl-*",
+            "count": 15
+          },
+          {
+            "prefix": "--_*",
+            "count": 3
+          }
+        ],
+        "classCount": 102,
+        "internalClassPrefixes": [
+          {
+            "prefix": ".g-nl-*",
+            "count": 102
+          }
+        ]
+      }
+    },
+    "@gravity-ui/page-constructor": {
+      "classificationReason": "depends-on-uikit",
+      "name": "@gravity-ui/page-constructor",
+      "version": "9.0.0",
+      "directDependency": true,
+      "extractionStrategy": "exports-map",
+      "hasExportsField": true,
+      "subpaths": {
+        ".": {
+          "kind": "public",
+          "dtsPath": "build/esm/index.d.ts",
+          "symbolCount": 199,
+          "componentCount": 140,
+          "components": [
+            "AnalyticsContext",
+            "Anchor",
+            "AnimateBlock",
+            "Author",
+            "AuthorType",
+            "BREAKPOINTS",
+            "BackLink",
+            "BackgroundCard",
+            "BackgroundImage",
+            "BackgroundMedia",
+            "BalancedMasonry",
+            "BannerBlock",
+            "BannerCard",
+            "BasicCard",
+            "BlockBase",
+            "BlockType",
+            "BlockTypes",
+            "BrandFooter",
+            "Break",
+            "Button",
+            "ButtonTabs",
+            "Buttons",
+            "CardBase",
+            "CardLayoutBlock",
+            "Col",
+            "CompaniesBlock",
+            "ConstructorBlocks",
+            "Content",
+            "ContentIcon",
+            "ContentLayoutBlock",
+            "ContentList",
+            "Control",
+            "CustomControlsButtonPositioning",
+            "CustomControlsType",
+            "DefaultEventNames",
+            "DesktopNavigation",
+            "Device",
+            "Divider",
+            "ErrorWrapper",
+            "ExtendedFeaturesBlock",
+            "FileLink",
+            "FilterBlock",
+            "Foldable",
+            "FoldableListBlock",
+            "FooterBlock",
+            "FormBlock",
+            "FormBlockDataTypes",
+            "FormBlockDirection",
+            "FullWidthBackground",
+            "FullscreenImage",
+            "FullscreenMedia",
+            "GithubButton",
+            "Grid",
+            "GridAlignItems",
+            "GridColumnAlignSelf",
+            "GridColumnClassPrefix",
+            "GridColumnOrderClasses",
+            "GridColumnSize",
+            "GridColumnVisibilityClass",
+            "GridJustifyContent",
+            "HTML",
+            "HeaderBlock",
+            "HeaderBlockTypes",
+            "HeaderBreadcrumbs",
+            "HeaderSliderBlock",
+            "HeroBlock",
+            "HubspotForm",
+            "Icon",
+            "IconPosition",
+            "IconWrapper",
+            "IconsBlock",
+            "Image",
+            "ImageBase",
+            "ImageCard",
+            "ImageCardDirection",
+            "InfoBlock",
+            "InnerForm",
+            "ItemColumnName",
+            "LayoutItem",
+            "Link",
+            "Links",
+            "Logo",
+            "Map",
+            "MapBlock",
+            "Media",
+            "MediaBlock",
+            "MediaCard",
+            "MediaVideoControlsType",
+            "MediaVideoType",
+            "MetaInfo",
+            "MobileMenuButton",
+            "MobileNavigation",
+            "NAMESPACE",
+            "Navigation",
+            "NavigationButton",
+            "NavigationDropdown",
+            "NavigationGithubButtonIcon",
+            "NavigationItem",
+            "NavigationItemType",
+            "NavigationItemTypes",
+            "NavigationLayout",
+            "NavigationLink",
+            "NavigationList",
+            "NavigationListItem",
+            "NavigationPopup",
+            "OutsideClick",
+            "OverflowScroller",
+            "PCShareSocialNetwork",
+            "PageConstructor",
+            "PageConstructorProvider",
+            "PlayButtonThemes",
+            "PlayButtonType",
+            "PredefinedEventTypes",
+            "PriceCard",
+            "PromoFeaturesBlock",
+            "QuestionsBlock",
+            "Quote",
+            "QuoteType",
+            "ReactPlayer",
+            "RouterLink",
+            "Row",
+            "ShareBlock",
+            "SliderBlock",
+            "SliderBreakpointNames",
+            "SliderOldBlock",
+            "SliderType",
+            "StripBlock",
+            "SubBlockType",
+            "SubBlockTypes",
+            "Table",
+            "TableBlock",
+            "TabsBlock",
+            "Theme",
+            "ThemeContext",
+            "Title",
+            "ToggleArrow",
+            "UnpublishedLabel",
+            "VideoBlock",
+            "YFMWrapper",
+            "YandexForm"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./editor": {
+          "kind": "public",
+          "dtsPath": "build/esm/editor/index.d.ts",
+          "symbolCount": 3,
+          "componentCount": 3,
+          "components": [
+            "EditModeItem",
+            "Editor",
+            "ViewModeItem"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./schema": {
+          "kind": "public",
+          "dtsPath": "build/esm/schema/index.d.ts",
+          "symbolCount": 3,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./schema/*": {
+          "kind": "wildcard",
+          "components": [],
+          "symbolCount": 0,
+          "deprecatedSymbols": []
+        },
+        "./server": {
+          "kind": "public",
+          "dtsPath": "server/index.d.ts",
+          "symbolCount": 19,
+          "componentCount": 1,
+          "components": [
+            "TransformType"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./widget/*": {
+          "kind": "wildcard",
+          "components": [],
+          "symbolCount": 0,
+          "deprecatedSymbols": []
+        }
+      },
+      "deprecatedSubpaths": [],
+      "internalSubpaths": [],
+      "styleSubpaths": [
+        "./styles/*"
+      ],
+      "iconsMetadata": null,
+      "css": {
+        "styleSource": "css",
+        "cssFileCount": 265,
+        "cssFilesSample": [
+          "build/cjs/blocks/Banner/Banner.css",
+          "build/cjs/blocks/CardLayout/CardLayout.css",
+          "build/cjs/blocks/Companies/Companies.css",
+          "build/cjs/blocks/ContentLayout/ContentLayout.css",
+          "build/cjs/blocks/ExtendedFeatures/ExtendedFeatures.css",
+          "build/cjs/blocks/FilterBlock/FilterBlock.css",
+          "build/cjs/blocks/FoldableList/FoldableList.css",
+          "build/cjs/blocks/FoldableList/FoldableListBlockItem/FoldableListBlockItem.css",
+          "build/cjs/blocks/Footer/components/CopyrightFloor/CopyrightFloor.css",
+          "build/cjs/blocks/Footer/components/DisclaimerFloor/DisclaimerFloor.css"
+        ],
+        "declaredCssVariablesCount": 73,
+        "declaredCssVariables": [
+          "--_--overtitle-color",
+          "--anchor-offset",
+          "--block-name-font-size",
+          "--block-name-line-height",
+          "--btn-image-margin",
+          "--button-height",
+          "--g-button-background-color",
+          "--g-button-background-color-hover",
+          "--g-button-border-color",
+          "--g-button-focus-outline-color",
+          "--g-button-height",
+          "--g-button-text-color",
+          "--g-button-text-color-hover",
+          "--g-color-line-focus",
+          "--g-scrollbar-width",
+          "--g-text-accent-font-weight",
+          "--header-height",
+          "--header-line-height",
+          "--header-text-size",
+          "--icon-margin",
+          "--icon-size",
+          "--input-min-width",
+          "--pc-border-radius",
+          "--pc-brand-footer-border-color-dark",
+          "--pc-brand-footer-border-color-light",
+          "--pc-color-base-asphalt",
+          "--pc-color-base-copper",
+          "--pc-color-base-float-hover",
+          "--pc-color-base-gold",
+          "--pc-color-base-silver",
+          "--pc-color-facebook",
+          "--pc-color-github",
+          "--pc-color-line-focus-dark",
+          "--pc-color-line-focus-light",
+          "--pc-color-line-generic-active-solid",
+          "--pc-color-linkedin",
+          "--pc-color-rss",
+          "--pc-color-sfx-shadow",
+          "--pc-color-telegram",
+          "--pc-color-twitter",
+          "--pc-color-vk",
+          "--pc-color-youtube",
+          "--pc-editor-base-color",
+          "--pc-editor-code-header-height",
+          "--pc-editor-control-color",
+          "--pc-editor-control-icon-color",
+          "--pc-editor-divider-width",
+          "--pc-editor-header-height",
+          "--pc-editor-left-column-width",
+          "--pc-first-block-indent",
+          "--pc-first-block-mobile-indent",
+          "--pc-image-padding",
+          "--pc-media-card-meta-info-color",
+          "--pc-monochrome-button-background-color",
+          "--pc-monochrome-button-background-color-hover",
+          "--pc-monochrome-button-color",
+          "--pc-selected-tab-item-background-color",
+          "--pc-selected-tab-item-background-color-hover",
+          "--pc-selected-tab-item-color",
+          "--pc-strip-column-gap",
+          "--pc-strip-duration",
+          "--pc-strip-item-height",
+          "--pc-strip-row-gap",
+          "--pc-strip-viewport-width",
+          "--pc-tab-item-background-color",
+          "--pc-tab-item-background-color-hover",
+          "--pc-tab-item-color",
+          "--pc-text-header-color",
+          "--pc-transparent",
+          "--property-font-weight",
+          "--property-name-font-size",
+          "--property-name-line-height",
+          "--property-title-width"
+        ],
+        "referencedCssVariablesCount": 161,
+        "variablePrefixes": [
+          {
+            "prefix": "--pc-color-*",
+            "count": 17
+          },
+          {
+            "prefix": "--g-button-*",
+            "count": 7
+          },
+          {
+            "prefix": "--pc-editor-*",
+            "count": 7
+          },
+          {
+            "prefix": "--pc-strip-*",
+            "count": 5
+          },
+          {
+            "prefix": "--pc-monochrome-*",
+            "count": 3
+          },
+          {
+            "prefix": "--pc-selected-*",
+            "count": 3
+          },
+          {
+            "prefix": "--pc-tab-*",
+            "count": 3
+          },
+          {
+            "prefix": "--block-name-*",
+            "count": 2
+          },
+          {
+            "prefix": "--icon-*",
+            "count": 2
+          },
+          {
+            "prefix": "--pc-brand-*",
+            "count": 2
+          },
+          {
+            "prefix": "--pc-first-*",
+            "count": 2
+          },
+          {
+            "prefix": "--property-name-*",
+            "count": 2
+          },
+          {
+            "prefix": "--_*",
+            "count": 1
+          },
+          {
+            "prefix": "--anchor-*",
+            "count": 1
+          },
+          {
+            "prefix": "--btn-image-*",
+            "count": 1
+          }
+        ],
+        "classCount": 1397,
+        "internalClassPrefixes": [
+          {
+            "prefix": ".pc-*",
+            "count": 878
+          },
+          {
+            "prefix": ".align-*",
+            "count": 85
+          },
+          {
+            "prefix": ".order-*",
+            "count": 75
+          },
+          {
+            "prefix": ".col-*",
+            "count": 72
+          },
+          {
+            "prefix": ".flex-*",
+            "count": 60
+          },
+          {
+            "prefix": ".offset-*",
+            "count": 59
+          },
+          {
+            "prefix": ".d-*",
+            "count": 54
+          },
+          {
+            "prefix": ".justify-*",
+            "count": 25
+          },
+          {
+            "prefix": ".g-*",
+            "count": 16
+          },
+          {
+            "prefix": ".hs-*",
+            "count": 16
+          },
+          {
+            "prefix": ".slick-*",
+            "count": 12
+          },
+          {
+            "prefix": ".df-*",
+            "count": 11
+          },
+          {
+            "prefix": ".swiper-*",
+            "count": 4
+          },
+          {
+            "prefix": ".demo-*",
+            "count": 3
+          },
+          {
+            "prefix": ".container-*",
+            "count": 1
+          }
+        ]
+      }
+    },
+    "@gravity-ui/table": {
+      "classificationReason": "depends-on-uikit",
+      "name": "@gravity-ui/table",
+      "version": "2.0.0",
+      "directDependency": true,
+      "extractionStrategy": "exports-map",
+      "hasExportsField": true,
+      "subpaths": {
+        ".": {
+          "kind": "public",
+          "dtsPath": "build/esm/index.d.ts",
+          "symbolCount": 30,
+          "componentCount": 12,
+          "components": [
+            "BaseTable",
+            "ColumnReorderingContext",
+            "ColumnReorderingProvider",
+            "DraggableRowContext",
+            "ExperimentalRowLink",
+            "RangedSelectionCheckbox",
+            "ReorderingProvider",
+            "SortIndicator",
+            "SortableListContext",
+            "Table",
+            "TableSettings",
+            "TreeExpandableCell"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./tanstack": {
+          "kind": "public",
+          "dtsPath": "build/esm/tanstack.d.ts",
+          "symbolCount": 0,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./tanstack-virtual": {
+          "kind": "public",
+          "dtsPath": "build/esm/tanstack-virtual.d.ts",
+          "symbolCount": 0,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        }
+      },
+      "deprecatedSubpaths": [],
+      "internalSubpaths": [],
+      "styleSubpaths": [],
+      "iconsMetadata": null,
+      "css": {
+        "styleSource": "css",
+        "cssFileCount": 34,
+        "cssFilesSample": [
+          "build/cjs/components/BaseGroupHeader/BaseGroupHeader.css",
+          "build/cjs/components/BaseResizeHandle/BaseResizeHandle.css",
+          "build/cjs/components/BaseSortIndicator/BaseSortIndicator.css",
+          "build/cjs/components/BaseTable/BaseTable.css",
+          "build/cjs/components/ColumnDragInsertionIndicator/ColumnDragInsertionIndicator.css",
+          "build/cjs/components/ColumnDragOverlay/ColumnDragOverlay.css",
+          "build/cjs/components/ColumnReorderingProvider/ColumnReorderingProvider.css",
+          "build/cjs/components/DragHandle/DragHandle.css",
+          "build/cjs/components/ReorderingProvider/ReorderingProvider.css",
+          "build/cjs/components/RowActions/RowActions.css"
+        ],
+        "declaredCssVariablesCount": 6,
+        "declaredCssVariables": [
+          "--_--cell-padding",
+          "--_--cell-padding-bottom",
+          "--_--cell-padding-inline",
+          "--_--depth-indicator-width",
+          "--_--inset",
+          "--gt-table-reordering-insertion-line-color"
+        ],
+        "referencedCssVariablesCount": 37,
+        "variablePrefixes": [
+          {
+            "prefix": "--_*",
+            "count": 5
+          },
+          {
+            "prefix": "--gt-table-*",
+            "count": 1
+          }
+        ],
+        "classCount": 86,
+        "internalClassPrefixes": [
+          {
+            "prefix": ".gt-*",
+            "count": 86
+          }
+        ]
+      }
+    },
+    "@gravity-ui/uikit": {
+      "classificationReason": "core-visual-kit",
+      "name": "@gravity-ui/uikit",
+      "version": "8.3.0",
+      "directDependency": true,
+      "extractionStrategy": "exports-map",
+      "hasExportsField": true,
+      "subpaths": {
+        ".": {
+          "kind": "public",
+          "dtsPath": "build/esm/index.d.ts",
+          "symbolCount": 194,
+          "componentCount": 104,
+          "components": [
+            "Accordion",
+            "ActionTooltip",
+            "ActionsPanel",
+            "Alert",
+            "ArrowToggle",
+            "Avatar",
+            "AvatarStack",
+            "Box",
+            "Breadcrumbs",
+            "BreadcrumbsItem",
+            "Button",
+            "ButtonIcon",
+            "Card",
+            "Checkbox",
+            "ClipboardButton",
+            "ClipboardIcon",
+            "Col",
+            "ColorPicker",
+            "Container",
+            "CopyToClipboard",
+            "DefaultPropsProvider",
+            "DefinitionList",
+            "DefinitionListItem",
+            "Dialog",
+            "DialogBody",
+            "DialogDivider",
+            "DialogFooter",
+            "DialogHeader",
+            "Disclosure",
+            "DisclosureQa",
+            "Divider",
+            "Drawer",
+            "EventBroker",
+            "FileDropZone",
+            "FilePreview",
+            "Flex",
+            "Grid",
+            "HelpMark",
+            "Hotkey",
+            "Icon",
+            "Label",
+            "Lang",
+            "LangProvider",
+            "LayoutProvider",
+            "Link",
+            "List",
+            "ListDndContext",
+            "ListItemView",
+            "Loader",
+            "Menu",
+            "MenuDivider",
+            "MenuItem",
+            "MenuTrigger",
+            "MobileContext",
+            "MobileProvider",
+            "Modal",
+            "NumberInput",
+            "Overlay",
+            "Pagination",
+            "Palette",
+            "PasswordInput",
+            "PinInput",
+            "PlaceholderContainer",
+            "Platform",
+            "Popover",
+            "Popup",
+            "Portal",
+            "PortalProvider",
+            "Progress",
+            "Provider",
+            "Radio",
+            "RadioGroup",
+            "Row",
+            "SegmentedRadioGroup",
+            "SegmentedRadioGroupOption",
+            "Select",
+            "SelectOption",
+            "SelectOptionGroup",
+            "SelectQa",
+            "Sheet",
+            "Skeleton",
+            "Slider",
+            "Spin",
+            "Stepper",
+            "Switch",
+            "Tab",
+            "TabList",
+            "TabPanel",
+            "TabProvider",
+            "Text",
+            "TextArea",
+            "TextInput",
+            "ThemeContext",
+            "ThemeProvider",
+            "ThemeSettingsContext",
+            "Toast",
+            "Toaster",
+            "ToasterComponent",
+            "ToasterProvider",
+            "Toc",
+            "Tooltip",
+            "User",
+            "UserLabel",
+            "UserQa"
+          ],
+          "deprecatedSymbols": [
+            "sp",
+            "spacing"
+          ]
+        },
+        "./hello-pangea-dnd": {
+          "kind": "public",
+          "dtsPath": "build/esm/hello-pangea-dnd.d.ts",
+          "symbolCount": 4,
+          "componentCount": 2,
+          "components": [
+            "HelloPangeaDragHandle",
+            "ListHelloPangeaDnd"
+          ],
+          "deprecatedSymbols": []
+        },
+        "./i18n": {
+          "kind": "public",
+          "dtsPath": "build/esm/i18n/index.d.ts",
+          "symbolCount": 2,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./legacy": {
+          "kind": "deprecated",
+          "dtsPath": "build/esm/legacy.d.ts",
+          "symbolCount": 17,
+          "componentCount": 10,
+          "components": [
+            "DropdownMenu",
+            "List",
+            "ListItem",
+            "ListQa",
+            "Menu",
+            "MenuGroup",
+            "MenuItem",
+            "Table",
+            "TableColumnSetup",
+            "TableSortIndicator"
+          ],
+          "deprecatedSymbols": [
+            "List",
+            "ListItem",
+            "Menu",
+            "Table",
+            "TableColumnSetup"
+          ]
+        },
+        "./server": {
+          "kind": "public",
+          "dtsPath": "build/esm/server.d.ts",
+          "symbolCount": 1,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./toaster-singleton": {
+          "kind": "public",
+          "dtsPath": "build/esm/toaster-singleton.d.ts",
+          "symbolCount": 1,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./unstable": {
+          "kind": "public",
+          "dtsPath": "build/esm/unstable.d.ts",
+          "symbolCount": 1,
+          "componentCount": 0,
+          "components": [],
+          "deprecatedSymbols": []
+        },
+        "./virtualizer": {
+          "kind": "public",
+          "dtsPath": "build/esm/virtualizer.d.ts",
+          "symbolCount": 2,
+          "componentCount": 2,
+          "components": [
+            "ListVirtualizer",
+            "Virtualizer"
+          ],
+          "deprecatedSymbols": []
+        }
+      },
+      "deprecatedSubpaths": [
+        "./legacy"
+      ],
+      "internalSubpaths": [],
+      "styleSubpaths": [
+        "./styles/*"
+      ],
+      "iconsMetadata": null,
+      "css": {
+        "styleSource": "css",
+        "cssFileCount": 264,
+        "cssFilesSample": [
+          "build/cjs/components/Accordion/Accordion.css",
+          "build/cjs/components/Accordion/AccordionItem/AccordionItem.css",
+          "build/cjs/components/Accordion/AccordionSummary/AccordionSummary.css",
+          "build/cjs/components/ActionsPanel/ActionsPanel.css",
+          "build/cjs/components/ActionsPanel/components/CollapseActions.css",
+          "build/cjs/components/ActionTooltip/ActionTooltip.css",
+          "build/cjs/components/Alert/Alert.css",
+          "build/cjs/components/ArrowToggle/ArrowToggle.css",
+          "build/cjs/components/Avatar/Avatar.css",
+          "build/cjs/components/AvatarStack/AvatarStack.css"
+        ],
+        "declaredCssVariablesCount": 708,
+        "declaredCssVariables": [
+          "--_--alert-message-title-indent",
+          "--_--align",
+          "--_--animation-from",
+          "--_--animation-to",
+          "--_--arrows-border-color",
+          "--_--avatar-offset",
+          "--_--background",
+          "--_--background-color",
+          "--_--background-color-active",
+          "--_--background-color-disabled",
+          "--_--background-color-hover",
+          "--_--background-color-selected",
+          "--_--background-color-selected-hover",
+          "--_--background-disabled-color",
+          "--_--base-picker-wrapper-width",
+          "--_--bg-color",
+          "--_--bg-color-hover",
+          "--_--border-color",
+          "--_--border-color-active",
+          "--_--border-color-hover",
+          "--_--border-radius",
+          "--_--border-width",
+          "--_--box-shadow",
+          "--_--chevron-color",
+          "--_--clear-offset",
+          "--_--close-btn-margin",
+          "--_--close-button-space",
+          "--_--container-background-color",
+          "--_--content-gap",
+          "--_--controls-border-radius",
+          "--_--controls-gap",
+          "--_--controls-icon-size",
+          "--_--controls-size",
+          "--_--copy-button",
+          "--_--count-color",
+          "--_--description-color",
+          "--_--description-font-size",
+          "--_--description-font-weight",
+          "--_--description-line-height",
+          "--_--description-min-height",
+          "--_--empty-background-color",
+          "--_--empty-text-color",
+          "--_--error-icon-padding-block",
+          "--_--error-icon-padding-inline-end",
+          "--_--error-icon-padding-inline-start",
+          "--_--filled-background-color",
+          "--_--filled-text-color",
+          "--_--focus-outline-color",
+          "--_--focus-outline-offset",
+          "--_--font-size",
+          "--_--font-weight",
+          "--_--gap",
+          "--_--gradient-bg-color",
+          "--_--gradient-deg",
+          "--_--gradient-mask-begin-color",
+          "--_--gradient-mask-end-color",
+          "--_--height",
+          "--_--icon-color",
+          "--_--icon-margin-inline-end",
+          "--_--icon-offset",
+          "--_--icon-size",
+          "--_--icon-space",
+          "--_--inner-border-width",
+          "--_--input-control-border-width",
+          "--_--item-block-start",
+          "--_--item-border-width",
+          "--_--item-gap",
+          "--_--item-height",
+          "--_--item-padding",
+          "--_--item-width",
+          "--_--label-color",
+          "--_--line-height",
+          "--_--loading-color",
+          "--_--margin-addon-end",
+          "--_--margin-addon-start",
+          "--_--margin-inline",
+          "--_--message-font-size",
+          "--_--message-font-weight",
+          "--_--message-line-height",
+          "--_--min-height",
+          "--_--more-button-border-width",
+          "--_--more-button-size",
+          "--_--name-font-size",
+          "--_--name-font-weight",
+          "--_--name-line-height",
+          "--_--nested-level",
+          "--_--offset",
+          "--_--overlap",
+          "--_--padding",
+          "--_--padding-block",
+          "--_--padding-inline",
+          "--_--placeholder-color",
+          "--_--side-padding",
+          "--_--size",
+          "--_--spacer-size",
+          "--_--step-gap",
+          "--_--submenu-icon-shift",
+          "--_--term-width",
+          "--_--text-color",
+          "--_--text-color-disabled",
+          "--_--text-color-hover",
+          "--_--text-disabled-color",
+          "--_--text-font-size",
+          "--_--text-font-weight",
+          "--_--text-line-height",
+          "--_--text-max-width",
+          "--_--text-right-padding",
+          "--_--textinput-end-padding",
+          "--_--title-font-size",
+          "--_--title-font-weight",
+          "--_--title-line-height",
+          "--_--top-height",
+          "--_--transition-time",
+          "--_--translate-x",
+          "--_--width",
+          "--_-action-button-size",
+          "--_-border-radius",
+          "--_-box-shadow",
+          "--_-color-base-background",
+          "--_-icon-border-radius",
+          "--_-mobile-actions-menu-size",
+          "--_-mobile-icon-size",
+          "--__--picker-wrapper-padding",
+          "--g-avatar-background-color",
+          "--g-avatar-border-width",
+          "--g-avatar-inner-border-width",
+          "--g-avatar-size",
+          "--g-avatar-text-color",
+          "--g-border-radius-l",
+          "--g-border-radius-m",
+          "--g-border-radius-s",
+          "--g-border-radius-xl",
+          "--g-border-radius-xs",
+          "--g-button-background-color",
+          "--g-button-background-color-hover",
+          "--g-button-border-color",
+          "--g-button-border-radius",
+          "--g-button-focus-outline-color",
+          "--g-button-height",
+          "--g-button-text-color",
+          "--g-button-text-color-hover",
+          "--g-card-border-radius",
+          "--g-color-base-background",
+          "--g-color-base-brand",
+          "--g-color-base-brand-hover",
+          "--g-color-base-contrast",
+          "--g-color-base-contrast-accent-disabled",
+          "--g-color-base-contrast-dark",
+          "--g-color-base-contrast-dark-accent-disabled",
+          "--g-color-base-contrast-dark-hover",
+          "--g-color-base-contrast-dark-simple-hover",
+          "--g-color-base-contrast-hover",
+          "--g-color-base-contrast-inverted",
+          "--g-color-base-contrast-inverted-accent-disabled",
+          "--g-color-base-contrast-inverted-hover",
+          "--g-color-base-contrast-inverted-simple-hover",
+          "--g-color-base-contrast-light",
+          "--g-color-base-contrast-light-accent-disabled",
+          "--g-color-base-contrast-light-hover",
+          "--g-color-base-contrast-light-simple-hover",
+          "--g-color-base-contrast-simple-hover",
+          "--g-color-base-danger-heavy",
+          "--g-color-base-danger-heavy-hover",
+          "--g-color-base-danger-light",
+          "--g-color-base-danger-light-hover",
+          "--g-color-base-danger-medium",
+          "--g-color-base-danger-medium-hover",
+          "--g-color-base-float",
+          "--g-color-base-float-accent",
+          "--g-color-base-float-accent-hover",
+          "--g-color-base-float-announcement",
+          "--g-color-base-float-heavy",
+          "--g-color-base-float-hover",
+          "--g-color-base-float-medium",
+          "--g-color-base-generic",
+          "--g-color-base-generic-accent",
+          "--g-color-base-generic-accent-disabled",
+          "--g-color-base-generic-hover",
+          "--g-color-base-generic-medium",
+          "--g-color-base-generic-medium-hover",
+          "--g-color-base-generic-ultralight",
+          "--g-color-base-info-heavy",
+          "--g-color-base-info-heavy-hover",
+          "--g-color-base-info-light",
+          "--g-color-base-info-light-hover",
+          "--g-color-base-info-medium",
+          "--g-color-base-info-medium-hover",
+          "--g-color-base-misc-heavy",
+          "--g-color-base-misc-heavy-hover",
+          "--g-color-base-misc-light",
+          "--g-color-base-misc-light-hover",
+          "--g-color-base-misc-medium",
+          "--g-color-base-misc-medium-hover",
+          "--g-color-base-modal",
+          "--g-color-base-neutral-heavy",
+          "--g-color-base-neutral-heavy-hover",
+          "--g-color-base-neutral-light",
+          "--g-color-base-neutral-light-hover",
+          "--g-color-base-neutral-medium",
+          "--g-color-base-neutral-medium-hover",
+          "--g-color-base-positive-heavy",
+          "--g-color-base-positive-heavy-hover",
+          "--g-color-base-positive-light",
+          "--g-color-base-positive-light-hover",
+          "--g-color-base-positive-medium",
+          "--g-color-base-positive-medium-hover",
+          "--g-color-base-selection",
+          "--g-color-base-selection-hover",
+          "--g-color-base-simple-hover",
+          "--g-color-base-simple-hover-solid",
+          "--g-color-base-utility-heavy",
+          "--g-color-base-utility-heavy-hover",
+          "--g-color-base-utility-light",
+          "--g-color-base-utility-light-hover",
+          "--g-color-base-utility-medium",
+          "--g-color-base-utility-medium-hover",
+          "--g-color-base-warning-heavy",
+          "--g-color-base-warning-heavy-hover",
+          "--g-color-base-warning-light",
+          "--g-color-base-warning-light-hover",
+          "--g-color-base-warning-medium",
+          "--g-color-base-warning-medium-hover",
+          "--g-color-infographics-axis",
+          "--g-color-infographics-tooltip-bg",
+          "--g-color-line-brand",
+          "--g-color-line-contrast",
+          "--g-color-line-contrast-dark",
+          "--g-color-line-contrast-inverted",
+          "--g-color-line-contrast-light",
+          "--g-color-line-danger",
+          "--g-color-line-focus",
+          "--g-color-line-generic",
+          "--g-color-line-generic-accent",
+          "--g-color-line-generic-accent-hover",
+          "--g-color-line-generic-active",
+          "--g-color-line-generic-hover",
+          "--g-color-line-generic-solid",
+          "--g-color-line-info",
+          "--g-color-line-light",
+          "--g-color-line-misc",
+          "--g-color-line-positive",
+          "--g-color-line-utility",
+          "--g-color-line-warning",
+          "--g-color-private-black-100",
+          "--g-color-private-black-100-solid",
+          "--g-color-private-black-1000-solid",
+          "--g-color-private-black-150",
+          "--g-color-private-black-150-solid",
+          "--g-color-private-black-20",
+          "--g-color-private-black-20-solid",
+          "--g-color-private-black-200",
+          "--g-color-private-black-200-solid",
+          "--g-color-private-black-250",
+          "--g-color-private-black-250-solid",
+          "--g-color-private-black-300",
+          "--g-color-private-black-300-solid",
+          "--g-color-private-black-350",
+          "--g-color-private-black-350-solid",
+          "--g-color-private-black-400",
+          "--g-color-private-black-400-solid",
+          "--g-color-private-black-450",
+          "--g-color-private-black-450-solid",
+          "--g-color-private-black-50",
+          "--g-color-private-black-50-solid",
+          "--g-color-private-black-500",
+          "--g-color-private-black-500-solid",
+          "--g-color-private-black-550",
+          "--g-color-private-black-550-solid",
+          "--g-color-private-black-600",
+          "--g-color-private-black-600-solid",
+          "--g-color-private-black-650",
+          "--g-color-private-black-650-solid",
+          "--g-color-private-black-70",
+          "--g-color-private-black-70-solid",
+          "--g-color-private-black-700",
+          "--g-color-private-black-700-solid",
+          "--g-color-private-black-750",
+          "--g-color-private-black-750-solid",
+          "--g-color-private-black-800",
+          "--g-color-private-black-800-solid",
+          "--g-color-private-black-850",
+          "--g-color-private-black-850-solid",
+          "--g-color-private-black-900",
+          "--g-color-private-black-900-solid",
+          "--g-color-private-black-950",
+          "--g-color-private-black-950-solid",
+          "--g-color-private-blue-100",
+          "--g-color-private-blue-100-solid",
+          "--g-color-private-blue-1000-solid",
+          "--g-color-private-blue-150",
+          "--g-color-private-blue-150-solid",
+          "--g-color-private-blue-200",
+          "--g-color-private-blue-200-solid",
+          "--g-color-private-blue-250",
+          "--g-color-private-blue-250-solid",
+          "--g-color-private-blue-300",
+          "--g-color-private-blue-300-solid",
+          "--g-color-private-blue-350",
+          "--g-color-private-blue-350-solid",
+          "--g-color-private-blue-400",
+          "--g-color-private-blue-400-solid",
+          "--g-color-private-blue-450",
+          "--g-color-private-blue-450-solid",
+          "--g-color-private-blue-50",
+          "--g-color-private-blue-50-solid",
+          "--g-color-private-blue-500",
+          "--g-color-private-blue-500-solid",
+          "--g-color-private-blue-550",
+          "--g-color-private-blue-550-solid",
+          "--g-color-private-blue-600-solid",
+          "--g-color-private-blue-650-solid",
+          "--g-color-private-blue-700-solid",
+          "--g-color-private-blue-750-solid",
+          "--g-color-private-blue-800-solid",
+          "--g-color-private-blue-850-solid",
+          "--g-color-private-blue-900-solid",
+          "--g-color-private-blue-950-solid",
+          "--g-color-private-cool-grey-100",
+          "--g-color-private-cool-grey-100-solid",
+          "--g-color-private-cool-grey-1000-solid",
+          "--g-color-private-cool-grey-150",
+          "--g-color-private-cool-grey-150-solid",
+          "--g-color-private-cool-grey-200",
+          "--g-color-private-cool-grey-200-solid",
+          "--g-color-private-cool-grey-250",
+          "--g-color-private-cool-grey-250-solid",
+          "--g-color-private-cool-grey-300",
+          "--g-color-private-cool-grey-300-solid",
+          "--g-color-private-cool-grey-350",
+          "--g-color-private-cool-grey-350-solid",
+          "--g-color-private-cool-grey-400",
+          "--g-color-private-cool-grey-400-solid",
+          "--g-color-private-cool-grey-450",
+          "--g-color-private-cool-grey-450-solid",
+          "--g-color-private-cool-grey-50",
+          "--g-color-private-cool-grey-50-solid",
+          "--g-color-private-cool-grey-500",
+          "--g-color-private-cool-grey-500-solid",
+          "--g-color-private-cool-grey-550",
+          "--g-color-private-cool-grey-550-solid",
+          "--g-color-private-cool-grey-600-solid",
+          "--g-color-private-cool-grey-650-solid",
+          "--g-color-private-cool-grey-700-solid",
+          "--g-color-private-cool-grey-750-solid",
+          "--g-color-private-cool-grey-800-solid",
+          "--g-color-private-cool-grey-850-solid",
+          "--g-color-private-cool-grey-900-solid",
+          "--g-color-private-cool-grey-950-solid",
+          "--g-color-private-green-100",
+          "--g-color-private-green-100-solid",
+          "--g-color-private-green-1000-solid",
+          "--g-color-private-green-150",
+          "--g-color-private-green-150-solid",
+          "--g-color-private-green-200",
+          "--g-color-private-green-200-solid",
+          "--g-color-private-green-250",
+          "--g-color-private-green-250-solid",
+          "--g-color-private-green-300",
+          "--g-color-private-green-300-solid",
+          "--g-color-private-green-350",
+          "--g-color-private-green-350-solid",
+          "--g-color-private-green-400",
+          "--g-color-private-green-400-solid",
+          "--g-color-private-green-450",
+          "--g-color-private-green-450-solid",
+          "--g-color-private-green-50",
+          "--g-color-private-green-50-solid",
+          "--g-color-private-green-500",
+          "--g-color-private-green-500-solid",
+          "--g-color-private-green-550",
+          "--g-color-private-green-550-solid",
+          "--g-color-private-green-600-solid",
+          "--g-color-private-green-650-solid",
+          "--g-color-private-green-700-solid",
+          "--g-color-private-green-750-solid",
+          "--g-color-private-green-800-solid",
+          "--g-color-private-green-850-solid",
+          "--g-color-private-green-900-solid",
+          "--g-color-private-green-950-solid",
+          "--g-color-private-orange-100",
+          "--g-color-private-orange-100-solid",
+          "--g-color-private-orange-1000-solid",
+          "--g-color-private-orange-150",
+          "--g-color-private-orange-150-solid",
+          "--g-color-private-orange-200",
+          "--g-color-private-orange-200-solid",
+          "--g-color-private-orange-250",
+          "--g-color-private-orange-250-solid",
+          "--g-color-private-orange-300",
+          "--g-color-private-orange-300-solid",
+          "--g-color-private-orange-350",
+          "--g-color-private-orange-350-solid",
+          "--g-color-private-orange-400",
+          "--g-color-private-orange-400-solid",
+          "--g-color-private-orange-450",
+          "--g-color-private-orange-450-solid",
+          "--g-color-private-orange-50",
+          "--g-color-private-orange-50-solid",
+          "--g-color-private-orange-500",
+          "--g-color-private-orange-500-solid",
+          "--g-color-private-orange-550",
+          "--g-color-private-orange-550-solid",
+          "--g-color-private-orange-600-solid",
+          "--g-color-private-orange-650-solid",
+          "--g-color-private-orange-700-solid",
+          "--g-color-private-orange-750-solid",
+          "--g-color-private-orange-800-solid",
+          "--g-color-private-orange-850-solid",
+          "--g-color-private-orange-900-solid",
+          "--g-color-private-orange-950-solid",
+          "--g-color-private-purple-100",
+          "--g-color-private-purple-100-solid",
+          "--g-color-private-purple-1000-solid",
+          "--g-color-private-purple-150",
+          "--g-color-private-purple-150-solid",
+          "--g-color-private-purple-200",
+          "--g-color-private-purple-200-solid",
+          "--g-color-private-purple-250",
+          "--g-color-private-purple-250-solid",
+          "--g-color-private-purple-300",
+          "--g-color-private-purple-300-solid",
+          "--g-color-private-purple-350",
+          "--g-color-private-purple-350-solid",
+          "--g-color-private-purple-400",
+          "--g-color-private-purple-400-solid",
+          "--g-color-private-purple-450",
+          "--g-color-private-purple-450-solid",
+          "--g-color-private-purple-50",
+          "--g-color-private-purple-50-solid",
+          "--g-color-private-purple-500",
+          "--g-color-private-purple-500-solid",
+          "--g-color-private-purple-550",
+          "--g-color-private-purple-550-solid",
+          "--g-color-private-purple-600-solid",
+          "--g-color-private-purple-650-solid",
+          "--g-color-private-purple-700-solid",
+          "--g-color-private-purple-750-solid",
+          "--g-color-private-purple-800-solid",
+          "--g-color-private-purple-850-solid",
+          "--g-color-private-purple-900-solid",
+          "--g-color-private-purple-950-solid",
+          "--g-color-private-red-100",
+          "--g-color-private-red-100-solid",
+          "--g-color-private-red-1000-solid",
+          "--g-color-private-red-150",
+          "--g-color-private-red-150-solid",
+          "--g-color-private-red-200",
+          "--g-color-private-red-200-solid",
+          "--g-color-private-red-250",
+          "--g-color-private-red-250-solid",
+          "--g-color-private-red-300",
+          "--g-color-private-red-300-solid",
+          "--g-color-private-red-350",
+          "--g-color-private-red-350-solid",
+          "--g-color-private-red-400",
+          "--g-color-private-red-400-solid",
+          "--g-color-private-red-450",
+          "--g-color-private-red-450-solid",
+          "--g-color-private-red-50",
+          "--g-color-private-red-50-solid",
+          "--g-color-private-red-500",
+          "--g-color-private-red-500-solid",
+          "--g-color-private-red-550",
+          "--g-color-private-red-550-solid",
+          "--g-color-private-red-600-solid",
+          "--g-color-private-red-650-solid",
+          "--g-color-private-red-700-solid",
+          "--g-color-private-red-750-solid",
+          "--g-color-private-red-800-solid",
+          "--g-color-private-red-850-solid",
+          "--g-color-private-red-900-solid",
+          "--g-color-private-red-950-solid",
+          "--g-color-private-white-100",
+          "--g-color-private-white-100-solid",
+          "--g-color-private-white-1000-solid",
+          "--g-color-private-white-150",
+          "--g-color-private-white-150-solid",
+          "--g-color-private-white-20",
+          "--g-color-private-white-20-solid",
+          "--g-color-private-white-200",
+          "--g-color-private-white-200-solid",
+          "--g-color-private-white-250",
+          "--g-color-private-white-250-solid",
+          "--g-color-private-white-300",
+          "--g-color-private-white-300-solid",
+          "--g-color-private-white-350",
+          "--g-color-private-white-350-solid",
+          "--g-color-private-white-400",
+          "--g-color-private-white-400-solid",
+          "--g-color-private-white-450",
+          "--g-color-private-white-450-solid",
+          "--g-color-private-white-50",
+          "--g-color-private-white-50-solid",
+          "--g-color-private-white-500",
+          "--g-color-private-white-500-solid",
+          "--g-color-private-white-550",
+          "--g-color-private-white-550-solid",
+          "--g-color-private-white-600",
+          "--g-color-private-white-600-solid",
+          "--g-color-private-white-650",
+          "--g-color-private-white-650-solid",
+          "--g-color-private-white-70",
+          "--g-color-private-white-70-solid",
+          "--g-color-private-white-700",
+          "--g-color-private-white-700-solid",
+          "--g-color-private-white-750",
+          "--g-color-private-white-750-solid",
+          "--g-color-private-white-800",
+          "--g-color-private-white-800-solid",
+          "--g-color-private-white-850",
+          "--g-color-private-white-850-solid",
+          "--g-color-private-white-900",
+          "--g-color-private-white-900-solid",
+          "--g-color-private-white-950",
+          "--g-color-private-white-950-solid",
+          "--g-color-private-white-opaque-150",
+          "--g-color-private-yellow-100",
+          "--g-color-private-yellow-100-solid",
+          "--g-color-private-yellow-1000-solid",
+          "--g-color-private-yellow-150",
+          "--g-color-private-yellow-150-solid",
+          "--g-color-private-yellow-200",
+          "--g-color-private-yellow-200-solid",
+          "--g-color-private-yellow-250",
+          "--g-color-private-yellow-250-solid",
+          "--g-color-private-yellow-300",
+          "--g-color-private-yellow-300-solid",
+          "--g-color-private-yellow-350",
+          "--g-color-private-yellow-350-solid",
+          "--g-color-private-yellow-400",
+          "--g-color-private-yellow-400-solid",
+          "--g-color-private-yellow-450",
+          "--g-color-private-yellow-450-solid",
+          "--g-color-private-yellow-50",
+          "--g-color-private-yellow-50-solid",
+          "--g-color-private-yellow-500",
+          "--g-color-private-yellow-500-solid",
+          "--g-color-private-yellow-550",
+          "--g-color-private-yellow-550-solid",
+          "--g-color-private-yellow-600-solid",
+          "--g-color-private-yellow-650-solid",
+          "--g-color-private-yellow-700-solid",
+          "--g-color-private-yellow-750-solid",
+          "--g-color-private-yellow-800-solid",
+          "--g-color-private-yellow-850-solid",
+          "--g-color-private-yellow-900-solid",
+          "--g-color-private-yellow-950-solid",
+          "--g-color-scroll-corner",
+          "--g-color-scroll-handle",
+          "--g-color-scroll-handle-hover",
+          "--g-color-scroll-track",
+          "--g-color-sfx-fade",
+          "--g-color-sfx-shadow",
+          "--g-color-sfx-shadow-heavy",
+          "--g-color-sfx-shadow-light",
+          "--g-color-sfx-veil",
+          "--g-color-text-brand",
+          "--g-color-text-brand-contrast",
+          "--g-color-text-brand-heavy",
+          "--g-color-text-complementary",
+          "--g-color-text-danger",
+          "--g-color-text-danger-heavy",
+          "--g-color-text-dark-complementary",
+          "--g-color-text-dark-hint",
+          "--g-color-text-dark-primary",
+          "--g-color-text-dark-secondary",
+          "--g-color-text-hint",
+          "--g-color-text-info",
+          "--g-color-text-info-heavy",
+          "--g-color-text-inverted-complementary",
+          "--g-color-text-inverted-hint",
+          "--g-color-text-inverted-primary",
+          "--g-color-text-inverted-secondary",
+          "--g-color-text-light-complementary",
+          "--g-color-text-light-hint",
+          "--g-color-text-light-primary",
+          "--g-color-text-light-secondary",
+          "--g-color-text-link",
+          "--g-color-text-link-hover",
+          "--g-color-text-link-visited",
+          "--g-color-text-link-visited-hover",
+          "--g-color-text-misc",
+          "--g-color-text-misc-heavy",
+          "--g-color-text-positive",
+          "--g-color-text-positive-heavy",
+          "--g-color-text-primary",
+          "--g-color-text-secondary",
+          "--g-color-text-utility",
+          "--g-color-text-utility-heavy",
+          "--g-color-text-warning",
+          "--g-color-text-warning-heavy",
+          "--g-disclosure-text-color-disabled",
+          "--g-flow-direction",
+          "--g-flow-is-ltr",
+          "--g-flow-is-rtl",
+          "--g-focus-border-radius",
+          "--g-font-family-monospace",
+          "--g-font-family-sans",
+          "--g-list-item-view-background-color",
+          "--g-list-item-view-spacer-size",
+          "--g-list-item-view-text-color",
+          "--g-modal-border-radius",
+          "--g-modal-height",
+          "--g-modal-margin",
+          "--g-modal-max-width",
+          "--g-modal-min-height",
+          "--g-modal-width",
+          "--g-scrollbar-width",
+          "--g-sheet-content-padding",
+          "--g-spacing-0",
+          "--g-spacing-1",
+          "--g-spacing-10",
+          "--g-spacing-2",
+          "--g-spacing-3",
+          "--g-spacing-4",
+          "--g-spacing-5",
+          "--g-spacing-6",
+          "--g-spacing-7",
+          "--g-spacing-8",
+          "--g-spacing-9",
+          "--g-spacing-base",
+          "--g-spacing-half",
+          "--g-text-accent-font-weight",
+          "--g-text-body-1-font",
+          "--g-text-body-1-font-size",
+          "--g-text-body-1-line-height",
+          "--g-text-body-2-font",
+          "--g-text-body-2-font-size",
+          "--g-text-body-2-line-height",
+          "--g-text-body-3-font",
+          "--g-text-body-3-font-size",
+          "--g-text-body-3-line-height",
+          "--g-text-body-accent-font-weight",
+          "--g-text-body-font-family",
+          "--g-text-body-font-weight",
+          "--g-text-body-short-font",
+          "--g-text-body-short-font-size",
+          "--g-text-body-short-line-height",
+          "--g-text-caption-1-font",
+          "--g-text-caption-1-font-size",
+          "--g-text-caption-1-line-height",
+          "--g-text-caption-2-font",
+          "--g-text-caption-2-font-size",
+          "--g-text-caption-2-line-height",
+          "--g-text-caption-accent-font-weight",
+          "--g-text-caption-font-family",
+          "--g-text-caption-font-weight",
+          "--g-text-code-1-font",
+          "--g-text-code-1-font-size",
+          "--g-text-code-1-line-height",
+          "--g-text-code-2-font",
+          "--g-text-code-2-font-size",
+          "--g-text-code-2-line-height",
+          "--g-text-code-3-font",
+          "--g-text-code-3-font-size",
+          "--g-text-code-3-line-height",
+          "--g-text-code-accent-font-weight",
+          "--g-text-code-font-family",
+          "--g-text-code-font-weight",
+          "--g-text-code-inline-1-font",
+          "--g-text-code-inline-1-font-size",
+          "--g-text-code-inline-1-line-height",
+          "--g-text-code-inline-2-font",
+          "--g-text-code-inline-2-font-size",
+          "--g-text-code-inline-2-line-height",
+          "--g-text-code-inline-3-font",
+          "--g-text-code-inline-3-font-size",
+          "--g-text-code-inline-3-line-height",
+          "--g-text-display-1-font",
+          "--g-text-display-1-font-size",
+          "--g-text-display-1-line-height",
+          "--g-text-display-2-font",
+          "--g-text-display-2-font-size",
+          "--g-text-display-2-line-height",
+          "--g-text-display-3-font",
+          "--g-text-display-3-font-size",
+          "--g-text-display-3-line-height",
+          "--g-text-display-4-font",
+          "--g-text-display-4-font-size",
+          "--g-text-display-4-line-height",
+          "--g-text-display-accent-font-weight",
+          "--g-text-display-font-family",
+          "--g-text-display-font-weight",
+          "--g-text-header-1-font",
+          "--g-text-header-1-font-size",
+          "--g-text-header-1-line-height",
+          "--g-text-header-2-font",
+          "--g-text-header-2-font-size",
+          "--g-text-header-2-line-height",
+          "--g-text-header-accent-font-weight",
+          "--g-text-header-font-family",
+          "--g-text-header-font-weight",
+          "--g-text-input-border-color",
+          "--g-text-subheader-1-font",
+          "--g-text-subheader-1-font-size",
+          "--g-text-subheader-1-line-height",
+          "--g-text-subheader-2-font",
+          "--g-text-subheader-2-font-size",
+          "--g-text-subheader-2-line-height",
+          "--g-text-subheader-3-font",
+          "--g-text-subheader-3-font-size",
+          "--g-text-subheader-3-line-height",
+          "--g-text-subheader-accent-font-weight",
+          "--g-text-subheader-font-family",
+          "--g-text-subheader-font-weight",
+          "--g-tooltip-background-color",
+          "--g-tooltip-padding",
+          "--g-tooltip-text-color"
+        ],
+        "referencedCssVariablesCount": 613,
+        "variablePrefixes": [
+          {
+            "prefix": "--g-color-private-*",
+            "count": 304
+          },
+          {
+            "prefix": "--g-color-*",
+            "count": 145
+          },
+          {
+            "prefix": "--_*",
+            "count": 123
+          },
+          {
+            "prefix": "--g-text-*",
+            "count": 83
+          },
+          {
+            "prefix": "--g-spacing-*",
+            "count": 13
+          },
+          {
+            "prefix": "--g-button-*",
+            "count": 8
+          },
+          {
+            "prefix": "--g-modal-*",
+            "count": 6
+          },
+          {
+            "prefix": "--g-avatar-*",
+            "count": 5
+          },
+          {
+            "prefix": "--g-border-*",
+            "count": 5
+          },
+          {
+            "prefix": "--g-flow-*",
+            "count": 3
+          },
+          {
+            "prefix": "--g-list-*",
+            "count": 3
+          },
+          {
+            "prefix": "--g-tooltip-*",
+            "count": 3
+          },
+          {
+            "prefix": "--g-font-*",
+            "count": 2
+          },
+          {
+            "prefix": "--g-card-*",
+            "count": 1
+          },
+          {
+            "prefix": "--g-disclosure-*",
+            "count": 1
+          }
+        ],
+        "classCount": 1253,
+        "internalClassPrefixes": [
+          {
+            "prefix": ".g-*",
+            "count": 1244
+          },
+          {
+            "prefix": ".g-table-*",
+            "count": 3
+          },
+          {
+            "prefix": ".rc-*",
+            "count": 3
+          },
+          {
+            "prefix": ".w-*",
+            "count": 3
+          }
+        ]
+      }
+    }
+  },
+  "excludedPackages": [
+    {
+      "name": "@gravity-ui/date-utils",
+      "version": "2.7.3",
+      "directDependency": false,
+      "reason": "explicit-non-ui-tooling-or-utility"
+    },
+    {
+      "name": "@gravity-ui/eslint-config",
+      "version": "4.3.2",
+      "directDependency": true,
+      "reason": "explicit-non-ui-tooling-or-utility"
+    },
+    {
+      "name": "@gravity-ui/i18n",
+      "version": "1.8.0",
+      "directDependency": false,
+      "reason": "explicit-non-ui-tooling-or-utility"
+    },
+    {
+      "name": "@gravity-ui/stylelint-config",
+      "version": "5.0.0",
+      "directDependency": true,
+      "reason": "explicit-non-ui-tooling-or-utility"
+    },
+    {
+      "name": "@gravity-ui/uikit-themer",
+      "version": "2.1.0",
+      "directDependency": true,
+      "reason": "explicit-non-ui-tooling-or-utility"
+    }
+  ],
+  "cacheVerification": {
+    "run1CacheHit": false,
+    "run2CacheHit": true,
+    "run3CacheHitAfterLockfileChange": false,
+    "cacheKeyChangedOnLockfileChange": true,
+    "deterministicAcrossRuns": true,
+    "cachePath": "spikes/phase-0/gravity-v8/node_modules/.cache/gravity-ui-compliance/registry-4d3d4542d13e047e.json"
+  }
+}

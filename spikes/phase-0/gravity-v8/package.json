@@ -1,0 +1,49 @@
+{
+  "name": "spike-phase-0-gravity-v8",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "@gravity-ui/aikit": "3.11.1",
+    "@gravity-ui/charts": "2.1.0",
+    "@gravity-ui/components": "5.1.0",
+    "@gravity-ui/date-components": "5.0.0",
+    "@gravity-ui/dynamic-forms": "6.1.0",
+    "@gravity-ui/icons": "2.24.0",
+    "@gravity-ui/illustrations": "3.0.0",
+    "@gravity-ui/navigation": "8.0.4",
+    "@gravity-ui/normalized-list": "1.0.0",
+    "@gravity-ui/page-constructor": "9.0.0",
+    "@gravity-ui/table": "2.0.0",
+    "@gravity-ui/uikit": "8.3.0",
+    "@gravity-ui/uikit-themer": "2.1.0",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@gravity-ui/eslint-config": "4.3.2",
+    "@gravity-ui/stylelint-config": "5.0.0",
+    "@types/react": "19.1.2",
+    "@types/react-dom": "19.1.2",
+    "eslint": "^9.24.0",
+    "postcss": "^8.5.3",
+    "prettier": "^3.5.3",
+    "stylelint": "^16.18.0",
+    "typescript": "5.8.3"
+  },
+  "overrides": {
+    "react-final-form": {
+      "react": "$react"
+    },
+    "react-window": {
+      "react": "$react",
+      "react-dom": "$react-dom"
+    },
+    "react-virtualized-auto-sizer": {
+      "react": "$react",
+      "react-dom": "$react-dom"
+    },
+    "@gravity-ui/aikit": {
+      "@diplodoc/transform": "^5.0.0"
+    }
+  }
+}

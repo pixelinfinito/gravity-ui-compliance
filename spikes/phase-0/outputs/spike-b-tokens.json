@@ -1,0 +1,318 @@
+{
+  "schemaVersion": "1.0.0",
+  "spike": "spike-b-token-bridge",
+  "truecanvasVersion": "0.7.2",
+  "generatedAt": "2026-11-28T21:30:18.929Z",
+  "generatedTokenCounts": {
+    "colors": 134,
+    "radius": 5,
+    "shadows": 3,
+    "textSizes": 21,
+    "fonts": 2
+  },
+  "verdict": {
+    "discoveredWithin40FileLimit": true,
+    "mcpGetDesignTokensReturnsGravityTokens": true,
+    "allColorSwatchesResolvedLightAndDark": true,
+    "customRadiusShadowTextFontPickersPopulated": true,
+    "tailwindNonColorDefaultsStillPresentInPicker": true
+  },
+  "sandboxes": {
+    "next": {
+      "sandbox": "truecanvas-next",
+      "cssRelPath": "app/truecanvas-gravity.css",
+      "scannedCssCount": 2,
+      "indexInScan": 1,
+      "within40FileLimit": true,
+      "mcpGetDesignTokensPreview": [
+        "Design tokens from app/truecanvas-gravity.css. Prefer these over Tailwind defaults.",
+        "",
+        "Colors (use as bg-{name} text-{name} border-{name}):",
+        "g-base-background, g-base-brand, g-base-brand-hover, g-base-contrast, g-base-contrast-accent-disabled, g-base-contrast-dark, g-base-contrast-dark-accent-disabled, g-base-contrast-dark-hover, g-base-contrast-dark-simple-hover, g-base-contrast-hover, g-base-contrast-inverted, g-base-contrast-inverted-accent-disabled, g-base-contrast-inverted-hover, g-base-contrast-inverted-simple-hover, g-base-contrast-light, g-base-contrast-light-accent-disabled, g-base-contrast-light-hover, g-base-contrast-light-simple-hover, g-base-contrast-simple-hover, g-base-danger-heavy, g-base-danger-heavy-hover, g-base-danger-light, g-base-danger-light-hover, g-base-danger-medium, g-base-danger-medium-hover, g-base-float, g-base-float-accent, g-base-float-accent-hover, g-base-float-announcement, g-base-float-heavy, g-base-float-hover, g-base-float-medium, g-base-generic, g-base-generic-accent, g-base-generic-accent-disabled, g-base-generic-hover, g-base-generic-medium, g-base-generic-medium-hover, g-base-generic-ultralight, g-base-info-heavy, g-base-info-heavy-hover, g-base-info-light, g-base-info-light-hover, g-base-info-medium, g-base-info-medium-hover, g-base-misc-heavy, g-base-misc-heavy-hover, g-base-misc-light, g-base-misc-light-hover, g-base-misc-medium, g-base-misc-medium-hover, g-base-modal, g-base-neutral-heavy, g-base-neutral-heavy-hover, g-base-neutral-light, g-base-neutral-light-hover, g-base-neutral-medium, g-base-neutral-medium-hover, g-base-positive-heavy, g-base-positive-heavy-hover, g-base-positive-light, g-base-positive-light-hover, g-base-positive-medium, g-base-positive-medium-hover, g-base-selection, g-base-selection-hover, g-base-simple-hover, g-base-simple-hover-solid, g-base-utility-heavy, g-base-utility-heavy-hover, g-base-utility-light, g-base-utility-light-hover, g-base-utility-medium, g-base-utility-medium-hover, g-base-warning-heavy, g-base-warning-heavy-hover, g-base-warning-light, g-base-warning-light-hover, g-base-warning-medium, g-base-warning-medium-hover, g-line-brand, g-line-contrast, g-line-contrast-dark, g-line-contrast-inverted, g-line-contrast-light, g-line-danger, g-line-focus, g-line-generic, g-line-generic-accent, g-line-generic-accent-hover, g-line-generic-active, g-line-generic-hover, g-line-generic-solid, g-line-info, g-line-light, g-line-misc, g-line-positive, g-line-utility, g-line-warning, g-text-brand, g-text-brand-contrast, g-text-brand-heavy, g-text-complementary, g-text-danger, g-text-danger-heavy, g-text-dark-complementary, g-text-dark-hint, g-text-dark-primary, g-text-dark-secondary, g-text-hint, g-text-info, g-text-info-heavy, g-text-inverted-complementary, g-text-inverted-hint, g-text-inverted-primary, g-text-inverted-secondary, g-text-light-complementary, g-text-light-hint, g-text-light-primary, g-text-light-secondary, g-text-link, g-text-link-hover, g-text-link-visited, g-text-link-visited-hover, g-text-misc, g-text-misc-heavy, g-text-positive, g-text-positive-heavy, g-text-primary, g-text-secondary, g-text-utility, g-text-utility-heavy, g-text-warning, g-text-warning-heavy",
+        "",
+        "Fonts (use as font-{name}):",
+        "g-monospace ('Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'Ubuntu Mono', 'DejaVu Sans Mono', 'Courier New', 'Courier', monospace), g-sans ('Inter', 'Helvetica Neue', 'Helvetica', 'Arial', sans-serif)",
+        "",
+        "Text sizes (use as text-{name}):",
+        "g-body-1 (13px), g-body-2 (15px), g-body-3 (17px), g-body-short (13px), g-caption-1 (9px), g-caption-2 (11px), g-code-1 (12px), g-code-2 (14px), g-code-3 (16px), g-code-inline-1 (12px), g-code-inline-2 (14px), g-code-inline-3 (16px), g-display-1 (28px), g-display-2 (32px), g-display-3 (40px), g-display-4 (48px), g-header-1 (20px), g-header-2 (24px), g-subheader-1 (13px), g-subheader-2 (15px), g-subheader-3 (17px)",
+        "",
+        "Radius (use as rounded-{name}):",
+        "g-l (8px), g-m (6px), g-s (5px), g-xl (10px), g-xs (3px)",
+        "",
+        "Shadows (use as shadow-{name}):",
+        "g-sm (0 1px 2px 0 rgb(0 0 0 / 0.15)), g-md (0 4px 12px 0 rgb(0 0 0 / 0.15)), g-lg (0 8px 24px 0 rgb(0 0 0 / 0.15))",
+        "",
+        "Spacing (use as p-*, gap-*, m-* (multiples of the base)):",
+        "--spacing (4px)",
+        "",
+        "Dark mode: dark: variant → &:where([data-theme=\"dark\"], [data-theme=\"dark\"] *). Tokens already adapt; avoid hard-coded colors."
+      ],
+      "suppressesTailwindDefaultFallbackMessage": true,
+      "tokenDataSummary": {
+        "colorCount": 134,
+        "blankOrUnresolvedLightSwatches": 0,
+        "unresolvedDarkSwatches": 0,
+        "colorsWithDistinctDarkSwatch": 120,
+        "sampleColors": [
+          {
+            "name": "g-base-background",
+            "light": "rgb(255 255 255)",
+            "dark": "rgb(34,29,34)"
+          },
+          {
+            "name": "g-base-brand",
+            "light": "rgb(255 190 92)",
+            "dark": null
+          },
+          {
+            "name": "g-base-brand-hover",
+            "light": "rgb(233 174 86)",
+            "dark": "rgb(255 203 125)"
+          },
+          {
+            "name": "g-base-contrast",
+            "light": "rgb(0 0 0)",
+            "dark": "rgb(255 255 255 / 0.85)"
+          },
+          {
+            "name": "g-base-contrast-accent-disabled",
+            "light": "rgb(0 0 0 / 0.07)",
+            "dark": "rgb(255 255 255 / 0.07)"
+          },
+          {
+            "name": "g-base-contrast-dark",
+            "light": "rgb(0 0 0)",
+            "dark": "rgb(0 0 0 / 0.85)"
+          },
+          {
+            "name": "g-base-contrast-dark-accent-disabled",
+            "light": "rgb(0 0 0 / 0.07)",
+            "dark": null
+          },
+          {
+            "name": "g-base-contrast-dark-hover",
+            "light": "rgb(0 0 0 / 0.75)",
+            "dark": "rgb(0 0 0 / 0.7)"
+          }
+        ],
+        "radius": [
+          "xs",
+          "sm",
+          "md",
+          "lg",
+          "xl",
+          "2xl",
+          "3xl",
+          "4xl",
+          "g-l",
+          "g-m",
+          "g-s",
+          "g-xl",
+          "g-xs"
+        ],
+        "shadows": [
+          "2xs",
+          "xs",
+          "sm",
+          "md",
+          "lg",
+          "xl",
+          "2xl",
+          "g-sm",
+          "g-md",
+          "g-lg"
+        ],
+        "textSizes": [
+          "xs",
+          "sm",
+          "base",
+          "lg",
+          "xl",
+          "2xl",
+          "3xl",
+          "4xl",
+          "5xl",
+          "6xl",
+          "7xl",
+          "g-body-1",
+          "g-body-2",
+          "g-body-3",
+          "g-body-short",
+          "g-caption-1",
+          "g-caption-2",
+          "g-code-1",
+          "g-code-2",
+          "g-code-3",
+          "g-code-inline-1",
+          "g-code-inline-2",
+          "g-code-inline-3",
+          "g-display-1",
+          "g-display-2",
+          "g-display-3",
+          "g-display-4",
+          "g-header-1",
+          "g-header-2",
+          "g-subheader-1",
+          "g-subheader-2",
+          "g-subheader-3"
+        ],
+        "fonts": [
+          "sans",
+          "serif",
+          "mono",
+          "g-monospace",
+          "g-sans"
+        ],
+        "noteOnNonColorPickers": "Truecanvas 0.7.2 readTokenData appends custom radius/shadow/textSize/font names to Tailwind built-in defaults rather than replacing them; colors strictly use @theme --color-* entries."
+      }
+    },
+    "vite": {
+      "sandbox": "truecanvas-vite",
+      "cssRelPath": "src/truecanvas-gravity.css",
+      "scannedCssCount": 2,
+      "indexInScan": 1,
+      "within40FileLimit": true,
+      "mcpGetDesignTokensPreview": [
+        "Design tokens from src/truecanvas-gravity.css. Prefer these over Tailwind defaults.",
+        "",
+        "Colors (use as bg-{name} text-{name} border-{name}):",
+        "g-base-background, g-base-brand, g-base-brand-hover, g-base-contrast, g-base-contrast-accent-disabled, g-base-contrast-dark, g-base-contrast-dark-accent-disabled, g-base-contrast-dark-hover, g-base-contrast-dark-simple-hover, g-base-contrast-hover, g-base-contrast-inverted, g-base-contrast-inverted-accent-disabled, g-base-contrast-inverted-hover, g-base-contrast-inverted-simple-hover, g-base-contrast-light, g-base-contrast-light-accent-disabled, g-base-contrast-light-hover, g-base-contrast-light-simple-hover, g-base-contrast-simple-hover, g-base-danger-heavy, g-base-danger-heavy-hover, g-base-danger-light, g-base-danger-light-hover, g-base-danger-medium, g-base-danger-medium-hover, g-base-float, g-base-float-accent, g-base-float-accent-hover, g-base-float-announcement, g-base-float-heavy, g-base-float-hover, g-base-float-medium, g-base-generic, g-base-generic-accent, g-base-generic-accent-disabled, g-base-generic-hover, g-base-generic-medium, g-base-generic-medium-hover, g-base-generic-ultralight, g-base-info-heavy, g-base-info-heavy-hover, g-base-info-light, g-base-info-light-hover, g-base-info-medium, g-base-info-medium-hover, g-base-misc-heavy, g-base-misc-heavy-hover, g-base-misc-light, g-base-misc-light-hover, g-base-misc-medium, g-base-misc-medium-hover, g-base-modal, g-base-neutral-heavy, g-base-neutral-heavy-hover, g-base-neutral-light, g-base-neutral-light-hover, g-base-neutral-medium, g-base-neutral-medium-hover, g-base-positive-heavy, g-base-positive-heavy-hover, g-base-positive-light, g-base-positive-light-hover, g-base-positive-medium, g-base-positive-medium-hover, g-base-selection, g-base-selection-hover, g-base-simple-hover, g-base-simple-hover-solid, g-base-utility-heavy, g-base-utility-heavy-hover, g-base-utility-light, g-base-utility-light-hover, g-base-utility-medium, g-base-utility-medium-hover, g-base-warning-heavy, g-base-warning-heavy-hover, g-base-warning-light, g-base-warning-light-hover, g-base-warning-medium, g-base-warning-medium-hover, g-line-brand, g-line-contrast, g-line-contrast-dark, g-line-contrast-inverted, g-line-contrast-light, g-line-danger, g-line-focus, g-line-generic, g-line-generic-accent, g-line-generic-accent-hover, g-line-generic-active, g-line-generic-hover, g-line-generic-solid, g-line-info, g-line-light, g-line-misc, g-line-positive, g-line-utility, g-line-warning, g-text-brand, g-text-brand-contrast, g-text-brand-heavy, g-text-complementary, g-text-danger, g-text-danger-heavy, g-text-dark-complementary, g-text-dark-hint, g-text-dark-primary, g-text-dark-secondary, g-text-hint, g-text-info, g-text-info-heavy, g-text-inverted-complementary, g-text-inverted-hint, g-text-inverted-primary, g-text-inverted-secondary, g-text-light-complementary, g-text-light-hint, g-text-light-primary, g-text-light-secondary, g-text-link, g-text-link-hover, g-text-link-visited, g-text-link-visited-hover, g-text-misc, g-text-misc-heavy, g-text-positive, g-text-positive-heavy, g-text-primary, g-text-secondary, g-text-utility, g-text-utility-heavy, g-text-warning, g-text-warning-heavy",
+        "",
+        "Fonts (use as font-{name}):",
+        "g-monospace ('Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'Ubuntu Mono', 'DejaVu Sans Mono', 'Courier New', 'Courier', monospace), g-sans ('Inter', 'Helvetica Neue', 'Helvetica', 'Arial', sans-serif)",
+        "",
+        "Text sizes (use as text-{name}):",
+        "g-body-1 (13px), g-body-2 (15px), g-body-3 (17px), g-body-short (13px), g-caption-1 (9px), g-caption-2 (11px), g-code-1 (12px), g-code-2 (14px), g-code-3 (16px), g-code-inline-1 (12px), g-code-inline-2 (14px), g-code-inline-3 (16px), g-display-1 (28px), g-display-2 (32px), g-display-3 (40px), g-display-4 (48px), g-header-1 (20px), g-header-2 (24px), g-subheader-1 (13px), g-subheader-2 (15px), g-subheader-3 (17px)",
+        "",
+        "Radius (use as rounded-{name}):",
+        "g-l (8px), g-m (6px), g-s (5px), g-xl (10px), g-xs (3px)",
+        "",
+        "Shadows (use as shadow-{name}):",
+        "g-sm (0 1px 2px 0 rgb(0 0 0 / 0.15)), g-md (0 4px 12px 0 rgb(0 0 0 / 0.15)), g-lg (0 8px 24px 0 rgb(0 0 0 / 0.15))",
+        "",
+        "Spacing (use as p-*, gap-*, m-* (multiples of the base)):",
+        "--spacing (4px)",
+        "",
+        "Dark mode: dark: variant → &:where([data-theme=\"dark\"], [data-theme=\"dark\"] *). Tokens already adapt; avoid hard-coded colors."
+      ],
+      "suppressesTailwindDefaultFallbackMessage": true,
+      "tokenDataSummary": {
+        "colorCount": 134,
+        "blankOrUnresolvedLightSwatches": 0,
+        "unresolvedDarkSwatches": 0,
+        "colorsWithDistinctDarkSwatch": 120,
+        "sampleColors": [
+          {
+            "name": "g-base-background",
+            "light": "rgb(255 255 255)",
+            "dark": "rgb(34,29,34)"
+          },
+          {
+            "name": "g-base-brand",
+            "light": "rgb(255 190 92)",
+            "dark": null
+          },
+          {
+            "name": "g-base-brand-hover",
+            "light": "rgb(233 174 86)",
+            "dark": "rgb(255 203 125)"
+          },
+          {
+            "name": "g-base-contrast",
+            "light": "rgb(0 0 0)",
+            "dark": "rgb(255 255 255 / 0.85)"
+          },
+          {
+            "name": "g-base-contrast-accent-disabled",
+            "light": "rgb(0 0 0 / 0.07)",
+            "dark": "rgb(255 255 255 / 0.07)"
+          },
+          {
+            "name": "g-base-contrast-dark",
+            "light": "rgb(0 0 0)",
+            "dark": "rgb(0 0 0 / 0.85)"
+          },
+          {
+            "name": "g-base-contrast-dark-accent-disabled",
+            "light": "rgb(0 0 0 / 0.07)",
+            "dark": null
+          },
+          {
+            "name": "g-base-contrast-dark-hover",
+            "light": "rgb(0 0 0 / 0.75)",
+            "dark": "rgb(0 0 0 / 0.7)"
+          }
+        ],
+        "radius": [
+          "xs",
+          "sm",
+          "md",
+          "lg",
+          "xl",
+          "2xl",
+          "3xl",
+          "4xl",
+          "g-l",
+          "g-m",
+          "g-s",
+          "g-xl",
+          "g-xs"
+        ],
+        "shadows": [
+          "2xs",
+          "xs",
+          "sm",
+          "md",
+          "lg",
+          "xl",
+          "2xl",
+          "g-sm",
+          "g-md",
+          "g-lg"
+        ],
+        "textSizes": [
+          "xs",
+          "sm",
+          "base",
+          "lg",
+          "xl",
+          "2xl",
+          "3xl",
+          "4xl",
+          "5xl",
+          "6xl",
+          "7xl",
+          "g-body-1",
+          "g-body-2",
+          "g-body-3",
+          "g-body-short",
+          "g-caption-1",
+          "g-caption-2",
+          "g-code-1",
+          "g-code-2",
+          "g-code-3",
+          "g-code-inline-1",
+          "g-code-inline-2",
+          "g-code-inline-3",
+          "g-display-1",
+          "g-display-2",
+          "g-display-3",
+          "g-display-4",
+          "g-header-1",
+          "g-header-2",
+          "g-subheader-1",
+          "g-subheader-2",
+          "g-subheader-3"
+        ],
+        "fonts": [
+          "sans",
+          "serif",
+          "mono",
+          "g-monospace",
+          "g-sans"
+        ],
+        "noteOnNonColorPickers": "Truecanvas 0.7.2 readTokenData appends custom radius/shadow/textSize/font names to Tailwind built-in defaults rather than replacing them; colors strictly use @theme --color-* entries."
+      }
+    }
+  }
+}

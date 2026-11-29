@@ -2,81 +2,112 @@
 
 ## Purpose
 
-Defines the deterministic Phase 1 gate-tier ESLint, Stylelint, TypeScript, and dependency checks that block non-compliant UI components, competing libraries, tokens, overrides, and canvas files across production code and prototypes.
+Defines policy-driven gate-tier ESLint, Stylelint, TypeScript, and dependency rules enforcing wrapper-mode Gravity UI compliance across application code and Truecanvas canvas files without consumer-specific hardcoding.
 
 ## ADDED Requirements
 
-### Requirement: Native HTML element replacement gating
-The `no-native-component` pure-AST ESLint rule SHALL flag JSX intrinsic elements, `React.createElement` calls, and static string tags matching the six mapped native elements (`button`, polymorphic `input`, `textarea`, `select`, `a`, `table`) with their Gravity UI replacement and package name, without auto-fixing.
+### Requirement: Wrapper-mode import boundary enforcement
+The engine SHALL fail at gate tier whenever any file outside the policy's configured design-system package imports from `@gravity-ui/*`. Component and import replacement rules SHALL name a matching design-system export (via policy mapping or extracted exports) when one exists, direct authors to extend the design-system package when none exists yet, and never recommend direct `@gravity-ui/*` imports.
 
-#### Scenario: Flagging native interactive elements including date inputs and createElement bypasses
-- **WHEN** source code renders `<button>`, `<input type="checkbox">`, `<input type="date">`, or `React.createElement('button')`
-- **THEN** `no-native-component` reports a gate-tier error naming the target Gravity UI component (`Button`, `Checkbox`, `DatePicker`/`DateField`) and package (`@gravity-ui/uikit`, `@gravity-ui/date-components`) without auto-fixing
+#### Scenario: Application imports a wrapped Gravity UI component directly
+- **WHEN** an application file outside the configured design-system package imports `Button` from `@gravity-ui/uikit` and the design-system package exports `Button`
+- **THEN** the gate reports an error directing the author to import `Button` from the configured design-system package and never recommends a direct `@gravity-ui/*` import
 
-#### Scenario: Flagging local wrapper definitions
-- **WHEN** a repository defines a local wrapper component that renders a raw `<button>` internally
-- **THEN** `no-native-component` flags the violation at the wrapper's definition site
+#### Scenario: Application imports a Gravity UI component not yet exposed by the design-system package
+- **WHEN** an application file imports a `@gravity-ui/uikit` component that has no matching export or policy mapping in the design-system package
+- **THEN** the gate reports an error directing the author to add and export the primitive in the design-system package without inventing a nonexistent export
 
-### Requirement: Native HTML element semantic and configured exemptions
-`no-native-component` SHALL exempt structural and semantic elements (`div`, `span`, `form`, `label`, `nav`, `section`), `input[type="hidden"]`, visually hidden `input[type="file"]` triggers, configured router/download/card anchors, and custom business components composed of approved Gravity UI components.
+### Requirement: Policy-driven forbidden intrinsic elements with attribute conditions
+The intrinsic-element ESLint rule SHALL enforce only the forbidden intrinsic elements and attribute conditions declared in the policy (such as `button`, `input:not([type=hidden])`, `a[href]`) across JSX and `React.createElement`, naming a matching design-system export when available (or directing authors to add one) without auto-fixing.
 
-#### Scenario: Allowing exempt semantic, hidden, and router patterns
-- **WHEN** source code renders `<form>`, `<label>`, `<nav>`, `<input type="hidden">`, a visually hidden `<input type="file">`, a configured router/download/card anchor, or a custom business component composed solely of Gravity UI components
-- **THEN** `no-native-component` reports zero errors
+#### Scenario: Flagging policy-forbidden intrinsic elements while allowing non-matching attributes
+- **WHEN** a policy forbids `button`, `input:not([type=hidden])`, and `a[href]`, and an app renders `<button>`, `<input type="text" />`, `<input type="hidden" />`, and `<a href="/x">`
+- **THEN** `<button>`, `<input type="text" />`, and `<a href="/x">` fail with matching design-system export suggestions (or instructions to extend the design-system package) while `<input type="hidden" />` passes
 
-### Requirement: Competing UI library and shadcn denylist gating
-The compliance gate SHALL block direct imports of competing UI, icon, date-picker, charting, and dashboard-grid libraries via configurable `no-restricted-imports`, reject shadcn/ui `components.json`, and fail CI when any denylisted package is added to `package.json`, while permitting transitive dependencies used internally by installed `@gravity-ui/*` kits.
+### Requirement: Policy-driven source scopes and single accessibility-exception path
+Gate rules SHALL run strictly on the policy's checked source globs, skip excluded globs, and honor the policy's single configured accessibility-exception path while rejecting that exception pattern when moved into any other path.
 
-#### Scenario: Adding a competing UI, icon, date, charting, or grid library
-- **WHEN** a pull request imports from `lucide-react`, `@radix-ui/*`, `class-variance-authority`, `@mui/*`, `antd`, `@chakra-ui/*`, `@mantine/*`, `@tabler/icons-react`, `@heroicons/react`, `phosphor-react`, `react-datepicker`, `recharts`, `chart.js`, or directly from `react-grid-layout`, adds a denylisted dependency to `package.json`, or commits `components.json`
-- **THEN** the gate fails with a deterministic error recommending the corresponding Gravity UI kit (`@gravity-ui/icons`, `@gravity-ui/date-components`, `@gravity-ui/charts`, `@gravity-ui/dashkit`, or `@gravity-ui/uikit`)
+#### Scenario: Accessibility exception moved into an application file
+- **WHEN** an application file outside the policy's single configured accessibility-exception path uses the exempted pattern
+- **THEN** the gate fails because the exception applies exclusively to the configured path
 
-#### Scenario: Allowing transitive internal dependencies of installed Gravity UI kits
-- **WHEN** a repository installs `@gravity-ui/dashkit` (which uses `react-grid-layout` internally) without importing `react-grid-layout` directly in application code or listing it as a direct dependency
-- **THEN** the compliance gate reports zero violations
+### Requirement: Design-system component restyle prohibition (no-restyle)
+The `no-restyle` ESLint rule SHALL forbid passing `className` or `style` props to components imported from the policy's design-system package so application code cannot restyle primitives.
 
-### Requirement: Type-safe component prop enforcement without escape casts
-The compliance gate SHALL pair `tsc --noEmit` with `@typescript-eslint/ban-ts-comment` and `@typescript-eslint/no-explicit-any` plus `@typescript-eslint/no-unsafe-*` scoped to props passed to `@gravity-ui/*` components so undeclared props cannot be smuggled through casts or spreads.
+#### Scenario: Passing className or style to a design-system component
+- **WHEN** an application renders `<Button className="custom">` or `<Card style={{ padding: 8 }}>` imported from the design-system package
+- **THEN** `no-restyle` reports a gate-tier error without auto-fixing
 
-#### Scenario: Attempting to pass undeclared props via any cast or spread
-- **WHEN** source code passes an undeclared prop to any `@gravity-ui/*` UI component directly, via `as any`, or via an unsafe object spread
-- **THEN** the gate fails either in `tsc --noEmit` or the scoped ESLint unsafe-prop checks
+### Requirement: Forbidden intrinsic interactive props enforcement
+The forbidden-intrinsic-props ESLint rule SHALL forbid the intrinsic HTML attributes declared in the policy (such as `role`, `tabIndex`, `contentEditable`, and `on*` event handlers) on raw intrinsic elements outside the configured accessibility-exception path.
 
-### Requirement: Hardcoded color gating across styling stacks
-The `no-hardcoded-colors` rule SHALL flag hardcoded hex/rgb color literals in stylesheets, inline `style={{}}` props, opt-in CSS-in-JS ASTs, and Tailwind default palette or arbitrary color utilities (`bg-white`, `text-neutral-700`, `bg-[#...]`), suggesting property-appropriate semantic Gravity tokens (`--g-color-text-*`, `--g-color-base-*`, `--g-color-line-*`) and NEVER auto-fixing color literals.
+#### Scenario: Attaching interactive props to a raw div
+- **WHEN** an application renders `<div role="button" tabIndex={0} onClick={handler}>`
+- **THEN** the rule reports a gate-tier error for each policy-forbidden intrinsic prop
 
-#### Scenario: Flagging hardcoded colors with property-aware suggestions
-- **WHEN** a stylesheet, inline style, or Tailwind class contains `#ffffff`, `bg-neutral-900`, or `bg-[#123456]`
-- **THEN** `no-hardcoded-colors` reports a gate-tier error suggesting semantic tokens matching the CSS property and applies no automatic fix
+### Requirement: Per-app restricted entry points enforcement
+The restricted-entry-points ESLint rule SHALL enforce per-app import restrictions declared in the policy so denied applications cannot import protected design-system or package entry points.
 
-#### Scenario: Allowing mapped tokens, keywords, inline SVGs, and chart palettes
-- **WHEN** code uses mapped Gravity token classes, CSS keywords (`transparent`, `currentColor`, `inherit`), inline `<svg>` illustrations, or configured chart palettes
-- **THEN** `no-hardcoded-colors` reports zero errors
+#### Scenario: Denied app imports a restricted entry point
+- **WHEN** an app listed as denied for a restricted entry point imports from that entry point while an allowed app imports the same entry point
+- **THEN** the gate fails on the denied app and passes on the allowed app
 
-### Requirement: Unknown Gravity token gating across installed kits
-The `no-unknown-tokens` rule SHALL flag any `var(...)` referencing `--g-*` or any other CSS custom property prefix extracted from installed UI `@gravity-ui/*` kits (such as `--pc-*`, `--bc-*`, `--dk-*`, `--g-aikit-*`) that does not exist in the generated package registry.
+### Requirement: Exact Gravity package allowlist with version pins and optional denylist
+The dependency and import gate SHALL fail whenever any installed or imported `@gravity-ui/*` package is absent from the policy's exact allowlist or mismatches its pinned version, and SHALL additionally block any packages listed in the policy's optional competing-library denylist.
 
-#### Scenario: Catching hallucinated or mistyped token names across kits
-- **WHEN** a stylesheet or inline style references `var(--g-color-base-nonexistent)` or a mistyped installed-kit variable such as `var(--g-aikit-bogus)`
-- **THEN** `no-unknown-tokens` reports a gate-tier error indicating the token is absent from the installed package registry
+#### Scenario: Adding an unapproved Gravity package or wrong version pin
+- **WHEN** a package manifest or source file adds an unlisted `@gravity-ui/*` package or changes a pinned Gravity version without updating the policy
+- **THEN** the gate fails with an allowlist or version-pin mismatch error
 
-### Requirement: Internal package class override gating across installed kits
-The `no-unsafe-overrides` rule SHALL ban CSS selectors targeting internal class prefixes extracted from all installed UI `@gravity-ui/*` kits (`.g-*`, `.gn-*`, `.pc-*`, `.dk-*`, `.g-aikit-*`, `.g-md-*`, etc.) and attribute-selector workarounds matching those prefixes (such as `[class*="g-"]`), while allowlisting official theming roots (`.g-root`, `.g-root_theme_*`, and kit-documented theme roots).
+#### Scenario: Enabling the optional competing-library denylist
+- **WHEN** a policy specifies optional denied libraries and an app imports one of them
+- **THEN** the gate fails and directs the author to the configured design-system package
 
-#### Scenario: Blocking internal selectors across kits while allowing theme roots
-- **WHEN** a stylesheet targets `.g-button`, `.gn-aside-header`, `.pc-block`, or `[class*="g-"]` alongside a legitimate `.g-root_theme_dark` block
-- **THEN** `no-unsafe-overrides` flags the internal and attribute selectors and allows `.g-root_theme_dark`
+### Requirement: Type-safe component prop enforcement including polymorphic Button excess-prop check
+The compliance gate SHALL pair `tsc --noEmit`, `@typescript-eslint/ban-ts-comment`, and scoped `no-explicit-any` / `no-unsafe-*` with a Phase 1 pure-AST ESLint rule checking direct or transparently re-exported Gravity `<Button>` attributes against Gravity's registry-declared prop set (ADR `0007`) in v7/v8, and checking distinct wrapper `<Button>` components against their own extracted public prop contract.
 
-### Requirement: Official Gravity ESLint a11y and Stylelint base presets
-The `@pixelinfinito/gravity-ui-compliance/eslint` and `/stylelint` presets SHALL extend `@gravity-ui/eslint-config` (with `/a11y` enabled in MVP) and `@gravity-ui/stylelint-config`, exposing per-repo options for styling parsers, Tailwind/Truecanvas mode, router links, local wrappers, theme roots, UI-kit registry overrides, and extra denylist entries.
+#### Scenario: Passing an undeclared prop to polymorphic Button, custom wrapper Button, or casting with any
+- **WHEN** code passes `<Button nonExistentProp="bad">` (directly from `@gravity-ui/uikit`, via transparent re-export, or on a wrapper `<Button>`), passes a valid wrapper-only prop like `intent` on a custom wrapper `<Button>`, or casts component props via `as any`
+- **THEN** undeclared props and `as any` casts fail the gate while the custom wrapper's declared `intent` prop passes
 
-#### Scenario: Enabling static JSX accessibility checks in MVP
-- **WHEN** a repository configures the ESLint preset and introduces a JSX accessibility error covered by `@gravity-ui/eslint-config/a11y`
-- **THEN** the lint run flags the accessibility violation alongside compliance rules
+### Requirement: Policy-driven forbidden color literal gating
+The `no-hardcoded-colors` ESLint and Stylelint rule SHALL flag only the color literal kinds configured in the policy (such as hex, `rgb`/`rgba`, `hsl`/`hsla`, named colors) in stylesheets and inline styles, suggesting semantic tokens without auto-fixing.
+
+#### Scenario: Flagging policy-forbidden color literals in CSS and inline styles
+- **WHEN** a checked stylesheet or inline style contains `#ffffff` or `rgb(0, 0, 0)` while those literal kinds are forbidden by the policy
+- **THEN** `no-hardcoded-colors` reports a gate-tier error suggesting semantic tokens and performs no auto-fix
+
+### Requirement: Unknown Gravity token gating scoped to policy packages
+The `no-unknown-tokens` rule SHALL flag any `var(...)` referencing a CSS custom property prefix owned by a policy-listed Gravity package when that variable is absent from the extracted registry.
+
+#### Scenario: Referencing a nonexistent Gravity CSS variable
+- **WHEN** a stylesheet references `var(--g-color-base-nonexistent)`
+- **THEN** `no-unknown-tokens` reports a gate-tier error indicating the token does not exist in the policy-scoped registry
+
+### Requirement: Policy-driven forbidden class prefix gating
+The `no-unsafe-overrides` rule SHALL ban CSS selectors and `[class*="..."]` attribute selectors targeting any class prefix declared forbidden in the policy or extracted as internal from policy-listed Gravity packages, while allowlisting policy-configured theme roots.
+
+#### Scenario: Targeting Gravity internal class names in app styles
+- **WHEN** an application stylesheet targets `.g-button` or `[class*="g-"]`
+- **THEN** `no-unsafe-overrides` reports a gate-tier error while allowing configured theme roots such as `.g-root_theme_dark`
+
+### Requirement: Ban on raw linter disable directives and TypeScript suppression comments
+The compliance gate SHALL unconditionally fail on any raw `eslint-disable*` or `stylelint-disable*` directive (blanket or rule-named, including preset rules) and on any `@ts-ignore`, `@ts-expect-error`, or `@ts-nocheck` comment in checked files.
+
+#### Scenario: Adding a blanket, rule-named, or TypeScript suppression comment
+- **WHEN** a checked file contains `// eslint-disable-next-line`, `// eslint-disable-next-line jsx-a11y/alt-text`, `/* stylelint-disable */`, `// @ts-expect-error`, or `// @ts-nocheck`
+- **THEN** the gate fails with an unauthorized-suppression error
+
+### Requirement: Policy-configured ESLint a11y and Stylelint base presets
+The `@pixelinfinito/gravity-ui-compliance/eslint` and `/stylelint` presets SHALL extend `@gravity-ui/eslint-config` (including `/a11y` and automatic JSX runtime support) and `@gravity-ui/stylelint-config`, configuring every compliance rule strictly from the consumer policy file.
+
+#### Scenario: Applying presets with a consumer policy file
+- **WHEN** a repository loads the `/eslint` and `/stylelint` presets with its policy path and introduces a static JSX accessibility error
+- **THEN** the lint run enforces all policy-driven compliance rules alongside `@gravity-ui/eslint-config/a11y`
 
 ### Requirement: Gate-tier linting of Truecanvas canvas files and untracked routeDir enforcement
-The compliance gate SHALL lint `canvas/**/*.canvas.tsx` with the same gate-tier rules as `src/`, allow `<Canvas>` and `<Frame>` imports from `"truecanvas"`, exclude only the generated Truecanvas `routeDir` from linting, and fail CI if any file under `routeDir` is tracked in git.
+When Truecanvas is enabled, policy validation SHALL fail closed if checked globs omit `canvas/**/*.canvas.tsx` or excluded globs exclude non-`routeDir` canvas files. Gate checks SHALL lint `canvas/**/*.canvas.tsx` with the same policy rules, permit `<Canvas>` and `<Frame>` from `"truecanvas"`, exclude only generated `routeDir`, and fail if any `routeDir` file is tracked in git.
 
-#### Scenario: Blocking non-compliant canvas edits and tracked routeDir files
-- **WHEN** a non-compliant `.canvas.tsx` file (written directly or via unproxied Truecanvas) contains raw `<button>` or `bg-neutral-900`, or when a file inside generated `routeDir` is tracked in git
-- **THEN** pre-commit and CI fail at gate tier
+#### Scenario: Non-compliant canvas edit, tracked routeDir file, or unchecked canvas globs
+- **WHEN** a `.canvas.tsx` file renders a policy-forbidden `<button>`, a generated `routeDir` file is staged in git, or a Truecanvas-enabled policy omits `canvas/**/*.canvas.tsx` from checked globs
+- **THEN** policy validation or pre-commit and CI fail closed at gate tier
