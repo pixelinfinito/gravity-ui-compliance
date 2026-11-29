@@ -1,0 +1,182 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import gravityBaseConfig from '@gravity-ui/eslint-config';
+import gravityA11yConfig from '@gravity-ui/eslint-config/a11y';
+import gravityReactConfig from '@gravity-ui/eslint-config/react';
+import type { ESLint, Linter } from 'eslint';
+import {
+  loadPolicyFile,
+  NormalizedPolicy,
+  resolvePolicyPath,
+} from '../policy/index.js';
+import { ComplianceRegistry, loadRegistry } from '../registry/index.js';
+import type { ComplianceRuleSettings } from './context.js';
+import { noDirectGravityImportRule } from './rules/no-direct-gravity-import.js';
+import { noForbiddenIntrinsicElementsRule } from './rules/no-forbidden-intrinsic-elements.js';
+import { noForbiddenIntrinsicPropsRule } from './rules/no-forbidden-intrinsic-props.js';
+import { noHardcodedColorsEslintRule } from './rules/no-hardcoded-colors.js';
+import { noRawSuppressionsRule } from './rules/no-raw-suppressions.js';
+import { noRestyleRule } from './rules/no-restyle.js';
+import { noUnknownTokensEslintRule } from './rules/no-unknown-tokens.js';
+import { restrictedEntryPointsRule } from './rules/restricted-entry-points.js';
+import { validComponentPropsRule } from './rules/valid-component-props.js';
+
+export * from './context.js';
+
+export const eslintPlugin: ESLint.Plugin = {
+  meta: {
+    name: '@pixelinfinito/gravity-ui-compliance',
+    version: '0.1.0',
+  },
+  rules: {
+    'no-direct-gravity-import': noDirectGravityImportRule,
+    'restricted-entry-points': restrictedEntryPointsRule,
+    'no-forbidden-intrinsic-elements': noForbiddenIntrinsicElementsRule,
+    'no-forbidden-intrinsic-props': noForbiddenIntrinsicPropsRule,
+    'no-restyle': noRestyleRule,
+    'valid-component-props': validComponentPropsRule,
+    'no-hardcoded-colors': noHardcodedColorsEslintRule,
+    'no-unknown-tokens': noUnknownTokensEslintRule,
+    'no-raw-suppressions': noRawSuppressionsRule,
+  },
+};
+
+export interface CreateEslintConfigOptions {
+  policyPath?: string;
+  policy?: NormalizedPolicy;
+  registry?: ComplianceRegistry;
+  cwd?: string;
+  typeChecked?: boolean;
+  tsconfigPath?: string;
+  extendGravityConfig?: boolean;
+}
+
+function toJsTsGlobs(includeGlobs: string[]): string[] {
+  const out: string[] = [];
+  for (const glob of includeGlobs) {
+    if (/\.(css|scss|less|sass)\}?$/.test(glob) && !/\b(ts|tsx|js|jsx|mts|cts|mjs|cjs)\b/.test(glob)) {
+      continue;
+    }
+    out.push(glob);
+  }
+  return out.length > 0 ? out : ['**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}'];
+}
+
+function resolveReactVersion(cwd: string): string {
+  let cur = path.resolve(cwd);
+  for (let i = 0; i < 6; i++) {
+    const reactPkg = path.join(cur, 'node_modules', 'react', 'package.json');
+    if (fs.existsSync(reactPkg)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(reactPkg, 'utf8')) as { version?: string };
+        if (parsed.version) return parsed.version;
+      } catch {
+        // Fallback below
+      }
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return '19.0';
+}
+
+export function createEslintConfig(options: CreateEslintConfigOptions = {}): Linter.Config[] {
+  const cwd = path.resolve(options.cwd ?? process.cwd());
+  const policy =
+    options.policy ?? loadPolicyFile(resolvePolicyPath(cwd, options.policyPath)).policy;
+  const registry = options.registry ?? loadRegistry(cwd, policy).registry;
+
+  const settings: ComplianceRuleSettings = {
+    policy,
+    registry,
+    cwd,
+  };
+
+  const files = toJsTsGlobs(policy.sources.include);
+  const ignores = [...policy.sources.exclude];
+  if (policy.truecanvas?.enabled && policy.truecanvas.routeDir) {
+    ignores.push(`${policy.truecanvas.routeDir}/**`);
+  }
+
+  const baseConfigs: Linter.Config[] =
+    options.extendGravityConfig === false
+      ? []
+      : [
+          ...gravityBaseConfig,
+          ...gravityReactConfig,
+          ...gravityA11yConfig,
+        ];
+
+  const tsSafetyRules: Linter.RulesRecord = {
+    'react/react-in-jsx-scope': 'off',
+    '@typescript-eslint/ban-ts-comment': [
+      'error',
+      {
+        'ts-expect-error': true,
+        'ts-ignore': true,
+        'ts-nocheck': true,
+        'ts-check': false,
+      },
+    ],
+    '@typescript-eslint/no-explicit-any': 'error',
+  };
+
+  if (options.typeChecked) {
+    tsSafetyRules['@typescript-eslint/no-unsafe-assignment'] = 'error';
+    tsSafetyRules['@typescript-eslint/no-unsafe-argument'] = 'error';
+    tsSafetyRules['@typescript-eslint/no-unsafe-member-access'] = 'error';
+    tsSafetyRules['@typescript-eslint/no-unsafe-call'] = 'error';
+    tsSafetyRules['@typescript-eslint/no-unsafe-return'] = 'error';
+  }
+
+  const complianceConfig: Linter.Config = {
+    name: 'gravity-compliance/gate',
+    files,
+    ignores,
+    linterOptions: {
+      noInlineConfig: true,
+    },
+    plugins: {
+      'gravity-compliance': eslintPlugin,
+    },
+    settings: {
+      'gravity-compliance': settings,
+      react: {
+        version: resolveReactVersion(cwd),
+      },
+    },
+    ...(options.typeChecked
+      ? {
+          languageOptions: {
+            parserOptions: {
+              project: options.tsconfigPath ?? './tsconfig.json',
+              tsconfigRootDir: cwd,
+            },
+          },
+        }
+      : {}),
+    rules: {
+      ...tsSafetyRules,
+      'gravity-compliance/no-direct-gravity-import': 'error',
+      'gravity-compliance/restricted-entry-points': 'error',
+      'gravity-compliance/no-forbidden-intrinsic-elements': 'error',
+      'gravity-compliance/no-forbidden-intrinsic-props': 'error',
+      'gravity-compliance/no-restyle': policy.noRestyle.enabled ? 'error' : 'off',
+      'gravity-compliance/valid-component-props': 'error',
+      'gravity-compliance/no-hardcoded-colors':
+        policy.forbiddenColorLiterals.length > 0 ? 'error' : 'off',
+      'gravity-compliance/no-unknown-tokens': 'error',
+      'gravity-compliance/no-raw-suppressions': 'error',
+    },
+  };
+
+  const ignoresConfig: Linter.Config = {
+    name: 'gravity-compliance/ignores',
+    ignores,
+  };
+
+  return [ignoresConfig, ...baseConfigs, complianceConfig];
+}
+
+export default createEslintConfig;
