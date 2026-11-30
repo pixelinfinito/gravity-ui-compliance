@@ -125,6 +125,9 @@ export async function discoverCompanionCommands(): Promise<CompanionCommand[]> {
       for (const cmd of mod.companionCommands) {
         stageRegister(cmd);
       }
+    } else {
+      // Importable entry without a supported command interface: try the next candidate.
+      continue;
     }
 
     for (const cmd of staged) {

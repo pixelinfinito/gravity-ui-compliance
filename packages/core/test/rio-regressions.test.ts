@@ -281,12 +281,17 @@ export declare function NoDisabledBtn(props: OmittedHtmlProps): JSX.Element;
       const missingTs = runTypecheckGate(root, 'does-not-exist.json');
       expect(missingTs.some((v) => v.ruleId === 'tsc/config')).toBe(true);
 
+      fs.mkdirSync(path.join(root, 'tscheck'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'tscheck/ok.ts'), 'export const ok: number = 1;\n');
       fs.writeFileSync(
         path.join(root, 'tsconfig.json'),
-        JSON.stringify({ compilerOptions: { unknownCompilerOptionXYZ: true }, include: ['none/**/*.ts'] }),
+        JSON.stringify({
+          compilerOptions: { unknownCompilerOptionXYZ: true, noEmit: true },
+          include: ['tscheck/**/*.ts'],
+        }),
       );
       const badTs = runTypecheckGate(root);
-      expect(badTs.length).toBeGreaterThan(0);
+      expect(badTs.some((v) => v.message.includes('unknownCompilerOptionXYZ'))).toBe(true);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

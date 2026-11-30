@@ -67,25 +67,62 @@ function isStandardHtmlOrAriaProp(propName: string): boolean {
   return false;
 }
 
-function containsAnyCast(node: AnyNode | null | undefined): boolean {
-  if (!node || typeof node !== 'object') return false;
+/** Function bodies are not the prop value itself; casts inside callbacks are out of scope. */
+const CAST_SCAN_STOP_TYPES = new Set<string>([
+  'ArrowFunctionExpression', 'FunctionExpression', 'ClassExpression',
+]);
+
+/**
+ * Detects `as any` / `<any>` casts anywhere in a prop value expression (conditionals, logical
+ * operators, arrays, objects, calls, ...) by walking every child via the parser's visitor keys.
+ */
+function containsAnyCast(
+  node: AnyNode | null | undefined,
+  visitorKeys: Record<string, readonly string[] | undefined>,
+): boolean {
+  if (!node || typeof node !== 'object' || typeof node.type !== 'string') return false;
   if (
     (node.type === 'TSAsExpression' || node.type === 'TSTypeAssertion') &&
     node.typeAnnotation?.type === 'TSAnyKeyword'
   ) {
     return true;
   }
-  if (node.type === 'TSAsExpression' || node.type === 'TSTypeAssertion') {
-    return containsAnyCast(node.expression);
+  if (CAST_SCAN_STOP_TYPES.has(node.type)) return false;
+  const keys = visitorKeys[node.type] ?? [];
+  for (const key of keys) {
+    // Type positions cannot hold a value-level cast.
+    if (key === 'typeAnnotation' || key === 'typeArguments' || key === 'typeParameters') continue;
+    const child = node[key];
+    if (Array.isArray(child)) {
+      if (child.some((c) => containsAnyCast(c, visitorKeys))) return true;
+    } else if (containsAnyCast(child, visitorKeys)) {
+      return true;
+    }
   }
-  if (node.type === 'ParenthesizedExpression') {
-    return containsAnyCast(node.expression);
+  return false;
+}
+
+function unwrapExpression(node: AnyNode | null | undefined): AnyNode | null | undefined {
+  let cur = node;
+  while (
+    cur &&
+    (cur.type === 'ParenthesizedExpression' ||
+      cur.type === 'TSAsExpression' ||
+      cur.type === 'TSSatisfiesExpression' ||
+      cur.type === 'TSNonNullExpression' ||
+      cur.type === 'TSTypeAssertion')
+  ) {
+    cur = cur.expression;
   }
-  if (node.type === 'ObjectExpression') {
-    return (node.properties ?? []).some((p: AnyNode) =>
-      p.type === 'SpreadElement' ? containsAnyCast(p.argument) : containsAnyCast(p.value),
-    );
-  }
+  return cur;
+}
+
+/** `'button'`, `"a"` or a substitution-free template: an intrinsic render target. */
+function isIntrinsicTargetValue(node: AnyNode | null | undefined): boolean {
+  const n = unwrapExpression(node);
+  if (!n) return false;
+  if (n.type === 'Literal' && typeof n.value === 'string') return true;
+  if (n.type === 'TemplateLiteral' && (n.expressions ?? []).length === 0) return true;
   return false;
 }
 
@@ -147,6 +184,8 @@ export const validComponentPropsRule: Rule.RuleModule = {
       allowsHtmlProps: boolean;
       omittedHtmlProps: Set<string>;
       label: string;
+      /** True only for Gravity polymorphic contracts (directly or via transparent re-export). */
+      polymorphic: boolean;
     } | null {
       if (tracked.source === 'gravity') {
         const pkgMeta = registry.gravityPackages[tracked.pkg];
@@ -157,6 +196,7 @@ export const validComponentPropsRule: Rule.RuleModule = {
           allowsHtmlProps: poly.allowsHtmlProps,
           omittedHtmlProps: new Set(poly.omittedHtmlProps ?? []),
           label: `${tracked.pkg}#${tracked.importedName}`,
+          polymorphic: true,
         };
       }
 
@@ -172,6 +212,7 @@ export const validComponentPropsRule: Rule.RuleModule = {
           allowsHtmlProps: poly.allowsHtmlProps,
           omittedHtmlProps: new Set(poly.omittedHtmlProps ?? []),
           label: `${policy.designSystem.package}#${tracked.importedName} (re-export of ${dsComp.gravitySource.package}#${dsComp.gravitySource.importName})`,
+          polymorphic: true,
         };
       }
 
@@ -181,6 +222,7 @@ export const validComponentPropsRule: Rule.RuleModule = {
           allowsHtmlProps: dsComp.allowsHtmlProps,
           omittedHtmlProps: new Set(dsComp.omittedHtmlProps ?? []),
           label: `${policy.designSystem.package}#${tracked.importedName}`,
+          polymorphic: false,
         };
       }
 
@@ -214,6 +256,48 @@ export const validComponentPropsRule: Rule.RuleModule = {
       });
     }
 
+    const visitorKeys = (context.sourceCode ?? (context as any).getSourceCode()).visitorKeys as Record<
+      string,
+      readonly string[] | undefined
+    >;
+
+    /**
+     * Determines whether the element renders a custom (non-intrinsic) `component` target, using
+     * named attributes and statically known keys of inline spread objects in source order
+     * (last write wins). Opaque spreads cannot be analysed and leave the previous decision.
+     */
+    function rendersCustomTarget(attrs: AnyNode[]): boolean {
+      let custom = false;
+      for (const attr of attrs) {
+        if (
+          attr.type === 'JSXAttribute' &&
+          attr.name?.type === 'JSXIdentifier' &&
+          attr.name.name === 'component'
+        ) {
+          const v = attr.value;
+          if (!v) {
+            custom = false;
+          } else if (v.type === 'Literal') {
+            custom = false;
+          } else if (v.type === 'JSXExpressionContainer') {
+            custom = !isIntrinsicTargetValue(v.expression);
+          } else {
+            custom = false;
+          }
+        } else if (attr.type === 'JSXSpreadAttribute') {
+          const arg = unwrapExpression(attr.argument);
+          if (arg?.type !== 'ObjectExpression') continue;
+          for (const prop of arg.properties ?? []) {
+            if (prop.type !== 'Property') continue;
+            if (resolveObjectPropertyKey(context, prop) === 'component') {
+              custom = !isIntrinsicTargetValue(prop.value);
+            }
+          }
+        }
+      }
+      return custom;
+    }
+
     return {
       JSXOpeningElement(node: AnyNode) {
         const tracked = resolveTracked(node.name);
@@ -223,7 +307,7 @@ export const validComponentPropsRule: Rule.RuleModule = {
 
         // Check for `as any` escape casts on any attribute or spread of guarded components
         for (const attr of attrs) {
-          if (attr.type === 'JSXSpreadAttribute' && containsAnyCast(attr.argument)) {
+          if (attr.type === 'JSXSpreadAttribute' && containsAnyCast(attr.argument, visitorKeys)) {
             context.report({
               node: attr as any,
               message: `Type escape cast ("as any") on <${tracked.importedName}> spread props is forbidden. Pass strongly typed props instead.`,
@@ -231,7 +315,7 @@ export const validComponentPropsRule: Rule.RuleModule = {
           } else if (
             attr.type === 'JSXAttribute' &&
             attr.value?.type === 'JSXExpressionContainer' &&
-            containsAnyCast(attr.value.expression)
+            containsAnyCast(attr.value.expression, visitorKeys)
           ) {
             const propName = attr.name?.name ?? 'prop';
             context.report({
@@ -244,23 +328,23 @@ export const validComponentPropsRule: Rule.RuleModule = {
         const contract = resolvePropContract(tracked);
         if (!contract) return;
 
-        // If Gravity polymorphic component explicitly passes `component={CustomComp}`, skip excess-prop check for custom component props
-        const hasCustomPolymorphicComponent =
+        // A Gravity polymorphic component rendering a custom (non-intrinsic) `component` target
+        // forwards that target's props, which the extracted contract cannot describe. Intrinsic
+        // targets (`component="button"`) and ordinary wrappers that merely declare a `component`
+        // prop keep the full excess-prop check.
+        if (
+          contract.polymorphic &&
           contract.declaredProps.has('component') &&
-          attrs.some(
-            (a) =>
-              a.type === 'JSXAttribute' &&
-              a.name?.type === 'JSXIdentifier' &&
-              a.name.name === 'component',
-          );
-        if (hasCustomPolymorphicComponent) return;
+          rendersCustomTarget(attrs)
+        ) {
+          return;
+        }
 
         for (const attr of attrs) {
           if (attr.type === 'JSXAttribute' && attr.name?.type === 'JSXIdentifier') {
             checkPropName(attr, attr.name.name as string, tracked, contract);
           } else if (attr.type === 'JSXSpreadAttribute') {
-            let arg = attr.argument;
-            while (arg?.type === 'ParenthesizedExpression') arg = arg.expression;
+            const arg = unwrapExpression(attr.argument);
             if (arg?.type === 'ObjectExpression') {
               for (const prop of arg.properties ?? []) {
                 if (prop.type === 'Property') {
