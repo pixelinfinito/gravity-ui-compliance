@@ -395,21 +395,23 @@ function assertExistingRegularFileOrMissing(absPath: string, label: string): boo
   return true;
 }
 
-function unescapeGitignoreLine(raw: string): string {
-  return raw.replace(/\\([\\*?[\]#! ])/g, '$1');
+function normalizeGitignoreGlob(raw: string): string {
+  // Unescape Git-specific leading/trailing literals (#, !, space) while preserving
+  // glob wildcard escapes (\*, \?, \[, \], \\) so picomatch treats escaped wildcards literally.
+  return raw.replace(/\\([#! ])/g, '$1');
 }
 
 function negationMatchesDirectory(negationRule: string, canonicalRelDir: string): boolean {
-  const unescaped = unescapeGitignoreLine(negationRule.trim());
-  if (!unescaped) return false;
-  const anchored = unescaped.startsWith('/');
-  const cleaned = unescaped.replace(/^\/+/, '').replace(/\/+$/, '');
+  const trimmed = normalizeGitignoreGlob(negationRule.trim());
+  if (!trimmed) return false;
+  const anchored = trimmed.startsWith('/') || trimmed.slice(0, -1).includes('/');
+  const cleaned = trimmed.replace(/^\/+/, '').replace(/\/+$/, '');
   if (!cleaned) return false;
-  if (cleaned === canonicalRelDir) return true;
 
-  const targetPaths = [canonicalRelDir, `${canonicalRelDir}/__probe__`];
+  // Evaluate ONLY the directory itself (not a synthetic child), because Git cannot re-include
+  // children inside an excluded directory unless the directory itself is re-included.
   const matcher = picomatch(anchored ? cleaned : [cleaned, `**/${cleaned}`], { dot: true });
-  return targetPaths.some((p) => matcher(p));
+  return matcher(canonicalRelDir);
 }
 
 function isPatternActiveInGitignore(

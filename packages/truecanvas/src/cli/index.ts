@@ -307,6 +307,7 @@ Options:
   --framework <next|vite|auto>  Framework build layout (default: auto)
   --build-dir <dir>             Production build output directory (default: .next or dist)
   --route-dir <dir>             Generated Truecanvas routeDir (default: app/truecanvas or .truecanvas)
+  --base <prefix>               Deployment URL base prefix for Vite builds (default: /)
   --require-routedir            Fail if generated routeDir is not present on disk
   --cwd <dir>                   Working directory override
   --format <fmt>                Output format: human | json (default: human)
@@ -318,6 +319,7 @@ interface ParsedAuditArgs {
   framework: 'auto' | AuditFramework;
   buildDir?: string;
   routeDir?: string;
+  base?: string;
   requireRouteDir: boolean;
   parseError?: string;
 }
@@ -327,6 +329,7 @@ function parseAuditArgs(args: string[]): ParsedAuditArgs {
   let framework: 'auto' | AuditFramework = 'auto';
   let buildDir: string | undefined;
   let routeDir: string | undefined;
+  let base: string | undefined;
   let requireRouteDir = false;
   let parseError: string | undefined;
 
@@ -381,13 +384,28 @@ function parseAuditArgs(args: string[]): ParsedAuditArgs {
         break;
       }
       routeDir = val;
+    } else if (arg === '--base') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('-')) {
+        parseError = 'Missing value for "--base".';
+        break;
+      }
+      base = next;
+      i++;
+    } else if (arg.startsWith('--base=')) {
+      const val = arg.slice('--base='.length);
+      if (!val) {
+        parseError = 'Missing value for "--base=".';
+        break;
+      }
+      base = val;
     } else {
       parseError = `Unrecognized option for "audit-build": "${arg}". Run "gravity-ui-lint audit-build --help" for valid options.`;
       break;
     }
   }
 
-  return { help, framework, buildDir, routeDir, requireRouteDir, parseError };
+  return { help, framework, buildDir, routeDir, base, requireRouteDir, parseError };
 }
 
 function buildAuditCommandHint(parsed: ParsedAuditArgs, cwd: string): string {
@@ -400,6 +418,9 @@ function buildAuditCommandHint(parsed: ParsedAuditArgs, cwd: string): string {
   }
   if (parsed.routeDir) {
     parts.push('--route-dir', shellQuote(parsed.routeDir));
+  }
+  if (parsed.base) {
+    parts.push('--base', shellQuote(parsed.base));
   }
   if (parsed.requireRouteDir) {
     parts.push('--require-routedir');
@@ -434,6 +455,7 @@ export const auditBuildCommand: CompanionCommand = {
       framework: parsed.framework,
       buildDir: parsed.buildDir,
       routeDir: parsed.routeDir,
+      base: parsed.base,
       requireRouteDirOnDisk: parsed.requireRouteDir,
     });
 

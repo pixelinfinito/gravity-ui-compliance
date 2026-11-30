@@ -274,15 +274,15 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
         ),
       ).toBe(true);
 
-      // Restore valid manifest, then check missing local <script src> (including unquoted src),
-      // while ignoring data-src and commented-out scripts, and single finding on index.html
+      // Restore valid manifest, then check missing local <script src> (including unquoted src & stray '/'),
+      // while ignoring data-src, commented-out scripts, <textarea> bodies, and other tags' quoted attributes
       fs.writeFileSync(
         path.join(viteRoot, 'dist', '.vite', 'manifest.json'),
         JSON.stringify({ 'index.html': { file: 'assets/index-abc123.js', isEntry: true } }),
       );
       fs.writeFileSync(
         path.join(viteRoot, 'dist', 'index.html'),
-        `<!doctype html><html><body><!-- <script src="/assets/commented-out.js"></script> --><div ${OVERLAY_DOM_MARKER}="true"></div><script data-src="/assets/deferred-only.js" src=/assets/missing-unquoted.js></script></body></html>\n`,
+        `<!doctype html><html><body><!-- <script src="/assets/commented-out.js"></script> --><textarea><script src="/assets/textarea-example.js"></script></textarea><div title='<script src="/assets/attr-example.js"></script>' ${OVERLAY_DOM_MARKER}="true"></div><script / data-src="/assets/deferred-only.js" src=/assets/missing-unquoted.js></script></body></html>\n`,
       );
       const htmlRes = auditProductionBuild({
         cwd: viteRoot,
@@ -296,23 +296,46 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
         ),
       ).toBe(true);
       expect(htmlRes.findings.some((f) => f.pattern === '/assets/commented-out.js')).toBe(false);
+      expect(htmlRes.findings.some((f) => f.pattern === '/assets/textarea-example.js')).toBe(false);
+      expect(htmlRes.findings.some((f) => f.pattern === '/assets/attr-example.js')).toBe(false);
       expect(htmlRes.findings.some((f) => f.pattern === '/assets/deferred-only.js')).toBe(false);
       const overlayHtmlFindings = htmlRes.findings.filter(
         (f) => f.file === 'dist/index.html' && f.pattern === OVERLAY_DOM_MARKER,
       );
       expect(overlayHtmlFindings).toHaveLength(1);
 
-      // Non-root Vite base URL (e.g. base: '/docs/') maps /docs/assets/index-abc123.js -> dist/assets/index-abc123.js
+      // Dot segments in root-absolute URL (/assets/./index-abc123.js) normalize cleanly
+      fs.writeFileSync(
+        path.join(viteRoot, 'dist', 'index.html'),
+        '<!doctype html><html><body><script type="module" src="/assets/./index-abc123.js"></script></body></html>\n',
+      );
+      expect(
+        auditProductionBuild({ cwd: viteRoot, framework: 'vite', routeDir: '.truecanvas' }).ok,
+      ).toBe(true);
+
+      // Non-root Vite base URL: fails by default (no false pass on stale prefix), passes with explicit base
       fs.writeFileSync(
         path.join(viteRoot, 'dist', 'index.html'),
         '<!doctype html><html><body><script type="module" src="/docs/assets/index-abc123.js"></script></body></html>\n',
       );
-      const prefixedBaseRes = auditProductionBuild({
+      const unconfiguredBaseRes = auditProductionBuild({
         cwd: viteRoot,
         framework: 'vite',
         routeDir: '.truecanvas',
       });
-      expect(prefixedBaseRes.ok).toBe(true);
+      expect(unconfiguredBaseRes.ok).toBe(false);
+      expect(
+        unconfiguredBaseRes.findings.some(
+          (f) => f.category === 'missing-bundles' && f.pattern === '/docs/assets/index-abc123.js',
+        ),
+      ).toBe(true);
+      const explicitBaseRes = auditProductionBuild({
+        cwd: viteRoot,
+        framework: 'vite',
+        routeDir: '.truecanvas',
+        base: '/docs/',
+      });
+      expect(explicitBaseRes.ok).toBe(true);
 
       // 2. Framework auto-detection honors explicit buildDir (including legacy root manifest.json)
       const dualRoot = createCleanNextFixture();

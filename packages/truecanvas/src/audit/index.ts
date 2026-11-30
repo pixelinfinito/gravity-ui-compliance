@@ -235,21 +235,27 @@ function walkFilesSorted(dir: string): {
   files: string[];
   symlinks: string[];
   nonDirectoryRoots: string[];
+  unreadableRoots: Array<{ path: string; reason: string }>;
 } {
   let rootStat: fs.Stats;
   try {
     rootStat = fs.lstatSync(dir);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { files: [], symlinks: [], nonDirectoryRoots: [] };
+      return { files: [], symlinks: [], nonDirectoryRoots: [], unreadableRoots: [] };
     }
-    return { files: [], symlinks: [], nonDirectoryRoots: [dir] };
+    return {
+      files: [],
+      symlinks: [],
+      nonDirectoryRoots: [],
+      unreadableRoots: [{ path: dir, reason: err instanceof Error ? err.message : String(err) }],
+    };
   }
   if (rootStat.isSymbolicLink()) {
-    return { files: [], symlinks: [dir], nonDirectoryRoots: [] };
+    return { files: [], symlinks: [dir], nonDirectoryRoots: [], unreadableRoots: [] };
   }
   if (!rootStat.isDirectory()) {
-    return { files: [], symlinks: [], nonDirectoryRoots: [dir] };
+    return { files: [], symlinks: [], nonDirectoryRoots: [dir], unreadableRoots: [] };
   }
 
   const files: string[] = [];
@@ -268,7 +274,12 @@ function walkFilesSorted(dir: string): {
     }
   };
   walk(dir);
-  return { files: files.sort(), symlinks: symlinks.sort(), nonDirectoryRoots: [] };
+  return {
+    files: files.sort(),
+    symlinks: symlinks.sort(),
+    nonDirectoryRoots: [],
+    unreadableRoots: [],
+  };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -300,9 +311,22 @@ function collectJsonStrings(value: unknown, out: string[]): void {
   }
 }
 
+const HTML_RAW_TEXT_TAGS = new Set([
+  'script',
+  'style',
+  'textarea',
+  'title',
+  'xmp',
+  'iframe',
+  'noembed',
+  'noframes',
+  'plaintext',
+]);
+
 /**
- * Lightweight HTML scanner that extracts exact `src` attributes (double-quoted, single-quoted, or unquoted)
- * from active `<script>` elements while ignoring HTML comments, inline script bodies, and `data-src` attributes.
+ * Strictly-advancing HTML tokenizer that extracts exact `src` attributes (double-quoted, single-quoted,
+ * or unquoted) from actual `<script>` elements while properly consuming other elements' quoted attributes,
+ * HTML comments, and raw-text/RCDATA element bodies (`<textarea>`, `<title>`, `<style>`, `<script>`, etc.).
  */
 function extractLocalScriptSourcesFromHtml(html: string): string[] {
   const refs: string[] = [];
@@ -313,36 +337,66 @@ function extractLocalScriptSourcesFromHtml(html: string): string[] {
     const lt = html.indexOf('<', i);
     if (lt === -1) break;
 
-    // Skip HTML comments <!-- ... -->
+    // 1. HTML comments: <!-- ... -->
     if (html.startsWith('<!--', lt)) {
       const endComment = html.indexOf('-->', lt + 4);
       i = endComment === -1 ? len : endComment + 3;
       continue;
     }
 
-    // Match opening <script ...> tag (must be followed by whitespace, '/', or '>')
-    const tagMatch = /^<script(?=[\s/>])/i.exec(html.slice(lt));
-    if (!tagMatch) {
+    // 2. Declarations / DOCTYPE / CDATA / processing instructions (<!...> or <?...>)
+    const nextChar = html[lt + 1];
+    if (nextChar === '!' || nextChar === '?') {
+      const gt = html.indexOf('>', lt + 2);
+      i = gt === -1 ? len : gt + 1;
+      continue;
+    }
+
+    // 3. Closing tags: </...>
+    if (nextChar === '/') {
+      const gt = html.indexOf('>', lt + 2);
+      i = gt === -1 ? len : gt + 1;
+      continue;
+    }
+
+    // 4. Opening tags: <tagName ...>
+    const openMatch = /^<([a-zA-Z][^\s/>]*)/.exec(html.slice(lt));
+    if (!openMatch) {
       i = lt + 1;
       continue;
     }
 
-    // Parse attributes until the unquoted closing '>'
-    let pos = lt + tagMatch[0].length;
+    const tagName = openMatch[1]!.toLowerCase();
+    let pos = lt + openMatch[0].length;
     let scriptSrc: string | null = null;
+    let selfClosing = false;
+
+    // Parse every attribute on this element so quoted '>' or '<script>' inside other tags are consumed
     while (pos < len) {
       while (pos < len && /\s/.test(html[pos]!)) pos += 1;
       if (pos >= len) break;
-      if (html[pos] === '>') {
+      const ch = html[pos]!;
+      if (ch === '>') {
         pos += 1;
         break;
       }
-      if (html[pos] === '/' && html[pos + 1] === '>') {
-        pos += 2;
-        break;
+      if (ch === '/') {
+        if (html[pos + 1] === '>') {
+          selfClosing = true;
+          pos += 2;
+          break;
+        }
+        // Stray '/' inside tag: consume and continue (guarantees forward progress)
+        pos += 1;
+        continue;
+      }
+      if (ch === '=') {
+        // Stray '=' without attribute name: consume and continue
+        pos += 1;
+        continue;
       }
 
-      // Read attribute name
+      // Read attribute name (guaranteed >= 1 char)
       const nameStart = pos;
       while (pos < len && !/[\s=/>]/.test(html[pos]!)) pos += 1;
       const attrName = html.slice(nameStart, pos).toLowerCase();
@@ -371,12 +425,12 @@ function extractLocalScriptSourcesFromHtml(html: string): string[] {
         }
       }
 
-      if (attrName === 'src' && attrValue !== null && scriptSrc === null) {
+      if (tagName === 'script' && attrName === 'src' && attrValue !== null && scriptSrc === null) {
         scriptSrc = attrValue;
       }
     }
 
-    if (scriptSrc !== null) {
+    if (tagName === 'script' && scriptSrc !== null) {
       const trimmed = scriptSrc.trim();
       if (trimmed && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(trimmed)) {
         const withoutQuery = trimmed.split(/[?#]/)[0] ?? '';
@@ -384,61 +438,64 @@ function extractLocalScriptSourcesFromHtml(html: string): string[] {
       }
     }
 
-    // Advance past </script> so script body strings aren't scanned as HTML tags
-    const closeMatch = /<\/script\s*>/i.exec(html.slice(pos));
-    i = closeMatch ? pos + closeMatch.index + closeMatch[0].length : len;
+    i = pos;
+
+    // Skip body of raw-text / RCDATA elements so literal markup inside <textarea>, <script>, <style>, etc. is ignored
+    if (HTML_RAW_TEXT_TAGS.has(tagName) && (!selfClosing || tagName === 'script')) {
+      if (tagName === 'plaintext') {
+        i = len;
+      } else {
+        const closeRe = new RegExp(`</${tagName}(?=[\\s>/])[^>]*>`, 'i');
+        const closeMatch = closeRe.exec(html.slice(i));
+        i = closeMatch ? i + closeMatch.index + closeMatch[0].length : len;
+      }
+    }
   }
 
   return refs;
 }
 
-function normalizeBasePrefix(base: string): string {
-  const stripped = base.trim().replace(/^\/+/, '').replace(/\/+$/, '');
-  return stripped ? `${stripped}/` : '';
+function normalizeBasePrefix(base?: string): string {
+  if (!base) return '';
+  const normalized = path.posix.normalize(`/${base.trim()}`).replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    return '';
+  }
+  return `${normalized}/`;
 }
 
-function resolveViteBasePrefix(
-  rootAbsRefs: string[],
+function resolveViteScriptRef(
+  localRef: string,
+  basePrefix: string,
   emittedRelFiles: Set<string>,
-  explicitBase?: string,
-): string {
-  if (explicitBase !== undefined) {
-    return normalizeBasePrefix(explicitBase);
-  }
-  if (rootAbsRefs.length === 0) return '';
-
-  // Candidate prefixes: root ("") plus any leading directory prefix of a root-absolute ref
-  // that maps that ref to an actual emitted file in dist/.
-  const candidates = new Set<string>(['']);
-  for (const ref of rootAbsRefs) {
-    const cleaned = ref.replace(/^\/+/, '');
-    const parts = cleaned.split('/').filter(Boolean);
-    for (let k = 1; k < parts.length; k += 1) {
-      const prefix = `${parts.slice(0, k).join('/')}/`;
-      const remainder = parts.slice(k).join('/');
-      if (emittedRelFiles.has(remainder)) {
-        candidates.add(prefix);
-      }
+): boolean {
+  if (localRef.startsWith('/')) {
+    // Normalize URL pathname so dot segments like /assets/./app.js match assets/app.js
+    const normalizedPathname = path.posix.normalize(localRef);
+    if (!normalizedPathname.startsWith('/')) return false;
+    const cleaned = normalizedPathname.replace(/^\/+/, '');
+    if (!cleaned || cleaned === '.' || cleaned === '..' || cleaned.startsWith('../')) {
+      return false;
     }
+    if (basePrefix) {
+      if (!cleaned.startsWith(basePrefix)) return false;
+      return emittedRelFiles.has(cleaned.slice(basePrefix.length));
+    }
+    return emittedRelFiles.has(cleaned);
   }
 
-  let bestPrefix = '';
-  let bestMatches = -1;
-  for (const prefix of candidates) {
-    let matches = 0;
-    for (const ref of rootAbsRefs) {
-      const cleaned = ref.replace(/^\/+/, '');
-      const rel = prefix && cleaned.startsWith(prefix) ? cleaned.slice(prefix.length) : cleaned;
-      if ((!prefix || cleaned.startsWith(prefix)) && emittedRelFiles.has(rel)) {
-        matches += 1;
-      }
-    }
-    if (matches > bestMatches) {
-      bestMatches = matches;
-      bestPrefix = prefix;
-    }
+  // Relative script ref (resolved relative to dist/index.html)
+  const normalizedRel = path.posix.normalize(localRef);
+  if (
+    !normalizedRel ||
+    normalizedRel === '.' ||
+    normalizedRel === '..' ||
+    normalizedRel.startsWith('../') ||
+    path.posix.isAbsolute(normalizedRel)
+  ) {
+    return false;
   }
-  return bestPrefix;
+  return emittedRelFiles.has(normalizedRel);
 }
 
 function sortAndDedupeFindings(
@@ -558,6 +615,7 @@ export function auditProductionBuild(
   let bundleFiles: string[] = [];
   const symlinks: string[] = [];
   const nonDirectoryRoots: string[] = [];
+  const unreadableRoots: Array<{ path: string; reason: string }> = [];
   const inspectedManifestSet = new Set<string>();
 
   if (framework === 'next') {
@@ -608,6 +666,7 @@ export function auditProductionBuild(
       bundleFiles.push(...walked.files);
       symlinks.push(...walked.symlinks);
       nonDirectoryRoots.push(...walked.nonDirectoryRoots);
+      unreadableRoots.push(...walked.unreadableRoots);
     }
     bundleFiles = bundleFiles.filter((f) => !inspectedManifestSet.has(path.resolve(f)));
 
@@ -626,6 +685,7 @@ export function auditProductionBuild(
     bundleFiles = walked.files;
     symlinks.push(...walked.symlinks);
     nonDirectoryRoots.push(...walked.nonDirectoryRoots);
+    unreadableRoots.push(...walked.unreadableRoots);
     const emittedFileSet = new Set(bundleFiles.map((f) => path.resolve(f)));
     const emittedRelFiles = new Set(
       bundleFiles.map((f) => path.relative(absBuildDir, f).replace(/\\/g, '/')),
@@ -640,29 +700,14 @@ export function auditProductionBuild(
       // (Content itself is scanned once in the bundle loop below to avoid duplicate findings.)
       const htmlContent = fs.readFileSync(absIndexHtml, 'utf8');
       const localRefs = extractLocalScriptSourcesFromHtml(htmlContent);
-      const rootAbsRefs = localRefs.filter((r) => r.startsWith('/'));
-      const basePrefix = resolveViteBasePrefix(rootAbsRefs, emittedRelFiles, options.base);
+      const basePrefix = normalizeBasePrefix(options.base);
       for (const localRef of localRefs) {
-        let resolvedOk = false;
-        if (localRef.startsWith('/')) {
-          const cleaned = localRef.replace(/^\/+/, '');
-          if (basePrefix) {
-            if (cleaned.startsWith(basePrefix)) {
-              resolvedOk = emittedRelFiles.has(cleaned.slice(basePrefix.length));
-            }
-          } else {
-            resolvedOk = emittedRelFiles.has(cleaned);
-          }
-        } else {
-          const absRef = path.resolve(absBuildDir, localRef);
-          resolvedOk = emittedFileSet.has(absRef);
-        }
-        if (!resolvedOk) {
+        if (!resolveViteScriptRef(localRef, basePrefix, emittedRelFiles)) {
           findings.push({
             category: 'missing-bundles',
             file: relFromCwd,
             pattern: localRef,
-            message: `Vite entry "${relFromCwd}" references local script "${localRef}", which was not found in "${buildDirRel}".`,
+            message: `Vite entry "${relFromCwd}" references local script "${localRef}", which was not found in "${buildDirRel}"${basePrefix ? ` under base "/${basePrefix}"` : ''}.`,
           });
         }
       }
@@ -757,6 +802,16 @@ export function auditProductionBuild(
       file: relFromCwd,
       pattern: 'non-directory-root',
       message: `Expected directory at "${relFromCwd}" in production build output, but found a non-directory entry.`,
+    });
+  }
+
+  for (const unreadable of unreadableRoots) {
+    const relFromCwd = path.relative(absCwd, unreadable.path).replace(/\\/g, '/');
+    findings.push({
+      category: 'emitted-path',
+      file: relFromCwd,
+      pattern: 'unreadable-root',
+      message: `Failed to inspect production build directory "${relFromCwd}": ${unreadable.reason}.`,
     });
   }
 
@@ -940,7 +995,7 @@ function getStashEntryPaths(absCwd: string, canonicalRel: string): StashEntryPat
 
 function getLegacyStashEntryPaths(absCwd: string, canonicalRel: string): StashEntryPaths | null {
   const encoded = Buffer.from(canonicalRel, 'utf8').toString('base64url');
-  if (!encoded || encoded.length > 200) return null;
+  if (!encoded) return null;
   const stashRoot = path.join(absCwd, STASH_CONTAINER_DIR);
   const entryDir = path.join(stashRoot, encoded);
   return {
@@ -949,6 +1004,19 @@ function getLegacyStashEntryPaths(absCwd: string, canonicalRel: string): StashEn
     dataDir: path.join(entryDir, 'route'),
     metaFile: path.join(entryDir, 'meta.json'),
   };
+}
+
+function safePathExists(targetPath: string): boolean {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENAMETOOLONG' || code === 'ENOTDIR') {
+      return false;
+    }
+    throw err;
+  }
 }
 
 function tryCleanupEmptyDir(dir: string): void {
@@ -1018,7 +1086,7 @@ export function withTruecanvasIsolation<T extends Record<string, unknown>>(
   };
 
   const recoverOrphanedStash = (paths: StashEntryPaths): boolean => {
-    if (!fs.existsSync(paths.dataDir) || fs.existsSync(absRouteDir)) return false;
+    if (!safePathExists(paths.dataDir) || fs.existsSync(absRouteDir)) return false;
     assertStashPathsSafe(paths);
     const meta = readStashMeta(paths.metaFile);
     if (!meta || meta.canonicalRel !== canonicalRel || isProcessAlive(meta.pid)) {
@@ -1037,14 +1105,15 @@ export function withTruecanvasIsolation<T extends Record<string, unknown>>(
 
   return (phase: string): T => {
     assertStashPathsSafe(primaryPaths);
-    if (legacyPaths && fs.existsSync(legacyPaths.entryDir)) {
+    const legacyEntryExists = legacyPaths ? safePathExists(legacyPaths.entryDir) : false;
+    if (legacyPaths && legacyEntryExists) {
       assertStashPathsSafe(legacyPaths);
     }
 
     // Recover orphaned stash (including legacy base64url stash entries) when verified to belong
     // to this canonicalRel and owning PID is dead
     if (phase !== 'phase-production-build' && !fs.existsSync(absRouteDir)) {
-      if (!recoverOrphanedStash(primaryPaths) && legacyPaths) {
+      if (!recoverOrphanedStash(primaryPaths) && legacyPaths && legacyEntryExists) {
         recoverOrphanedStash(legacyPaths);
       }
     }
@@ -1053,7 +1122,8 @@ export function withTruecanvasIsolation<T extends Record<string, unknown>>(
       assertContainedRouteDir(absCwd, canonicalRel);
 
       // Reject overlapping production builds (across primary or legacy stash entries) before shortcutting
-      const candidateEntries = legacyPaths ? [primaryPaths, legacyPaths] : [primaryPaths];
+      const candidateEntries =
+        legacyPaths && legacyEntryExists ? [primaryPaths, legacyPaths] : [primaryPaths];
       for (const candidate of candidateEntries) {
         const existingMeta = readStashMeta(candidate.metaFile);
         if (
@@ -1069,7 +1139,7 @@ export function withTruecanvasIsolation<T extends Record<string, unknown>>(
       }
 
       // Report stranded legacy stash if it still holds the route directory
-      if (legacyPaths && fs.existsSync(legacyPaths.dataDir)) {
+      if (legacyPaths && legacyEntryExists && safePathExists(legacyPaths.dataDir)) {
         throw new Error(
           `withTruecanvasIsolation found an unrecovered legacy stash at "${legacyPaths.entryDir}" for "${canonicalRel}". Start the dev server once or move "${legacyPaths.dataDir}" back to "${canonicalRel}" before building.`,
         );

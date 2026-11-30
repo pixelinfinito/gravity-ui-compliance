@@ -57,11 +57,99 @@ check('Track A: registry-gravity-v8.json schema, fallback kits, subpaths & icon 
   assert.equal(d.cacheVerification.deterministicAcrossRuns, true);
 });
 
+function parseSemverTuple(v) {
+  const m = String(v).trim().match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
+  return m ? [Number(m[1]), Number(m[2] ?? 0), Number(m[3] ?? 0)] : null;
+}
+
+function cmpTuple(a, b) {
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+function semverSatisfies(versionStr, rangeStr) {
+  if (!rangeStr) return true;
+  const ver = parseSemverTuple(versionStr);
+  if (!ver) return false;
+  return String(rangeStr)
+    .split('||')
+    .some((branch) => {
+      const cleaned = branch.trim();
+      if (!cleaned) return false;
+      if (cleaned.includes(' - ')) {
+        const [lo, hi] = cleaned.split(' - ').map((s) => parseSemverTuple(s));
+        return Boolean(lo && hi && cmpTuple(ver, lo) >= 0 && cmpTuple(ver, hi) <= 0);
+      }
+      const tokens = cleaned
+        .replace(/([<>]=?|~|\^)\s+/g, '$1')
+        .split(/\s+/)
+        .filter(Boolean);
+      return tokens.every((tok) => {
+        if (tok === '*' || tok === 'x') return true;
+        if (tok.startsWith('>=')) return cmpTuple(ver, parseSemverTuple(tok.slice(2))) >= 0;
+        if (tok.startsWith('<=')) return cmpTuple(ver, parseSemverTuple(tok.slice(2))) <= 0;
+        if (tok.startsWith('>')) return cmpTuple(ver, parseSemverTuple(tok.slice(1))) > 0;
+        if (tok.startsWith('<')) return cmpTuple(ver, parseSemverTuple(tok.slice(1))) < 0;
+        if (tok.startsWith('^')) {
+          const base = parseSemverTuple(tok.slice(1));
+          if (!base) return false;
+          const upper =
+            base[0] > 0
+              ? [base[0] + 1, 0, 0]
+              : base[1] > 0
+                ? [0, base[1] + 1, 0]
+                : [0, 0, base[2] + 1];
+          return cmpTuple(ver, base) >= 0 && cmpTuple(ver, upper) < 0;
+        }
+        if (tok.startsWith('~')) {
+          const base = parseSemverTuple(tok.slice(1));
+          if (!base) return false;
+          return cmpTuple(ver, base) >= 0 && cmpTuple(ver, [base[0], base[1] + 1, 0]) < 0;
+        }
+        const exact = parseSemverTuple(tok);
+        return Boolean(exact && cmpTuple(ver, exact) === 0);
+      });
+    });
+}
+
 check('Track A: peer-compatibility-23-kits.json flags v7-only and React 18-capped kits', () => {
   const d = readJson('spikes/phase-0/outputs/peer-compatibility-23-kits.json');
   assert.equal(d.schemaVersion, '1.0.0');
   assert.equal(d.summary.totalKits, 23);
   assert.equal(d.kits.length, 23);
+
+  const targetUikit = d.summary.targetUikit;
+  const targetReact = d.summary.targetReact;
+  assert.ok(parseSemverTuple(targetUikit), `Invalid targetUikit: ${targetUikit}`);
+  assert.ok(parseSemverTuple(targetReact), `Invalid targetReact: ${targetReact}`);
+
+  // Independently verify each kit's compatibility flags against its recorded peer ranges
+  for (const k of d.kits) {
+    assert.ok(parseSemverTuple(k.latestVersion), `Invalid latestVersion for ${k.name}`);
+    const expectedUikitV8 =
+      k.name === '@gravity-ui/uikit'
+        ? parseSemverTuple(k.latestVersion)?.[0] === 8
+        : semverSatisfies(targetUikit, k.uikitPeer);
+    const expectedReact19 = semverSatisfies(targetReact, k.reactPeer);
+    assert.equal(
+      k.uikitV8Compatible,
+      expectedUikitV8,
+      `${k.name}: uikitV8Compatible mismatch for peer "${k.uikitPeer}"`,
+    );
+    assert.equal(
+      k.react19Compatible,
+      expectedReact19,
+      `${k.name}: react19Compatible mismatch for peer "${k.reactPeer}"`,
+    );
+    assert.equal(
+      k.truecanvasEligible,
+      expectedUikitV8 && expectedReact19,
+      `${k.name}: truecanvasEligible mismatch`,
+    );
+  }
+
   const expectedV7Only = d.kits
     .filter((k) => !k.uikitV8Compatible)
     .map((k) => k.name)

@@ -731,6 +731,23 @@ export async function startComplianceWatcher(
 
   const close = (): Promise<void> => closeWithReason({ reason: 'manual' });
 
+  const publishResult = (
+    result: WatchFileResult,
+    opts: { publish?: boolean } = {},
+  ): void => {
+    try {
+      stdout.write(formatWatchResult(result, format));
+      if (opts.publish !== false) {
+        broadcastSnapshot();
+      }
+      options.onResult?.(cloneWatchFileResult(result));
+    } catch (pubErr) {
+      stderr.write(
+        `[watch] error publishing result for ${result.file}: ${pubErr instanceof Error ? pubErr.message : String(pubErr)}\n`,
+      );
+    }
+  };
+
   const checkAndReport = async (
     filePath: string,
     codeOverride?: string,
@@ -751,20 +768,7 @@ export async function startComplianceWatcher(
     }
     activeTokens.delete(rel);
     latestFiles[result.file] = cloneWatchFileResult(result);
-
-    // Handle publication failures separately from lint failures so a valid lint result
-    // is neither overwritten nor silently dropped as a superseded check.
-    try {
-      stdout.write(formatWatchResult(result, format));
-      if (opts.publish !== false) {
-        broadcastSnapshot();
-      }
-      options.onResult?.(cloneWatchFileResult(result));
-    } catch (pubErr) {
-      stderr.write(
-        `[watch] error publishing result for ${rel}: ${pubErr instanceof Error ? pubErr.message : String(pubErr)}\n`,
-      );
-    }
+    publishResult(result, opts);
 
     return cloneWatchFileResult(result);
   };
@@ -818,9 +822,7 @@ export async function startComplianceWatcher(
           ],
         };
         latestFiles[rel] = errResult;
-        stdout.write(formatWatchResult(errResult, format));
-        broadcastSnapshot();
-        options.onResult?.(cloneWatchFileResult(errResult));
+        publishResult(errResult);
       });
     }, debounceMs);
     timers.set(absFile, timer);
