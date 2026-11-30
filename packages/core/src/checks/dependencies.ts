@@ -116,6 +116,18 @@ function findInstalledGravityPackages(
   const scanErrors: ComplianceViolation[] = [];
   const visitedNmReal = new Set<string>();
 
+  function scanError(target: string, prefix: string, err: unknown): ComplianceViolation {
+    return {
+      ruleId: 'gravity-compliance/install-scan-error',
+      file: path.relative(workspaceRoot, target).replace(/\\/g, '/') || '.',
+      line: 1,
+      column: 1,
+      message: `${prefix}: ${(err as Error)?.message ?? String(err)}`,
+      severity: 'error',
+      replacement: null,
+    };
+  }
+
   function scanNodeModules(nmDir: string): void {
     if (!fs.existsSync(nmDir)) return;
     let realPath: string;
@@ -155,9 +167,32 @@ function findInstalledGravityPackages(
     }
 
     for (const ent of topEntries) {
-      if (ent.name === '.bin' || ent.name === '.cache' || ent.name === '.pnpm') continue;
+      if (ent.name === '.bin' || ent.name === '.cache') continue;
       if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
       const full = path.join(nmDir, ent.name);
+
+      if (ent.name === '.pnpm') {
+        // pnpm's isolated virtual store: each `<id>/node_modules` holds a package together with
+        // its own dependencies as siblings, including transitive Gravity copies that are never
+        // linked at the workspace root.
+        let storeEntries: fs.Dirent[];
+        try {
+          storeEntries = fs
+            .readdirSync(full, { withFileTypes: true })
+            .sort((a, b) => a.name.localeCompare(b.name));
+        } catch (err) {
+          scanErrors.push(scanError(full, `Failed to enumerate pnpm virtual store "${full}"`, err));
+          continue;
+        }
+        for (const storeEnt of storeEntries) {
+          if (!storeEnt.isDirectory() && !storeEnt.isSymbolicLink()) continue;
+          const storeDir = path.join(full, storeEnt.name);
+          // `.pnpm/node_modules` is pnpm's hoisted store directory and is itself a node_modules.
+          const storeNm = storeEnt.name === 'node_modules' ? storeDir : path.join(storeDir, 'node_modules');
+          if (fs.existsSync(storeNm)) scanNodeModules(storeNm);
+        }
+        continue;
+      }
 
       if (ent.name.startsWith('@')) {
         // Scoped package directory (`@gravity-ui` or any other scope that may nest `node_modules`)
@@ -167,17 +202,11 @@ function findInstalledGravityPackages(
             .readdirSync(full, { withFileTypes: true })
             .sort((a, b) => a.name.localeCompare(b.name));
         } catch (err) {
-          if (ent.name === '@gravity-ui') {
-            scanErrors.push({
-              ruleId: 'gravity-compliance/install-scan-error',
-              file: path.relative(workspaceRoot, full).replace(/\\/g, '/'),
-              line: 1,
-              column: 1,
-              message: `Failed to enumerate installed Gravity scope "${full}": ${(err as Error).message}`,
-              severity: 'error',
-              replacement: null,
-            });
-          }
+          // Any scope may contain packages with nested Gravity installs, so an unreadable scope
+          // means the scan is incomplete.
+          const label =
+            ent.name === '@gravity-ui' ? 'installed Gravity scope' : `installed package scope`;
+          scanErrors.push(scanError(full, `Failed to enumerate ${label} "${full}"`, err));
           continue;
         }
         for (const sub of scopedEntries) {
@@ -216,12 +245,12 @@ function findInstalledGravityPackages(
     for (const ent of entries) {
       if (ent.name === '.git') continue;
       const full = path.join(dir, ent.name);
-      if (ent.isDirectory()) {
-        if (ent.name === 'node_modules') {
-          scanNodeModules(full);
-        } else {
-          walkForNodeModules(full);
-        }
+      if (ent.name === 'node_modules' && (ent.isDirectory() || ent.isSymbolicLink())) {
+        // A linked `node_modules` (e.g. to a shared install) is scanned too; scanNodeModules
+        // dedupes by realpath, so link cycles are safe.
+        scanNodeModules(full);
+      } else if (ent.isDirectory()) {
+        walkForNodeModules(full);
       }
     }
   };

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PolicyValidationError, validatePolicy } from '../src/policy/index.js';
 import { extractPackageCssMetadata, walkFilesSorted } from '../src/registry/css-extractor.js';
 import { computeDesignSystemHash, computeInstalledStateHash } from '../src/registry/index.js';
@@ -35,9 +35,25 @@ function issueCodes(input: Record<string, unknown>): string[] {
   }
 }
 
+const createdTmpDirs: string[] = [];
+
 function tmpDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'gc-r2b-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-r2b-'));
+  createdTmpDirs.push(dir);
+  return dir;
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const dir of createdTmpDirs.splice(0)) {
+    try {
+      fs.chmodSync(dir, 0o755);
+    } catch {
+      // ignore
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 function write(file: string, content: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -56,14 +72,14 @@ describe('rio round 2b: policy canvas coverage', () => {
   });
 
   it('10d23e19: bounds brace expansion instead of materialising the Cartesian product', () => {
-    const exploding = `${'{a,b}/'.repeat(24)}**/*.tsx`;
-    const start = Date.now();
+    // 8 binary groups = 256 alternatives, over the 64-result budget but cheap to materialise
+    // even if the budget regressed, so a regression fails the assertions rather than the worker.
+    const exploding = `${'{a,b}/'.repeat(8)}**/*.tsx`;
     const codes = issueCodes(
       policyInput({
         sources: { include: ['canvas/**/*.canvas.tsx', exploding], exclude: [exploding] },
       }),
     );
-    expect(Date.now() - start).toBeLessThan(2000);
     // Unprovable exclude fails closed; the plain include still covers the canvas glob
     expect(codes).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
     expect(codes).not.toContain('TRUECANVAS_UNCOVERED_CANVAS_GLOB');
@@ -102,28 +118,15 @@ describe('rio round 2b: css extractor', () => {
     const dir = tmpDir();
     write(path.join(dir, 'a', 'one.css'), '');
     write(path.join(dir, 'a', 'two.css'), '');
-    fs.mkdirSync(path.join(dir, 'b'));
-    const unreadable = path.join(dir, 'b');
-    fs.chmodSync(unreadable, 0o000);
-    try {
-      const canTestPermissions = (() => {
-        try {
-          fs.readdirSync(unreadable);
-          return false;
-        } catch {
-          return true;
-        }
-      })();
-      const files = walkFilesSorted(dir, (f) => f.endsWith('.css'), { maxFiles: 2 });
-      expect(files).toHaveLength(2);
-      if (canTestPermissions) {
-        expect(() =>
-          walkFilesSorted(dir, (f) => f.endsWith('.css'), { maxFiles: 3, throwOnLimit: true }),
-        ).toThrow(/Failed to enumerate/);
-      }
-    } finally {
-      fs.chmodSync(unreadable, 0o755);
-    }
+    write(path.join(dir, 'b', 'three.css'), '');
+    const laterSibling = path.join(dir, 'b');
+    // Independent of host permissions (e.g. running as root): observe enumeration directly.
+    const readdirSpy = vi.spyOn(fs, 'readdirSync');
+    const files = walkFilesSorted(dir, (f) => f.endsWith('.css'), { maxFiles: 2 });
+    expect(files).toHaveLength(2);
+    const enumerated = readdirSpy.mock.calls.map((call) => path.resolve(String(call[0])));
+    expect(enumerated).toContain(path.resolve(dir, 'a'));
+    expect(enumerated).not.toContain(path.resolve(laterSibling));
   });
 });
 

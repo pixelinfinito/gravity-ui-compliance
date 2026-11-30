@@ -11,6 +11,31 @@ export interface WalkOptions {
   throwOnLimit?: boolean;
 }
 
+/** Returns the index just past the `}` closing an SCSS `#{` interpolation starting at `start`. */
+function skipScssInterpolation(input: string, start: number): number {
+  let depth = 1;
+  let i = start;
+  while (i < input.length && depth > 0) {
+    const c = input[i]!;
+    if (c === '\\') {
+      i += 2;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      i++;
+      while (i < input.length && input[i] !== c) {
+        i += input[i] === '\\' ? 2 : 1;
+      }
+      i++;
+      continue;
+    }
+    if (c === '{') depth++;
+    else if (c === '}') depth--;
+    i++;
+  }
+  return i;
+}
+
 export function walkFilesSorted(
   dir: string,
   predicate: (fullPath: string, name: string) => boolean,
@@ -123,11 +148,25 @@ function stripCssCommentsAndStrings(input: string, isScss: boolean): string {
       let j = i + 4;
       while (j < n && /\s/.test(input[j]!)) j++;
       if (j < n && input[j] !== '"' && input[j] !== "'") {
-        // Consume unquoted CSS url(...) token so `//` in `url(https://...)` is not treated as an SCSS comment
-        while (j < n && input[j] !== ')') {
-          if (input[j] === '\\') {
+        // Consume unquoted CSS url(...) token so `//` in `url(https://...)` is not treated as an SCSS
+        // comment. SCSS interpolation (`#{...}`, which may contain strings and parentheses) and
+        // nested parentheses are skipped as units so their `)` does not end the URL early.
+        let parenDepth = 0;
+        while (j < n) {
+          const c = input[j]!;
+          if (c === '\\') {
             j += 2;
             continue;
+          }
+          if (isScss && c === '#' && input[j + 1] === '{') {
+            j = skipScssInterpolation(input, j + 2);
+            continue;
+          }
+          if (c === '(') {
+            parenDepth++;
+          } else if (c === ')') {
+            if (parenDepth === 0) break;
+            parenDepth--;
           }
           j++;
         }

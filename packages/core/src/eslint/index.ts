@@ -52,7 +52,8 @@ export interface CreateEslintConfigOptions {
 }
 
 const STYLESHEET_EXT_RE = /\.(css|scss|less|sass)$/i;
-const JS_TS_FILES_GLOB = '**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
+// Must accept exactly the extensions the CLI routes to ESLint (`/\.[cm]?[jt]sx?$/` in cli/runner.ts).
+const JS_TS_FILES_GLOB = '**/*.{js,jsx,mjs,cjs,mjsx,cjsx,ts,tsx,mts,cts,mtsx,ctsx}';
 
 function expandCommaBracesBounded(pattern: string, maxExpansions = 64): string[] {
   const results: string[] = [];
@@ -100,22 +101,21 @@ function toJsTsGlobs(includeGlobs: string[]): string[][] {
   return toCandidateJsTsGlobs(includeGlobs).map((glob) => [glob, JS_TS_FILES_GLOB]);
 }
 
-function toCandidateJsTsGlobs(includeGlobs: string[]): string[] {
-  const out: string[] = [];
-  for (const glob of includeGlobs) {
-    const expanded = expandCommaBracesBounded(glob);
-    const nonStylesheet = expanded.filter((g) => !STYLESHEET_EXT_RE.test(g));
-    if (nonStylesheet.length === 0) {
-      continue;
-    }
-    // Preserve original glob if nothing was filtered out; otherwise emit the filtered JS/TS branches
-    if (nonStylesheet.length === expanded.length) {
-      out.push(glob);
-    } else {
-      out.push(...nonStylesheet);
-    }
+/**
+ * A glob is dropped only when every branch provably targets stylesheets. Everything else is kept
+ * verbatim (never rewritten), because the AND-pattern with `JS_TS_FILES_GLOB` already removes
+ * stylesheets. Negated globs and globs containing escapes are never treated as stylesheet-only.
+ */
+function isStylesheetOnlyGlob(glob: string): boolean {
+  if (glob.startsWith('!') || glob.includes('\\')) {
+    return false;
   }
-  return out;
+  const expanded = expandCommaBracesBounded(glob);
+  return expanded.every((g) => STYLESHEET_EXT_RE.test(g));
+}
+
+function toCandidateJsTsGlobs(includeGlobs: string[]): string[] {
+  return includeGlobs.filter((glob) => !isStylesheetOnlyGlob(glob));
 }
 
 function resolveReactVersion(cwd: string): string {

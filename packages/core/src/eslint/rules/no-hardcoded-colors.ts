@@ -50,14 +50,6 @@ export const noHardcodedColorsEslintRule: Rule.RuleModule = {
     }
 
     return {
-      ImportDeclaration(node: AnyNode) {
-        reactTracker.onImportDeclaration(node);
-      },
-
-      VariableDeclarator(node: AnyNode) {
-        reactTracker.onVariableDeclarator(node);
-      },
-
       JSXAttribute(node: AnyNode) {
         if (node.name?.type !== 'JSXIdentifier' || node.name.name !== 'style') return;
         if (node.value?.type === 'JSXExpressionContainer') {

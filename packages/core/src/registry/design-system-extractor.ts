@@ -2,11 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import {
+  buildTypeParamBindings,
   CollectedProps,
   collectPropsFromDeclaration,
   collectPropsFromTypeNode,
   resolveDtsPath,
   resolveExportTarget,
+  valueDeclarationNames,
 } from './gravity-extractor.js';
 import {
   DesignSystemComponentContract,
@@ -22,34 +24,18 @@ function resolveSourceFile(baseDir: string, specifier: string): string | null {
   const abs = path.resolve(baseDir, specifier);
   const candidates: string[] = [];
 
+  // Mirror TypeScript's format-specific extension substitution: `.cjs` maps only to
+  // `.cts`/`.d.cts`, `.mjs` only to `.mts`/`.d.mts`, and `.js` only to `.ts`/`.tsx`/`.d.ts`.
+  // A same-stem file for another module format describes a different module.
   if (/\.cjs$/.test(abs)) {
-    // Prefer typed source/declaration siblings before emitted CommonJS runtime code
-    candidates.push(
-      abs.replace(/\.cjs$/, '.cts'),
-      abs.replace(/\.cjs$/, '.d.cts'),
-      abs.replace(/\.cjs$/, '.ts'),
-      abs.replace(/\.cjs$/, '.tsx'),
-      abs.replace(/\.cjs$/, '.d.ts'),
-      abs,
-    );
+    candidates.push(abs.replace(/\.cjs$/, '.cts'), abs.replace(/\.cjs$/, '.d.cts'), abs);
   } else if (/\.mjs$/.test(abs)) {
-    // Prefer typed source/declaration siblings before emitted ESM runtime code
-    candidates.push(
-      abs.replace(/\.mjs$/, '.mts'),
-      abs.replace(/\.mjs$/, '.d.mts'),
-      abs.replace(/\.mjs$/, '.ts'),
-      abs.replace(/\.mjs$/, '.tsx'),
-      abs.replace(/\.mjs$/, '.d.ts'),
-      abs,
-    );
+    candidates.push(abs.replace(/\.mjs$/, '.mts'), abs.replace(/\.mjs$/, '.d.mts'), abs);
   } else if (/\.js$/.test(abs)) {
-    // Prefer typed source/declaration siblings before emitted JS runtime code
     candidates.push(
       abs.replace(/\.js$/, '.ts'),
       abs.replace(/\.js$/, '.tsx'),
       abs.replace(/\.js$/, '.d.ts'),
-      abs.replace(/\.js$/, '.d.mts'),
-      abs.replace(/\.js$/, '.d.cts'),
       abs,
     );
   } else {
@@ -103,6 +89,8 @@ export function findDesignSystemEntryFile(dsDir: string): string | null {
       const isSubpathMap = exportKeys.some((k) => k.startsWith('.'));
 
       if ('.' in pkg.exports) {
+        // `".": null` explicitly blocks the package root: there is no public root entry
+        if (pkg.exports['.'] === null) return null;
         const target = resolveExportTarget(pkg.exports['.']);
         const fromTargetTypes = resolveDtsPath(dsDir, target.types);
         if (fromTargetTypes) return fromTargetTypes;
@@ -163,6 +151,14 @@ interface ParsedModule {
   defaultExportIdentifier: string | null;
   namedReexports: Map<string, NamedReexport>;
   starReexports: string[];
+  /** Named export specifiers including type-only ones: exported name -> local name or module member */
+  typeExports: Map<string, NamedReexport>;
+  /** `export * from` and `export type * from` specifiers */
+  typeStarReexports: string[];
+  /** Every local runtime value binding (functions, classes, variables, enums, namespaces, import-equals) */
+  localValueNames: Set<string>;
+  /** Directly exported (non-default) runtime value bindings */
+  exportedValueNames: Set<string>;
 }
 
 function hasDefaultModifier(node: ts.Node): boolean {
@@ -187,8 +183,33 @@ function parseModule(filePath: string): ParsedModule {
   let defaultExportIdentifier: string | null = null;
   const namedReexports = new Map<string, NamedReexport>();
   const starReexports: string[] = [];
+  const typeExports = new Map<string, NamedReexport>();
+  const typeStarReexports: string[] = [];
+  const localValueNames = new Set<string>();
+  const exportedValueNames = new Set<string>();
 
   for (const stmt of sourceFile.statements) {
+    const valueNames = valueDeclarationNames(stmt);
+    for (const n of valueNames) {
+      localValueNames.add(n);
+      if (hasExportModifier(stmt) && !hasDefaultModifier(stmt)) exportedValueNames.add(n);
+    }
+
+    if (ts.isExportDeclaration(stmt)) {
+      const spec =
+        stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)
+          ? stmt.moduleSpecifier.text
+          : null;
+      if (!stmt.exportClause && spec) {
+        typeStarReexports.push(spec);
+      } else if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+        for (const el of stmt.exportClause.elements) {
+          const importedName = el.propertyName ? el.propertyName.text : el.name.text;
+          typeExports.set(el.name.text, { module: spec, importedName });
+        }
+      }
+    }
+
     if (ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) {
       typeDecls.set(stmt.name.text, stmt);
     } else if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
@@ -279,6 +300,10 @@ function parseModule(filePath: string): ParsedModule {
     defaultExportIdentifier,
     namedReexports,
     starReexports,
+    typeExports,
+    typeStarReexports,
+    localValueNames,
+    exportedValueNames,
   };
 }
 
@@ -288,7 +313,44 @@ function hasExportModifier(node: ts.Node): boolean {
   return Boolean(mods?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword));
 }
 
+/** Props type of a component expression (arrow/function, possibly wrapped in forwardRef/memo). */
+function extractPropsTypeFromExpression(expr: ts.Expression): ts.TypeNode | null {
+  let init: ts.Expression = expr;
+  while (ts.isParenthesizedExpression(init)) init = init.expression;
+  if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
+    return init.parameters[0]?.type ?? null;
+  }
+  if (ts.isCallExpression(init)) {
+    const callee = init.expression.getText();
+    if (callee.endsWith('forwardRef')) {
+      if (init.typeArguments && init.typeArguments.length >= 2) {
+        return init.typeArguments[1] ?? null;
+      }
+      const arg = init.arguments[0];
+      if (arg && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg))) {
+        return arg.parameters[0]?.type ?? null;
+      }
+    }
+    if (callee.endsWith('memo')) {
+      const arg = init.arguments[0];
+      if (arg && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg))) {
+        return arg.parameters[0]?.type ?? null;
+      }
+    }
+  }
+  return null;
+}
+
 function extractPropsTypeFromComponentNode(node: ts.Node): ts.TypeNode | null {
+  if (
+    ts.isArrowFunction(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isParenthesizedExpression(node) ||
+    ts.isCallExpression(node)
+  ) {
+    // e.g. `export default (props: ButtonProps) => ...`
+    return extractPropsTypeFromExpression(node);
+  }
   if (ts.isFunctionDeclaration(node)) {
     const firstParam = node.parameters[0];
     return firstParam?.type ?? null;
@@ -306,30 +368,9 @@ function extractPropsTypeFromComponentNode(node: ts.Node): ts.TypeNode | null {
         return node.type.parameters[0]?.type ?? null;
       }
     }
-    if (node.initializer) {
-      let init: ts.Expression = node.initializer;
-      while (ts.isParenthesizedExpression(init)) init = init.expression;
-      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
-        return init.parameters[0]?.type ?? null;
-      }
-      if (ts.isCallExpression(init)) {
-        const callee = init.expression.getText();
-        if (callee.endsWith('forwardRef')) {
-          if (init.typeArguments && init.typeArguments.length >= 2) {
-            return init.typeArguments[1] ?? null;
-          }
-          const arg = init.arguments[0];
-          if (arg && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg))) {
-            return arg.parameters[0]?.type ?? null;
-          }
-        }
-        if (callee.endsWith('memo')) {
-          const arg = init.arguments[0];
-          if (arg && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg))) {
-            return arg.parameters[0]?.type ?? null;
-          }
-        }
-      }
+    // An explicit annotation is the public contract; never fall back to the initializer then
+    if (!node.type && node.initializer) {
+      return extractPropsTypeFromExpression(node.initializer);
     }
   }
   return null;
@@ -377,53 +418,102 @@ export function extractDesignSystemMetadata(
     return hit;
   };
 
-  const resolveImportedTypeProps = (
+  type ResolvedTypeProps = { props: string[]; allowsHtmlProps: boolean; omittedHtmlProps: string[] };
+  const emptyTypeProps = (): ResolvedTypeProps => ({
+    props: [],
+    allowsHtmlProps: false,
+    omittedHtmlProps: [],
+  });
+  const isNonEmpty = (r: ResolvedTypeProps): boolean =>
+    r.props.length > 0 || r.allowsHtmlProps || r.omittedHtmlProps.length > 0;
+
+  /** Props of `<Component>Props` from a Gravity package's polymorphic contract metadata. */
+  const resolveGravityTypeProps = (pkgName: string, importedName: string): ResolvedTypeProps => {
+    const pkg = gravityPackages[pkgName];
+    if (pkg) {
+      const compName = importedName.replace(/Props$/, '');
+      const poly = pkg.polymorphicComponents[compName];
+      if (poly) {
+        return {
+          props: poly.declaredProps,
+          allowsHtmlProps: poly.allowsHtmlProps,
+          omittedHtmlProps: poly.omittedHtmlProps ?? [],
+        };
+      }
+    }
+    return emptyTypeProps();
+  };
+
+  /** Resolves `member` exported by `moduleSpecifier` as imported from `fromFile`. */
+  const resolveModuleTypeMember = (
     fromFile: string,
-    typeName: string,
+    moduleSpecifier: string,
+    member: string,
     activeStack: Set<string>,
     resolvedTypeArgs?: CollectedProps[],
-    namespaceModule?: string,
-  ): { props: string[]; allowsHtmlProps: boolean; omittedHtmlProps: string[] } => {
-    const stackKey = `${fromFile}::${namespaceModule ?? ''}::${typeName}`;
-    if (activeStack.has(stackKey)) {
-      return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
+  ): ResolvedTypeProps => {
+    if (moduleSpecifier.startsWith('@gravity-ui/')) {
+      return resolveGravityTypeProps(moduleSpecifier, member);
     }
+    if (moduleSpecifier.startsWith('.')) {
+      const nextFile = resolveSourceFile(path.dirname(fromFile), moduleSpecifier);
+      if (nextFile) {
+        return resolveTypeInModule(nextFile, member, activeStack, resolvedTypeArgs, true);
+      }
+    }
+    return emptyTypeProps();
+  };
+
+  /**
+   * Resolves a type name in `filePath`. With `viaExport`, the name is one the module exports
+   * (reached across a module boundary), so renamed type exports and star re-exports are
+   * followed to the declaration rather than looking only for a same-named local.
+   */
+  const resolveTypeInModule = (
+    filePath: string,
+    typeName: string,
+    activeStack: Set<string>,
+    resolvedTypeArgs: CollectedProps[] | undefined,
+    viaExport: boolean,
+  ): ResolvedTypeProps => {
+    const stackKey = `${filePath}::${typeName}::${viaExport ? 'export' : 'local'}`;
+    if (activeStack.has(stackKey)) return emptyTypeProps();
     const nextStack = new Set(activeStack);
     nextStack.add(stackKey);
 
-    if (namespaceModule) {
-      if (namespaceModule.startsWith('.')) {
-        const nextFile = resolveSourceFile(path.dirname(fromFile), namespaceModule);
-        if (nextFile) {
-          return resolveImportedTypeProps(nextFile, typeName, nextStack, resolvedTypeArgs);
+    const mod = getMod(filePath);
+
+    if (viaExport) {
+      const exp = mod.typeExports.get(typeName);
+      if (exp) {
+        if (exp.module === null) {
+          return resolveTypeInModule(filePath, exp.importedName, nextStack, resolvedTypeArgs, false);
         }
+        return resolveModuleTypeMember(filePath, exp.module, exp.importedName, nextStack, resolvedTypeArgs);
       }
-      return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
     }
 
-    const mod = getMod(fromFile);
     const localDecl = mod.typeDecls.get(typeName);
     if (localDecl) {
-      const typeParamMap =
-        localDecl.typeParameters && resolvedTypeArgs && resolvedTypeArgs.length > 0
-          ? new Map(
-              localDecl.typeParameters
-                .map((p, i) => [p.name.text, resolvedTypeArgs[i]] as const)
-                .filter((entry): entry is readonly [string, CollectedProps] => Boolean(entry[1])),
-            )
-          : undefined;
-      const res = collectPropsFromDeclaration(
-        localDecl,
+      const resolver = (nextName: string, nextArgs?: CollectedProps[], nextNs?: string) =>
+        resolveImportedTypeProps(filePath, nextName, nextStack, nextArgs, nextNs);
+      const baseOptions = {
+        reactNamespaces: mod.reactNamespaces,
+        namespaceImports: mod.namespaceImports,
+      };
+      // Same default-aware binding as the gravity extractor, evaluated in the declaring module
+      const typeParamMap = buildTypeParamBindings(
+        localDecl.typeParameters,
+        resolvedTypeArgs,
         mod.typeDecls,
-        (nextName, nextArgs, nextNs) =>
-          resolveImportedTypeProps(fromFile, nextName, nextStack, nextArgs, nextNs),
+        resolver,
         new Set([typeName]),
-        {
-          reactNamespaces: mod.reactNamespaces,
-          namespaceImports: mod.namespaceImports,
-          typeParamMap,
-        },
+        baseOptions,
       );
+      const res = collectPropsFromDeclaration(localDecl, mod.typeDecls, resolver, new Set([typeName]), {
+        ...baseOptions,
+        typeParamMap,
+      });
       return {
         props: [...res.props],
         allowsHtmlProps: res.allowsHtmlProps,
@@ -432,31 +522,31 @@ export function extractDesignSystemMetadata(
     }
 
     const imp = mod.typeImports.get(typeName);
-    if (!imp) return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
-
-    if (imp.module.startsWith('@gravity-ui/')) {
-      const pkg = gravityPackages[imp.module];
-      if (pkg) {
-        const compName = imp.importedName.replace(/Props$/, '');
-        const poly = pkg.polymorphicComponents[compName];
-        if (poly) {
-          return {
-            props: poly.declaredProps,
-            allowsHtmlProps: poly.allowsHtmlProps,
-            omittedHtmlProps: poly.omittedHtmlProps ?? [],
-          };
-        }
-      }
-      return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
+    if (imp) {
+      return resolveModuleTypeMember(filePath, imp.module, imp.importedName, nextStack, resolvedTypeArgs);
     }
 
-    if (imp.module.startsWith('.')) {
-      const nextFile = resolveSourceFile(path.dirname(fromFile), imp.module);
-      if (nextFile) {
-        return resolveImportedTypeProps(nextFile, imp.importedName, nextStack, resolvedTypeArgs);
+    if (viaExport) {
+      for (const spec of mod.typeStarReexports) {
+        const found = resolveModuleTypeMember(filePath, spec, typeName, nextStack, resolvedTypeArgs);
+        if (isNonEmpty(found)) return found;
       }
     }
-    return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
+    return emptyTypeProps();
+  };
+
+  const resolveImportedTypeProps = (
+    fromFile: string,
+    typeName: string,
+    activeStack: Set<string>,
+    resolvedTypeArgs?: CollectedProps[],
+    namespaceModule?: string,
+  ): ResolvedTypeProps => {
+    if (namespaceModule) {
+      // `NS.Member`: the same package/module member lookup as a named import
+      return resolveModuleTypeMember(fromFile, namespaceModule, typeName, activeStack, resolvedTypeArgs);
+    }
+    return resolveTypeInModule(fromFile, typeName, activeStack, resolvedTypeArgs, false);
   };
 
   const exportedSymbols = new Set<string>();
@@ -471,8 +561,10 @@ export function extractDesignSystemMetadata(
     const mod = getMod(filePath);
     const relSource = path.relative(workspaceRoot, filePath).replace(/\\/g, '/');
 
+    // Inherit the initializer's contract only when the alias declares no type of its own
     if (
       ts.isVariableDeclaration(localDecl) &&
+      !localDecl.type &&
       localDecl.initializer &&
       ts.isIdentifier(localDecl.initializer)
     ) {
@@ -683,6 +775,61 @@ export function extractDesignSystemMetadata(
     return null;
   };
 
+  /** Whether `name` bound in `filePath`'s own scope has a runtime value. */
+  const localBindingIsValue = (filePath: string, name: string, visited: Set<string>): boolean => {
+    const mod = getMod(filePath);
+    if (mod.localValueNames.has(name) || mod.namespaceImports.has(name)) return true;
+    const imp = mod.valueImports.get(name);
+    if (imp) {
+      if (!imp.module.startsWith('.')) return true;
+      const nextFile = resolveSourceFile(path.dirname(filePath), imp.module);
+      if (!nextFile) return true;
+      return moduleExportsValue(nextFile, imp.importedName, visited);
+    }
+    // Local type declarations, `import type` bindings, and unknown names have no runtime value
+    return false;
+  };
+
+  /** Whether `filePath` exports `name` (including `default`) as a runtime value. */
+  const moduleExportsValue = (filePath: string, name: string, visited: Set<string>): boolean => {
+    const key = `${filePath}::${name}`;
+    if (visited.has(key)) return false;
+    const next = new Set(visited);
+    next.add(key);
+
+    const mod = getMod(filePath);
+    if (name === 'default') {
+      if (mod.defaultExportNode) return true;
+      if (mod.defaultExportIdentifier && localBindingIsValue(filePath, mod.defaultExportIdentifier, next)) {
+        return true;
+      }
+    }
+
+    const reexp = mod.namedReexports.get(name);
+    if (reexp) {
+      if (reexp.module === null) return localBindingIsValue(filePath, reexp.importedName, next);
+      if (!reexp.module.startsWith('.')) return true;
+      const nextFile = resolveSourceFile(path.dirname(filePath), reexp.module);
+      return !nextFile || moduleExportsValue(nextFile, reexp.importedName, next);
+    }
+
+    if (mod.exportedValueNames.has(name)) return true;
+
+    if (name !== 'default') {
+      for (const starSpec of mod.starReexports) {
+        if (starSpec.startsWith('.')) {
+          const nextFile = resolveSourceFile(path.dirname(filePath), starSpec);
+          if (nextFile && moduleExportsValue(nextFile, name, next)) return true;
+        } else {
+          const gravPkg = gravityPackages[starSpec];
+          // An unindexed external star target cannot be verified; keep the export
+          if (!gravPkg || gravPkg.exports.includes(name)) return true;
+        }
+      }
+    }
+    return false;
+  };
+
   const visitExports = (filePath: string, visited = new Set<string>()): void => {
     if (visited.has(filePath)) return;
     visited.add(filePath);
@@ -737,14 +884,13 @@ export function extractDesignSystemMetadata(
             const exportedName = el.name.text;
             if (exportedName === 'default') continue;
 
-            // Skip type-only local re-exports like `interface CardProps {}; export { CardProps }`
-            if (
-              !spec &&
-              mod.typeDecls.has(localOrImported) &&
-              !mod.localValues.has(localOrImported) &&
-              !mod.valueImports.has(localOrImported)
-            ) {
-              continue;
+            // Skip bindings with no runtime value: local types, `import type` bindings, and
+            // `export { CardProps } from './card'` where the target only exports a type
+            if (!spec) {
+              if (!localBindingIsValue(filePath, localOrImported, new Set())) continue;
+            } else if (spec.startsWith('.')) {
+              const target = resolveSourceFile(path.dirname(filePath), spec);
+              if (target && !moduleExportsValue(target, localOrImported, new Set())) continue;
             }
 
             exportedSymbols.add(exportedName);

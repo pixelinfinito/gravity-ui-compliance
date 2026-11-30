@@ -77,15 +77,17 @@ describe('rio round 2b: design-system extractor', () => {
   });
 
   it('062d1dd5: string exports prefer the declaration entry over runtime JS', () => {
+    // The declaration lives at a distinct path with no sibling of dist/index.js, so this only
+    // passes when the top-level `types` field is consulted.
     const root = dsTree(
       {
         'dist/index.js': 'export const x = 1;\n',
-        'dist/index.d.ts': 'export {};\n',
+        'types/public.d.ts': 'export {};\n',
       },
-      { exports: './dist/index.js', types: './dist/index.d.ts' },
+      { exports: './dist/index.js', types: './types/public.d.ts' },
     );
     expect(findDesignSystemEntryFile(path.join(root, 'packages/ui'))).toBe(
-      path.join(root, 'packages/ui/dist/index.d.ts'),
+      path.join(root, 'packages/ui/types/public.d.ts'),
     );
   });
 
@@ -231,9 +233,10 @@ describe('rio round 2b: gravity extractor', () => {
       uikit({
         'index.d.ts': "export { Button } from './components/Button/Button';\n",
         'components/Button/Button.d.ts':
+          // Not named `ButtonProps`, so the extractor's fallback cannot produce the expected props
           'interface Control<Tag, P> { (props: P): null }\n' +
-          'export interface ButtonProps { view?: string }\n' +
-          "export declare const Button: Control<'button', ButtonProps>;\n",
+          'export interface ControlOptions { view?: string }\n' +
+          "export declare const Button: Control<'button', ControlOptions>;\n",
       }),
     );
     expect(buttonProps(root)).toEqual(['view']);

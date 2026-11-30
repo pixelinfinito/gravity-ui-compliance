@@ -202,6 +202,18 @@ function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
   };
 }
 
+/** Normalizes any thrown/rejected value (including null or a string) into a message. */
+function describeError(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  if (err === null || err === undefined) return `Unknown error (${String(err)})`;
+  try {
+    return JSON.stringify(err) ?? String(err);
+  } catch {
+    return String(err);
+  }
+}
+
 const BUILTIN_COMMANDS = new Set(['check', 'sync-registry']);
 
 /** Builds a command that re-runs the operation that was actually invoked, with its gate flags. */
@@ -236,7 +248,7 @@ export async function runCli(
     try {
       await discoverCompanionCommands();
     } catch (err) {
-      const message = (err as Error).message;
+      const message = describeError(err);
       const violation: ComplianceViolation = {
         ruleId: 'gravity-compliance/companion-error',
         file: '<cli>',
@@ -406,7 +418,7 @@ export async function runCli(
       );
       return 0;
     } catch (err) {
-      const message = (err as Error).message;
+      const message = describeError(err);
       const violation: ComplianceViolation = {
         ruleId:
           err instanceof PolicyValidationError
@@ -484,7 +496,7 @@ export async function runCli(
         stderr: io.stderr,
       });
     } catch (err) {
-      const message = (err as Error).message;
+      const message = describeError(err);
       io.stderr.write(`${message}\n`);
       io.stderr.write(
         formatThreeLineFooter({
@@ -551,7 +563,7 @@ export async function runCli(
 
     return result.ok ? 0 : 1;
   } catch (err) {
-    const message = (err as Error).message;
+    const message = describeError(err);
     const ruleId =
       err instanceof PolicyValidationError
         ? 'gravity-compliance/invalid-policy'

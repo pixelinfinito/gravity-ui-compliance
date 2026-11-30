@@ -153,8 +153,9 @@ export function detectForbiddenColorLiterals(
         const rawFn = node.value.toLowerCase();
         if (rawFn === 'url') continue;
 
-        if (rawFn === 'var') {
-          // Skip the custom-property identifier before the first comma, but inspect fallback nodes after it
+        if (rawFn === 'var' || rawFn === 'attr' || rawFn === 'env') {
+          // The first argument names a custom property / HTML attribute / environment variable
+          // (e.g. `attr(red type(<color>))`), not a color: skip it, but inspect the fallback.
           const commaIdx = node.nodes.findIndex((n) => n.type === 'div' && n.value === ',');
           if (commaIdx !== -1) {
             inspectNodes(node.nodes.slice(commaIdx + 1), inColorContext);

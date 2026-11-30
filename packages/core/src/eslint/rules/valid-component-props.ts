@@ -1,5 +1,10 @@
 import type { Rule } from 'eslint';
-import { resolveImportBinding, resolveObjectPropertyKey } from '../ast-helpers.js';
+import {
+  extractStaticStringExpression,
+  isUnshadowedUndefined,
+  resolveImportBinding,
+  resolveObjectPropertyKey,
+} from '../ast-helpers.js';
 import { getRuleSettings } from '../context.js';
 
 type AnyNode = Record<string, any>;
@@ -67,10 +72,49 @@ function isStandardHtmlOrAriaProp(propName: string): boolean {
   return false;
 }
 
-/** Function bodies are not the prop value itself; casts inside callbacks are out of scope. */
+/**
+ * Function bodies are not the prop value itself (casts inside callbacks are out of scope), and a
+ * nested JSX element's attributes belong to that element's own contract check.
+ */
 const CAST_SCAN_STOP_TYPES = new Set<string>([
-  'ArrowFunctionExpression', 'FunctionExpression', 'ClassExpression',
+  'ArrowFunctionExpression',
+  'FunctionExpression',
+  'ClassExpression',
+  'JSXElement',
+  'JSXFragment',
 ]);
+
+function isFunctionNode(node: AnyNode | null | undefined): boolean {
+  return node?.type === 'ArrowFunctionExpression' || node?.type === 'FunctionExpression';
+}
+
+/** Collects the value-producing return expressions of a function, excluding nested functions. */
+function collectReturnExpressions(
+  fn: AnyNode,
+  visitorKeys: Record<string, readonly string[] | undefined>,
+): AnyNode[] {
+  if (fn.type === 'ArrowFunctionExpression' && fn.body?.type !== 'BlockStatement') {
+    return [fn.body];
+  }
+  const out: AnyNode[] = [];
+  const walk = (n: AnyNode | null | undefined): void => {
+    if (!n || typeof n !== 'object' || typeof n.type !== 'string') return;
+    if (n !== fn.body && (isFunctionNode(n) || n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration' || n.type === 'ClassExpression')) {
+      return;
+    }
+    if (n.type === 'ReturnStatement') {
+      if (n.argument) out.push(n.argument);
+      return;
+    }
+    for (const key of visitorKeys[n.type] ?? []) {
+      const child = n[key];
+      if (Array.isArray(child)) child.forEach(walk);
+      else walk(child);
+    }
+  };
+  walk(fn.body);
+  return out;
+}
 
 /**
  * Detects `as any` / `<any>` casts anywhere in a prop value expression (conditionals, logical
@@ -86,6 +130,15 @@ function containsAnyCast(
     node.typeAnnotation?.type === 'TSAnyKeyword'
   ) {
     return true;
+  }
+  if (node.type === 'CallExpression') {
+    // An immediately invoked function's return value *is* the prop value; inspect it.
+    const callee = unwrapExpression(node.callee);
+    if (callee && isFunctionNode(callee)) {
+      if (collectReturnExpressions(callee, visitorKeys).some((r) => containsAnyCast(r, visitorKeys))) {
+        return true;
+      }
+    }
   }
   if (CAST_SCAN_STOP_TYPES.has(node.type)) return false;
   const keys = visitorKeys[node.type] ?? [];
@@ -117,14 +170,6 @@ function unwrapExpression(node: AnyNode | null | undefined): AnyNode | null | un
   return cur;
 }
 
-/** `'button'`, `"a"` or a substitution-free template: an intrinsic render target. */
-function isIntrinsicTargetValue(node: AnyNode | null | undefined): boolean {
-  const n = unwrapExpression(node);
-  if (!n) return false;
-  if (n.type === 'Literal' && typeof n.value === 'string') return true;
-  if (n.type === 'TemplateLiteral' && (n.expressions ?? []).length === 0) return true;
-  return false;
-}
 
 interface TrackedComponent {
   source: 'gravity' | 'design-system';
@@ -161,6 +206,9 @@ export const validComponentPropsRule: Rule.RuleModule = {
     /** Resolves the JSX name through its lexical import binding (never by spelling alone). */
     function resolveTracked(jsxName: AnyNode): TrackedComponent | null {
       if (jsxName?.type === 'JSXIdentifier') {
+        // A bare lowercase (or dashed) JSX tag is an intrinsic element, never a variable reference.
+        const tag = jsxName.name as string;
+        if (/^[a-z]/.test(tag) || tag.includes('-')) return null;
         const binding = resolveImportBinding(context, jsxName);
         if (!binding || binding.kind !== 'named') return null;
         const cls = classifySource(binding.source);
@@ -266,6 +314,36 @@ export const validComponentPropsRule: Rule.RuleModule = {
      * named attributes and statically known keys of inline spread objects in source order
      * (last write wins). Opaque spreads cannot be analysed and leave the previous decision.
      */
+    /**
+     * True only when the value is a custom component target. Absent values (`undefined`, `null`)
+     * and statically known strings (literals, folded templates, `const` string bindings) are not.
+     */
+    function isCustomTargetValue(node: AnyNode | null | undefined): boolean {
+      const n = unwrapExpression(node);
+      if (!n) return false;
+      if (n.type === 'Literal' && (n.value === null || typeof n.value === 'string')) return false;
+      if (isUnshadowedUndefined(context, n)) return false;
+      if (extractStaticStringExpression(n, context) !== null) return false;
+      return true;
+    }
+
+    /** Applies an inline object's `component` writes, including nested literal spreads, in order. */
+    function applyObjectTargetWrites(obj: AnyNode, current: boolean): boolean {
+      let custom = current;
+      for (const prop of obj.properties ?? []) {
+        if (prop.type === 'SpreadElement') {
+          const inner = unwrapExpression(prop.argument);
+          if (inner?.type === 'ObjectExpression') custom = applyObjectTargetWrites(inner, custom);
+          continue;
+        }
+        if (prop.type !== 'Property') continue;
+        if (resolveObjectPropertyKey(context, prop) === 'component') {
+          custom = isCustomTargetValue(prop.value);
+        }
+      }
+      return custom;
+    }
+
     function rendersCustomTarget(attrs: AnyNode[]): boolean {
       let custom = false;
       for (const attr of attrs) {
@@ -275,27 +353,31 @@ export const validComponentPropsRule: Rule.RuleModule = {
           attr.name.name === 'component'
         ) {
           const v = attr.value;
-          if (!v) {
-            custom = false;
-          } else if (v.type === 'Literal') {
-            custom = false;
-          } else if (v.type === 'JSXExpressionContainer') {
-            custom = !isIntrinsicTargetValue(v.expression);
-          } else {
-            custom = false;
-          }
+          custom = v?.type === 'JSXExpressionContainer' ? isCustomTargetValue(v.expression) : false;
         } else if (attr.type === 'JSXSpreadAttribute') {
           const arg = unwrapExpression(attr.argument);
-          if (arg?.type !== 'ObjectExpression') continue;
-          for (const prop of arg.properties ?? []) {
-            if (prop.type !== 'Property') continue;
-            if (resolveObjectPropertyKey(context, prop) === 'component') {
-              custom = !isIntrinsicTargetValue(prop.value);
-            }
-          }
+          if (arg?.type === 'ObjectExpression') custom = applyObjectTargetWrites(arg, custom);
         }
       }
       return custom;
+    }
+
+    /** Checks the statically known keys of an inline object, including nested literal spreads. */
+    function checkObjectPropNames(
+      obj: AnyNode,
+      tracked: TrackedComponent,
+      contract: Parameters<typeof checkPropName>[3],
+    ): void {
+      for (const prop of obj.properties ?? []) {
+        if (prop.type === 'SpreadElement') {
+          const inner = unwrapExpression(prop.argument);
+          if (inner?.type === 'ObjectExpression') checkObjectPropNames(inner, tracked, contract);
+          continue;
+        }
+        if (prop.type !== 'Property') continue;
+        const propName = resolveObjectPropertyKey(context, prop);
+        if (propName) checkPropName(prop, propName, tracked, contract);
+      }
     }
 
     return {
@@ -346,14 +428,7 @@ export const validComponentPropsRule: Rule.RuleModule = {
           } else if (attr.type === 'JSXSpreadAttribute') {
             const arg = unwrapExpression(attr.argument);
             if (arg?.type === 'ObjectExpression') {
-              for (const prop of arg.properties ?? []) {
-                if (prop.type === 'Property') {
-                  const propName = resolveObjectPropertyKey(context, prop);
-                  if (propName) {
-                    checkPropName(prop, propName, tracked, contract);
-                  }
-                }
-              }
+              checkObjectPropNames(arg, tracked, contract);
             }
           }
         }

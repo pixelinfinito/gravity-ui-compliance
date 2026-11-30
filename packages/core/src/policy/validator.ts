@@ -172,26 +172,31 @@ function staticDirPrefix(glob: string): string {
 const MAX_BRACE_EXPANSIONS = 64;
 
 /**
- * Expands comma-separated brace alternations like `*.{ts,tsx}` with a bounded budget.
+ * Expands comma-separated brace alternations like `*.{ts,tsx}` with a bounded total budget.
  * Leaves non-alternation braces (such as `{canvas}`, which picomatch treats literally) intact,
- * and returns `null` if expansion exceeds `MAX_BRACE_EXPANSIONS`.
+ * and returns `null` if expansion would exceed `budget`. Iterative (no recursion), and the
+ * budget counts pending branches, so many consecutive groups fail closed before doing work.
  */
 function expandSupportedBraces(glob: string, budget = MAX_BRACE_EXPANSIONS): string[] | null {
-  const match = /\{([^{}]+,[^{}]+)\}/.exec(glob);
-  if (!match || !match[1]) return [glob];
-  const before = glob.slice(0, match.index);
-  const after = glob.slice(match.index + match[0].length);
-  const items = match[1].split(',');
-  const results: string[] = [];
-  for (const item of items) {
-    const remaining = budget - results.length;
-    if (remaining <= 0) return null;
-    const sub = expandSupportedBraces(`${before}${item}${after}`, remaining);
-    if (sub === null) return null;
-    results.push(...sub);
-    if (results.length > budget) return null;
+  const done: string[] = [];
+  const pending: string[] = [glob];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    const match = /\{([^{}]+,[^{}]+)\}/.exec(current);
+    if (!match || !match[1]) {
+      done.push(current);
+      continue;
+    }
+    const items = match[1].split(',');
+    // Every pending branch yields at least one result.
+    if (done.length + pending.length + items.length > budget) return null;
+    const before = current.slice(0, match.index);
+    const after = current.slice(match.index + match[0].length);
+    for (let k = items.length - 1; k >= 0; k--) {
+      pending.push(`${before}${items[k]}${after}`);
+    }
   }
-  return results;
+  return done;
 }
 
 const GLOB_META_RE = /[*?[\]{}()!+@]/;
@@ -223,18 +228,39 @@ function dirsAreDisjoint(dirA: string, dirB: string): boolean {
   return !isDirPrefixOf(dirA, dirB) && !isDirPrefixOf(dirB, dirA);
 }
 
+/** Directory that statically contains every path matched by a normalized glob. */
+function staticContainingDir(normGlob: string): string {
+  if (!GLOB_META_RE.test(normGlob)) {
+    // A literal path: its static prefix would include the filename itself.
+    const idx = normGlob.lastIndexOf('/');
+    return idx === -1 ? '' : normGlob.slice(0, idx);
+  }
+  return staticDirPrefix(normGlob);
+}
+
 /**
  * Fail-closed symbolic containment check proving that at least one pattern in `includeGlobs`
  * structurally covers EVERY path matched by `canvasGlob` (never trusting synthetic sample probes).
+ * Brace alternatives in the canvas glob must each be covered.
  */
 function isCanvasGlobCoveredByIncludes(canvasGlob: string, includeGlobs: string[]): boolean {
   const normCanvas = canvasGlob.replace(/\\/g, '/').replace(/^\.\//, '');
-  const canvasPrefix = staticDirPrefix(normCanvas);
-  const canvasSuffix = fixedTrailingSuffix(normCanvas);
-  const canvasHasDeepWildcard = normCanvas.includes('**');
+  const cleanedIncludes = includeGlobs.map((g) => g.replace(/\\/g, '/').replace(/^\.\//, ''));
+  // Identical patterns cover each other regardless of their syntax.
+  if (cleanedIncludes.includes(normCanvas)) return true;
+  const canvasAlternatives = expandSupportedBraces(normCanvas);
+  if (canvasAlternatives === null) return false;
+  return canvasAlternatives.every((alt) => isSingleCanvasGlobCovered(alt, cleanedIncludes));
+}
 
-  for (const rawInc of includeGlobs) {
-    const cleaned = rawInc.replace(/\\/g, '/').replace(/^\.\//, '');
+function isSingleCanvasGlobCovered(normCanvas: string, cleanedIncludes: string[]): boolean {
+  const canvasDir = staticContainingDir(normCanvas);
+  const canvasSuffix = fixedTrailingSuffix(normCanvas);
+  const canvasRemainder = canvasDir ? normCanvas.slice(canvasDir.length + 1) : normCanvas;
+  // Single-level only when everything after the static directory is one path segment.
+  const canvasIsSingleLevel = !canvasRemainder.includes('/') && !canvasRemainder.includes('**');
+
+  for (const cleaned of cleanedIncludes) {
     if (cleaned.startsWith('!')) continue;
     const expanded = expandSupportedBraces(cleaned);
     if (expanded === null) continue;
@@ -245,7 +271,7 @@ function isCanvasGlobCoveredByIncludes(canvasGlob: string, includeGlobs: string[
       if (/[?[\]{}()!+@]/.test(inc)) continue;
 
       const incPrefix = staticDirPrefix(inc);
-      if (!isDirPrefixOf(incPrefix, canvasPrefix)) continue;
+      if (!isDirPrefixOf(incPrefix, canvasDir)) continue;
 
       const incRemainder = incPrefix ? inc.slice(incPrefix.length + 1) : inc;
 
@@ -265,8 +291,8 @@ function isCanvasGlobCoveredByIncludes(canvasGlob: string, includeGlobs: string[
         continue;
       }
 
-      // Single-level form (only covers a single-level canvas glob in the exact same directory)
-      if (!canvasHasDeepWildcard && incPrefix === canvasPrefix) {
+      // Single-level form: only covers a single-level canvas glob in the exact same directory.
+      if (canvasIsSingleLevel && incPrefix === canvasDir) {
         if (incRemainder === '*') return true;
         if (incRemainder.startsWith('*')) {
           const litSuffix = incRemainder.slice(1);
@@ -292,7 +318,17 @@ function excludeCanIntersectCanvasGlob(
   canvasGlob: string,
   routeDir: string,
 ): boolean {
-  const normCanvas = canvasGlob.replace(/\\/g, '/').replace(/^\.\//, '');
+  const normCanvasGlob = canvasGlob.replace(/\\/g, '/').replace(/^\.\//, '');
+  const canvasAlternatives = expandSupportedBraces(normCanvasGlob);
+  if (canvasAlternatives === null) return true;
+  return canvasAlternatives.some((alt) => excludeCanIntersectSingleCanvasGlob(excludeGlob, alt, routeDir));
+}
+
+function excludeCanIntersectSingleCanvasGlob(
+  excludeGlob: string,
+  normCanvas: string,
+  routeDir: string,
+): boolean {
   const canvasPrefix = staticDirPrefix(normCanvas);
   const canvasSuffix = fixedTrailingSuffix(normCanvas);
   const normRouteDir = routeDir.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');

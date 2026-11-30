@@ -10,16 +10,21 @@ const TAG_NOT_ATTR_EQUALS_RE =
   /^([a-z][a-z0-9-]*):not\(\[([a-zA-Z_:][a-zA-Z0-9_.:-]*)=(?:"([^"]*)"|'([^']*)'|([^\s\]"'=<>`]+))\]\)$/;
 
 /**
- * Attributes where React serializes boolean `false` as the literal string `"false"`
- * rather than omitting the DOM attribute.
+ * React DOM's "booleanish string" attributes: the only non-`aria-*`/`data-*` attributes where
+ * React serializes boolean `false` as the literal string `"false"` rather than omitting the DOM
+ * attribute. Other enumerated attributes (e.g. `translate`, `autoCorrect`) are omitted for
+ * `false`, like ordinary attributes.
  */
 const SERIALIZED_FALSE_ATTRS = new Set<string>([
   'contenteditable',
   'draggable',
   'spellcheck',
   'value',
-  'autocorrect',
-  'translate',
+  // SVG booleanish strings
+  'autoreverse',
+  'externalresourcesrequired',
+  'focusable',
+  'preservealpha',
 ]);
 
 function serializesFalseAsAttribute(attrName: string): boolean {
@@ -100,7 +105,7 @@ export type SelectorEvalResult =
 /**
  * Evaluates a parsed intrinsic selector against a static JSX/createElement attribute table.
  * Honors attribute/spread source order (`mayBeOverriddenBySpread` / `mayBeSuppliedBySpread`)
- * and React DOM serialization rules for `false` on `aria-*`, `data-*`, and enumerated attributes.
+ * and React DOM serialization rules for `false` on `aria-*`, `data-*`, and booleanish-string attributes.
  */
 export function evaluateIntrinsicSelector(
   selector: ParsedIntrinsicSelector,

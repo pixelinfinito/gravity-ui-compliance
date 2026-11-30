@@ -132,14 +132,6 @@ export const noForbiddenIntrinsicElementsRule: Rule.RuleModule = {
     }
 
     return {
-      ImportDeclaration(node: AnyNode) {
-        reactTracker.onImportDeclaration(node);
-      },
-
-      VariableDeclarator(node: AnyNode) {
-        reactTracker.onVariableDeclarator(node);
-      },
-
       JSXOpeningElement(node: AnyNode) {
         if (node.name?.type !== 'JSXIdentifier') return;
         const rawName = node.name.name as string;
@@ -239,7 +231,7 @@ export const noForbiddenIntrinsicElementsRule: Rule.RuleModule = {
               }
             } else if (prop.type === 'Property') {
               const keyName = resolveObjectPropertyKey(context, prop);
-              if (keyName) {
+              if (keyName !== null) {
                 attrs.set(keyName, extractStaticObjectPropValue(context, prop));
               } else {
                 seenSpread = true;

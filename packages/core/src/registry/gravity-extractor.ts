@@ -129,20 +129,15 @@ export function resolveDtsPath(baseDir: string, candidatePath: string | null | u
   const abs = path.resolve(baseDir, candidatePath);
   const tries: string[] = [];
 
+  // Mirror TypeScript's format-specific extension substitution: a `.cjs`/`.mjs`/`.js`
+  // specifier is described only by `.d.cts`/`.d.mts`/`.d.ts` respectively. A declaration
+  // for another module format describes a different runtime entry point.
   if (/\.cjs$/.test(abs)) {
-    // Prefer sibling declaration files before emitted CommonJS runtime code
-    tries.push(abs.replace(/\.cjs$/, '.d.cts'), abs.replace(/\.cjs$/, '.d.ts'), abs);
+    tries.push(abs.replace(/\.cjs$/, '.d.cts'), abs);
   } else if (/\.mjs$/.test(abs)) {
-    // Prefer sibling declaration files before emitted ESM runtime code
-    tries.push(abs.replace(/\.mjs$/, '.d.mts'), abs.replace(/\.mjs$/, '.d.ts'), abs);
+    tries.push(abs.replace(/\.mjs$/, '.d.mts'), abs);
   } else if (/\.js$/.test(abs)) {
-    // Prefer sibling declaration files before emitted JS runtime code
-    tries.push(
-      abs.replace(/\.js$/, '.d.ts'),
-      abs.replace(/\.js$/, '.d.mts'),
-      abs.replace(/\.js$/, '.d.cts'),
-      abs,
-    );
+    tries.push(abs.replace(/\.js$/, '.d.ts'), abs);
   } else {
     tries.push(
       abs,
@@ -174,58 +169,110 @@ function hasDefaultKeyword(node: ts.Node): boolean {
 }
 
 /**
- * Extracts top-level value/component exports from a declaration file using the TypeScript AST
- * (ignoring comments, type-only bindings, default exports, and declarations nested inside namespaces).
+ * Whether a namespace declaration is instantiated, i.e. contributes a runtime value
+ * (non-instantiated namespaces holding only types have no value binding).
  */
-function extractExportsFromDts(
-  dtsFile: string | null,
-  cache = new Map<string, Set<string>>(),
-  active = new Set<string>(),
-): Set<string> {
-  if (!dtsFile || !fs.existsSync(dtsFile)) {
-    return new Set<string>();
+function isInstantiatedNamespace(node: ts.ModuleDeclaration): boolean {
+  const body = node.body;
+  if (!body) return false;
+  if (ts.isModuleDeclaration(body)) return isInstantiatedNamespace(body);
+  if (!ts.isModuleBlock(body)) return false;
+  for (const s of body.statements) {
+    if (
+      ts.isVariableStatement(s) ||
+      ts.isFunctionDeclaration(s) ||
+      ts.isClassDeclaration(s) ||
+      ts.isEnumDeclaration(s) ||
+      ts.isExportAssignment(s)
+    ) {
+      return true;
+    }
+    if (ts.isModuleDeclaration(s) && isInstantiatedNamespace(s)) return true;
+    if (ts.isImportEqualsDeclaration(s) && !s.isTypeOnly && hasExportKeyword(s)) return true;
   }
-  const cached = cache.get(dtsFile);
-  if (cached) return cached;
-  if (active.has(dtsFile)) return new Set<string>();
-  active.add(dtsFile);
+  return false;
+}
 
-  const symbols = new Set<string>();
+/** Names of the runtime value bindings a top-level statement declares. */
+export function valueDeclarationNames(stmt: ts.Statement): string[] {
+  if (
+    (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isEnumDeclaration(stmt)) &&
+    stmt.name
+  ) {
+    return [stmt.name.text];
+  }
+  if (ts.isVariableStatement(stmt)) {
+    return stmt.declarationList.declarations
+      .filter((d) => ts.isIdentifier(d.name))
+      .map((d) => (d.name as ts.Identifier).text);
+  }
+  if (ts.isModuleDeclaration(stmt) && ts.isIdentifier(stmt.name) && isInstantiatedNamespace(stmt)) {
+    return [stmt.name.text];
+  }
+  if (ts.isImportEqualsDeclaration(stmt) && !stmt.isTypeOnly) {
+    return [stmt.name.text];
+  }
+  return [];
+}
+
+function isTypedDeclarationPath(filePath: string): boolean {
+  return /\.(d\.[cm]?ts|[cm]?tsx?)$/.test(filePath);
+}
+
+interface DtsBindingInfo {
+  sourceFile: ts.SourceFile;
+  localValueDecls: Set<string>;
+  localTypeDecls: Set<string>;
+  typeOnlyImports: Set<string>;
+  valueOrDualImports: Map<string, { module: string; importedName: string; isNamespace?: boolean }>;
+}
+
+interface DtsExportContext {
+  infoCache: Map<string, DtsBindingInfo>;
+  setCache: Map<string, Set<string>>;
+  activeSets: Set<string>;
+  pendingCycleRoots: Set<string>;
+}
+
+function createDtsExportContext(): DtsExportContext {
+  return {
+    infoCache: new Map(),
+    setCache: new Map(),
+    activeSets: new Set(),
+    pendingCycleRoots: new Set(),
+  };
+}
+
+function getDtsBindingInfo(dtsFile: string, ctx: DtsExportContext): DtsBindingInfo {
+  const cached = ctx.infoCache.get(dtsFile);
+  if (cached) return cached;
 
   let content: string;
   try {
     content = fs.readFileSync(dtsFile, 'utf8');
   } catch (err) {
-    active.delete(dtsFile);
     throw new Error(`Failed to read declaration file "${dtsFile}": ${(err as Error).message}`);
   }
+  const sourceFile = ts.createSourceFile(dtsFile, content, ts.ScriptTarget.Latest, true);
 
-  const sf = ts.createSourceFile(dtsFile, content, ts.ScriptTarget.Latest, true);
-
-  // Pre-scan local value vs type-only declarations and imports so `export { CardProps }` does not register a type-only name
+  // Pre-scan local value vs type-only declarations and imports so `export { CardProps }`
+  // does not register a type-only name
   const localValueDecls = new Set<string>();
   const localTypeDecls = new Set<string>();
   const typeOnlyImports = new Set<string>();
-  const valueOrDualImports = new Map<string, { module: string; importedName: string; isNamespace?: boolean }>();
+  const valueOrDualImports: DtsBindingInfo['valueOrDualImports'] = new Map();
 
-  for (const stmt of sf.statements) {
-    if (
-      (ts.isFunctionDeclaration(stmt) ||
-        ts.isClassDeclaration(stmt) ||
-        ts.isEnumDeclaration(stmt)) &&
-      stmt.name
-    ) {
-      localValueDecls.add(stmt.name.text);
-    } else if (ts.isVariableStatement(stmt)) {
-      for (const decl of stmt.declarationList.declarations) {
-        if (ts.isIdentifier(decl.name)) {
-          localValueDecls.add(decl.name.text);
-        }
-      }
-    } else if (ts.isModuleDeclaration(stmt) && ts.isIdentifier(stmt.name)) {
-      localValueDecls.add(stmt.name.text);
+  for (const stmt of sourceFile.statements) {
+    const valueNames = valueDeclarationNames(stmt);
+    if (valueNames.length > 0) {
+      for (const n of valueNames) localValueDecls.add(n);
     } else if (ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) {
       localTypeDecls.add(stmt.name.text);
+    } else if (ts.isModuleDeclaration(stmt) && ts.isIdentifier(stmt.name)) {
+      // Non-instantiated namespace: type-only binding
+      localTypeDecls.add(stmt.name.text);
+    } else if (ts.isImportEqualsDeclaration(stmt) && stmt.isTypeOnly) {
+      typeOnlyImports.add(stmt.name.text);
     } else if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
       const mod = stmt.moduleSpecifier.text;
       const clause = stmt.importClause;
@@ -263,97 +310,203 @@ function extractExportsFromDts(
     }
   }
 
-  for (const stmt of sf.statements) {
+  const info: DtsBindingInfo = {
+    sourceFile,
+    localValueDecls,
+    localTypeDecls,
+    typeOnlyImports,
+    valueOrDualImports,
+  };
+  ctx.infoCache.set(dtsFile, info);
+  return info;
+}
+
+/** Whether a name bound in `dtsFile`'s own scope has a runtime value. */
+function dtsLocalBindingIsValue(
+  dtsFile: string,
+  localName: string,
+  ctx: DtsExportContext,
+  stack: Set<string>,
+): boolean {
+  const info = getDtsBindingInfo(dtsFile, ctx);
+  if (info.localValueDecls.has(localName)) return true;
+  if (info.localTypeDecls.has(localName) || info.typeOnlyImports.has(localName)) return false;
+  const imp = info.valueOrDualImports.get(localName);
+  if (!imp) return false;
+  if (imp.isNamespace || !imp.module.startsWith('.')) return true;
+  const impFile = resolveDtsPath(path.dirname(dtsFile), imp.module);
+  if (!impFile) return true;
+  return dtsHasValueExport(impFile, imp.importedName, ctx, stack);
+}
+
+/**
+ * Whether `dtsFile` exports `name` (including `default`) as a runtime value. Resolved per
+ * binding with cycle detection keyed by file and name, so a module that is still being
+ * traversed is never treated as exporting nothing.
+ */
+function dtsHasValueExport(
+  dtsFile: string,
+  name: string,
+  ctx: DtsExportContext,
+  stack: Set<string>,
+): boolean {
+  // An untyped runtime target cannot be verified; keep the export rather than dropping it
+  if (!isTypedDeclarationPath(dtsFile)) return true;
+  const key = `${dtsFile}::${name}`;
+  if (stack.has(key)) return false;
+  const next = new Set(stack);
+  next.add(key);
+
+  const info = getDtsBindingInfo(dtsFile, ctx);
+  const dir = path.dirname(dtsFile);
+
+  for (const stmt of info.sourceFile.statements) {
+    if (ts.isExportAssignment(stmt)) {
+      if (name === 'default' && !stmt.isExportEquals) {
+        if (!ts.isIdentifier(stmt.expression)) return true;
+        if (dtsLocalBindingIsValue(dtsFile, stmt.expression.text, ctx, next)) return true;
+      }
+      continue;
+    }
+
     if (ts.isExportDeclaration(stmt)) {
-      if (stmt.isTypeOnly) continue;
+      if (stmt.isTypeOnly || !stmt.exportClause || !ts.isNamedExports(stmt.exportClause)) continue;
       const spec =
         stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)
           ? stmt.moduleSpecifier.text
           : null;
-
-      if (!stmt.exportClause) {
-        // export * from './...'
-        if (spec && spec.startsWith('.')) {
-          const nextFile = resolveDtsPath(path.dirname(dtsFile), spec);
-          if (nextFile) {
-            for (const s of extractExportsFromDts(nextFile, cache, active)) {
-              symbols.add(s);
-            }
-          }
-        }
-      } else if (ts.isNamespaceExport(stmt.exportClause)) {
-        // export * as Widgets from './widgets'
-        const nsName = stmt.exportClause.name.text;
-        if (nsName && nsName !== 'default') {
-          symbols.add(nsName);
-        }
-      } else if (ts.isNamedExports(stmt.exportClause)) {
-        const targetFile =
-          spec && spec.startsWith('.') ? resolveDtsPath(path.dirname(dtsFile), spec) : null;
-        const targetTypedExports =
-          targetFile && /\.(d\.[cm]?ts|[cm]?tsx?)$/.test(targetFile)
-            ? extractExportsFromDts(targetFile, cache, active)
-            : null;
-
-        for (const el of stmt.exportClause.elements) {
-          if (el.isTypeOnly) continue;
-          const exportedName = el.name.text;
-          const localOrOrigName = el.propertyName ? el.propertyName.text : exportedName;
-          if (!exportedName || exportedName === 'default') continue;
-
-          if (!spec) {
-            // Module-less export list: verify target has a value binding rather than being type-only
-            if (localValueDecls.has(localOrOrigName)) {
-              symbols.add(exportedName);
-            } else if (localTypeDecls.has(localOrOrigName) || typeOnlyImports.has(localOrOrigName)) {
-              continue;
-            } else if (valueOrDualImports.has(localOrOrigName)) {
-              const imp = valueOrDualImports.get(localOrOrigName)!;
-              if (imp.isNamespace || !imp.module.startsWith('.') || imp.importedName === 'default') {
-                symbols.add(exportedName);
-              } else {
-                const impFile = resolveDtsPath(path.dirname(dtsFile), imp.module);
-                if (impFile && /\.(d\.[cm]?ts|[cm]?tsx?)$/.test(impFile)) {
-                  if (extractExportsFromDts(impFile, cache, active).has(imp.importedName)) {
-                    symbols.add(exportedName);
-                  }
-                } else {
-                  symbols.add(exportedName);
-                }
-              }
-            }
-          } else if (targetTypedExports && localOrOrigName !== 'default') {
-            if (targetTypedExports.has(localOrOrigName)) {
-              symbols.add(exportedName);
-            }
-          } else {
-            symbols.add(exportedName);
-          }
+      for (const el of stmt.exportClause.elements) {
+        if (el.isTypeOnly || el.name.text !== name) continue;
+        const orig = el.propertyName ? el.propertyName.text : el.name.text;
+        if (!spec) {
+          if (dtsLocalBindingIsValue(dtsFile, orig, ctx, next)) return true;
+        } else if (spec.startsWith('.')) {
+          const target = resolveDtsPath(dir, spec);
+          if (!target || dtsHasValueExport(target, orig, ctx, next)) return true;
+        } else {
+          return true;
         }
       }
       continue;
     }
 
-    if (!hasExportKeyword(stmt) || hasDefaultKeyword(stmt)) continue;
+    if (!hasExportKeyword(stmt)) continue;
+    if (hasDefaultKeyword(stmt)) {
+      if (
+        name === 'default' &&
+        (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt))
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (valueDeclarationNames(stmt).includes(name)) return true;
+  }
 
-    if (
-      (ts.isFunctionDeclaration(stmt) ||
-        ts.isClassDeclaration(stmt) ||
-        ts.isEnumDeclaration(stmt)) &&
-      stmt.name
-    ) {
-      symbols.add(stmt.name.text);
-    } else if (ts.isVariableStatement(stmt)) {
-      for (const decl of stmt.declarationList.declarations) {
-        if (ts.isIdentifier(decl.name)) {
-          symbols.add(decl.name.text);
-        }
+  // `default` is never forwarded through `export * from`
+  if (name !== 'default') {
+    for (const stmt of info.sourceFile.statements) {
+      if (
+        ts.isExportDeclaration(stmt) &&
+        !stmt.isTypeOnly &&
+        !stmt.exportClause &&
+        stmt.moduleSpecifier &&
+        ts.isStringLiteral(stmt.moduleSpecifier) &&
+        stmt.moduleSpecifier.text.startsWith('.')
+      ) {
+        const target = resolveDtsPath(dir, stmt.moduleSpecifier.text);
+        if (target && dtsHasValueExport(target, name, ctx, next)) return true;
       }
     }
   }
 
-  active.delete(dtsFile);
-  cache.set(dtsFile, symbols);
+  return false;
+}
+
+/**
+ * Extracts top-level value/component exports from a declaration file using the TypeScript AST
+ * (ignoring comments, type-only bindings, default exports, and declarations nested inside namespaces).
+ */
+function extractExportsFromDts(
+  dtsFile: string | null,
+  ctx: DtsExportContext = createDtsExportContext(),
+): Set<string> {
+  if (!dtsFile || !fs.existsSync(dtsFile)) {
+    return new Set<string>();
+  }
+  const cached = ctx.setCache.get(dtsFile);
+  if (cached) return cached;
+  if (ctx.activeSets.has(dtsFile)) {
+    // Star-export cycle: the caller higher up the stack completes this module's set itself
+    ctx.pendingCycleRoots.add(dtsFile);
+    return new Set<string>();
+  }
+  ctx.activeSets.add(dtsFile);
+
+  const symbols = new Set<string>();
+  try {
+    const info = getDtsBindingInfo(dtsFile, ctx);
+    const dir = path.dirname(dtsFile);
+
+    for (const stmt of info.sourceFile.statements) {
+      if (ts.isExportDeclaration(stmt)) {
+        if (stmt.isTypeOnly) continue;
+        const spec =
+          stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)
+            ? stmt.moduleSpecifier.text
+            : null;
+
+        if (!stmt.exportClause) {
+          // export * from './...'
+          if (spec && spec.startsWith('.')) {
+            const nextFile = resolveDtsPath(dir, spec);
+            if (nextFile) {
+              for (const s of extractExportsFromDts(nextFile, ctx)) symbols.add(s);
+            }
+          }
+        } else if (ts.isNamespaceExport(stmt.exportClause)) {
+          // export * as Widgets from './widgets'
+          const nsName = stmt.exportClause.name.text;
+          if (nsName && nsName !== 'default') symbols.add(nsName);
+        } else if (ts.isNamedExports(stmt.exportClause)) {
+          for (const el of stmt.exportClause.elements) {
+            if (el.isTypeOnly) continue;
+            const exportedName = el.name.text;
+            const localOrOrigName = el.propertyName ? el.propertyName.text : exportedName;
+            if (!exportedName || exportedName === 'default') continue;
+
+            if (!spec) {
+              // Module-less export list: verify the local binding has a runtime value
+              if (dtsLocalBindingIsValue(dtsFile, localOrOrigName, ctx, new Set())) {
+                symbols.add(exportedName);
+              }
+            } else if (spec.startsWith('.')) {
+              const target = resolveDtsPath(dir, spec);
+              if (!target || dtsHasValueExport(target, localOrOrigName, ctx, new Set())) {
+                symbols.add(exportedName);
+              }
+            } else {
+              symbols.add(exportedName);
+            }
+          }
+        }
+        continue;
+      }
+
+      if (!hasExportKeyword(stmt) || hasDefaultKeyword(stmt)) continue;
+      for (const n of valueDeclarationNames(stmt)) symbols.add(n);
+    }
+  } finally {
+    ctx.activeSets.delete(dtsFile);
+  }
+
+  // Only cache sets that do not depend on a module still being traversed
+  if (ctx.pendingCycleRoots.size === 0) {
+    ctx.setCache.set(dtsFile, symbols);
+  } else if (ctx.pendingCycleRoots.has(dtsFile)) {
+    ctx.pendingCycleRoots.delete(dtsFile);
+    if (ctx.pendingCycleRoots.size === 0) ctx.setCache.set(dtsFile, symbols);
+  }
   return symbols;
 }
 
@@ -368,6 +521,11 @@ export interface CollectedProps {
   props: Set<string>;
   allowsHtmlProps: boolean;
   omittedHtmlProps: Set<string>;
+  /**
+   * String literal keys this type denotes (e.g. `'size' | 'view'`), kept so a generic
+   * argument bound to a key parameter (`Omit<P, K>`) still carries its literals.
+   */
+  literalKeys?: Set<string>;
 }
 
 export interface CollectPropsOptions {
@@ -386,7 +544,8 @@ export type ImportedTypeResolver = (
   omittedHtmlProps?: string[];
 };
 
-const KNOWN_REACT_COMPONENT_WRAPPERS = new Set<string>([
+/** React component-type wrappers whose first type argument is the props object. */
+const REACT_PROPS_WRAPPERS = new Set<string>([
   'FC',
   'FunctionComponent',
   'VFC',
@@ -394,24 +553,10 @@ const KNOWN_REACT_COMPONENT_WRAPPERS = new Set<string>([
   'ExoticComponent',
   'NamedExoticComponent',
   'ForwardRefExoticComponent',
-  'MemoExoticComponent',
 ]);
 
-function isKnownReactComponentWrapper(
-  rawName: string,
-  reactNamespaces?: ReadonlySet<string>,
-): boolean {
-  const cleaned = rawName.trim();
-  const parts = cleaned.split('.');
-  const last = parts[parts.length - 1] ?? '';
-  if (!KNOWN_REACT_COMPONENT_WRAPPERS.has(last)) return false;
-  if (parts.length === 1) return true;
-  if (parts.length === 2) {
-    const ns = parts[0]!;
-    if (ns === 'React' || reactNamespaces?.has(ns)) return true;
-  }
-  return false;
-}
+/** React wrappers whose first type argument is itself a component type. */
+const REACT_COMPONENT_TYPE_WRAPPERS = new Set<string>(['MemoExoticComponent', 'LazyExoticComponent']);
 
 function mergeBranchResults(branches: CollectedProps[]): CollectedProps {
   const props = new Set<string>();
@@ -438,26 +583,53 @@ function mergeBranchResults(branches: CollectedProps[]): CollectedProps {
     }
   }
 
+  const literalBranches = branches.filter((b) => b.literalKeys);
+  if (literalBranches.length > 0) {
+    const literalKeys = new Set<string>();
+    for (const b of literalBranches) for (const k of b.literalKeys!) literalKeys.add(k);
+    return { props, allowsHtmlProps, omittedHtmlProps, literalKeys };
+  }
   return { props, allowsHtmlProps, omittedHtmlProps };
 }
 
-function extractStringLiteralUnion(node: ts.TypeNode): Set<string> {
+/**
+ * String literal keys denoted by a key-position type node, substituting generic parameters
+ * through `typeParamMap` so `Omit<P, K>` sees K's bound literals rather than the syntax `K`.
+ */
+function extractStringLiteralUnion(
+  node: ts.TypeNode,
+  typeParamMap?: ReadonlyMap<string, CollectedProps>,
+): Set<string> {
   const out = new Set<string>();
   if (ts.isLiteralTypeNode(node) && ts.isStringLiteral(node.literal)) {
     out.add(node.literal.text);
   } else if (ts.isUnionTypeNode(node)) {
     for (const part of node.types) {
-      for (const item of extractStringLiteralUnion(part)) {
+      for (const item of extractStringLiteralUnion(part, typeParamMap)) {
         out.add(item);
       }
     }
   } else if (ts.isParenthesizedTypeNode(node)) {
-    return extractStringLiteralUnion(node.type);
+    return extractStringLiteralUnion(node.type, typeParamMap);
+  } else if (
+    ts.isTypeReferenceNode(node) &&
+    ts.isIdentifier(node.typeName) &&
+    !node.typeArguments &&
+    typeParamMap?.has(node.typeName.text)
+  ) {
+    for (const k of typeParamMap.get(node.typeName.text)!.literalKeys ?? []) out.add(k);
   }
   return out;
 }
 
-function buildTypeParamBindings(
+function isStringLiteralKeyType(node: ts.TypeNode): boolean {
+  if (ts.isLiteralTypeNode(node)) return ts.isStringLiteral(node.literal);
+  if (ts.isParenthesizedTypeNode(node)) return isStringLiteralKeyType(node.type);
+  if (ts.isUnionTypeNode(node)) return node.types.every(isStringLiteralKeyType);
+  return false;
+}
+
+export function buildTypeParamBindings(
   typeParameters: readonly ts.TypeParameterDeclaration[] | undefined,
   resolvedTypeArgs: CollectedProps[] | undefined,
   declMap: Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>,
@@ -524,7 +696,7 @@ function resolveNamedTypeReference(
       ancestors,
       options,
     );
-    const omitted = extractStringLiteralUnion(typeArguments[1]);
+    const omitted = extractStringLiteralUnion(typeArguments[1], options?.typeParamMap);
     const props = new Set<string>();
     for (const p of base.props) {
       if (!omitted.has(p)) props.add(p);
@@ -548,7 +720,7 @@ function resolveNamedTypeReference(
       ancestors,
       options,
     );
-    const picked = extractStringLiteralUnion(typeArguments[1]);
+    const picked = extractStringLiteralUnion(typeArguments[1], options?.typeParamMap);
     const props = new Set<string>();
     for (const p of picked) props.add(p);
     for (const p of base.props) {
@@ -642,6 +814,15 @@ export function collectPropsFromTypeNode(
   ancestors = new Set<string>(),
   options?: CollectPropsOptions,
 ): CollectedProps {
+  if (isStringLiteralKeyType(typeNode)) {
+    return {
+      props: new Set(),
+      allowsHtmlProps: false,
+      omittedHtmlProps: new Set(),
+      literalKeys: extractStringLiteralUnion(typeNode),
+    };
+  }
+
   if (ts.isTypeLiteralNode(typeNode)) {
     const props = new Set<string>();
     for (const member of typeNode.members) {
@@ -728,6 +909,10 @@ interface ParsedDtsFile {
   imports: Map<string, { module: string; importedName: string }>;
   namespaceImports: Map<string, string>;
   reactNamespaces: Set<string>;
+  /** Named export specifiers (including type-only): exported name -> local name or module member */
+  typeExports: Map<string, { module: string | null; importedName: string }>;
+  /** `export * from` / `export type * from` module specifiers */
+  starExports: string[];
 }
 
 function parseTypesFromFile(filePath: string): ParsedDtsFile {
@@ -735,6 +920,8 @@ function parseTypesFromFile(filePath: string): ParsedDtsFile {
   const imports = new Map<string, { module: string; importedName: string }>();
   const namespaceImports = new Map<string, string>();
   const reactNamespaces = new Set<string>();
+  const typeExports = new Map<string, { module: string | null; importedName: string }>();
+  const starExports: string[] = [];
   const text = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
   const sourceFile = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true);
 
@@ -765,11 +952,62 @@ function parseTypesFromFile(filePath: string): ParsedDtsFile {
           }
         }
       }
+    } else if (ts.isExportDeclaration(stmt)) {
+      const spec =
+        stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)
+          ? stmt.moduleSpecifier.text
+          : null;
+      if (!stmt.exportClause) {
+        if (spec) starExports.push(spec);
+      } else if (ts.isNamedExports(stmt.exportClause)) {
+        for (const el of stmt.exportClause.elements) {
+          const importedName = el.propertyName ? el.propertyName.text : el.name.text;
+          typeExports.set(el.name.text, { module: spec, importedName });
+        }
+      }
     }
   }
 
-  return { sourceFile, declMap, imports, namespaceImports, reactNamespaces };
+  return { sourceFile, declMap, imports, namespaceImports, reactNamespaces, typeExports, starExports };
 }
+
+/**
+ * Resolves a type reference spelling to the React component wrapper it denotes, using the
+ * file's import bindings (so an aliased `FC as Component` is recognized and an unrelated local
+ * type named `FC` is not). Returns the wrapper's React export name, or null.
+ */
+function resolveReactWrapperName(rawName: string, parsed: ParsedDtsFile): string | null {
+  const parts = rawName.trim().split('.');
+  let name: string;
+  if (parts.length === 1) {
+    const local = parts[0]!;
+    const imp = parsed.imports.get(local);
+    if (imp) {
+      if (imp.module !== 'react') return null;
+      name = imp.importedName;
+    } else {
+      // Ambient spelling with no binding in this file; a local declaration is never React's
+      if (parsed.declMap.has(local)) return null;
+      name = local;
+    }
+  } else if (parts.length === 2) {
+    const ns = parts[0]!;
+    const isReactNs =
+      parsed.reactNamespaces.has(ns) ||
+      (ns === 'React' && !parsed.namespaceImports.has(ns) && !parsed.imports.has(ns));
+    if (!isReactNs) return null;
+    name = parts[1]!;
+  } else {
+    return null;
+  }
+  return REACT_PROPS_WRAPPERS.has(name) || REACT_COMPONENT_TYPE_WRAPPERS.has(name) ? name : null;
+}
+
+const EMPTY_RESOLVED_TYPE = (): { props: string[]; allowsHtmlProps: boolean; omittedHtmlProps: string[] } => ({
+  props: [],
+  allowsHtmlProps: false,
+  omittedHtmlProps: [],
+});
 
 function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContract | null {
   const candidates = [
@@ -808,44 +1046,61 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
     (importedName, resolvedTypeArgs, namespaceModule) => {
       const { imports } = getParsed(filePath);
       if (namespaceModule) {
-        if (!namespaceModule.startsWith('.')) {
-          return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
-        }
+        if (!namespaceModule.startsWith('.')) return EMPTY_RESOLVED_TYPE();
         const nextFile = resolveDtsPath(path.dirname(filePath), namespaceModule);
-        if (!nextFile) return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
-        return resolveTypeFromFile(nextFile, importedName, activeStack, resolvedTypeArgs);
+        if (!nextFile) return EMPTY_RESOLVED_TYPE();
+        return resolveTypeFromFile(nextFile, importedName, activeStack, resolvedTypeArgs, true);
       }
       const imp = imports.get(importedName);
-      if (!imp || !imp.module.startsWith('.')) {
-        return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
-      }
+      if (!imp || !imp.module.startsWith('.')) return EMPTY_RESOLVED_TYPE();
       const nextFile = resolveDtsPath(path.dirname(filePath), imp.module);
-      if (!nextFile) return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
-      return resolveTypeFromFile(nextFile, imp.importedName, activeStack, resolvedTypeArgs);
+      if (!nextFile) return EMPTY_RESOLVED_TYPE();
+      return resolveTypeFromFile(nextFile, imp.importedName, activeStack, resolvedTypeArgs, true);
     };
 
+  /**
+   * Resolves a type name to its interface/alias declaration. With `viaExport`, `typeName` is a
+   * name exported by `filePath` (reached across a module boundary), so named and star
+   * re-exports are followed as well as local declarations and imports.
+   */
   const resolveTypeDeclTarget = (
     filePath: string,
     typeName: string,
     activeStack: Set<string>,
+    viaExport = false,
   ): { filePath: string; decl: ts.InterfaceDeclaration | ts.TypeAliasDeclaration } | null => {
-    const stackKey = `decl::${filePath}::${typeName}`;
+    const trimmed = typeName.trim();
+    const stackKey = `decl::${filePath}::${trimmed}::${viaExport ? 'export' : 'local'}`;
     if (activeStack.has(stackKey)) return null;
     const nextStack = new Set(activeStack);
     nextStack.add(stackKey);
 
     const parsed = getParsed(filePath);
-    const trimmed = typeName.trim();
+    const dir = path.dirname(filePath);
     if (trimmed.includes('.')) {
       const parts = trimmed.split('.');
       if (parts.length === 2 && parsed.namespaceImports.has(parts[0]!)) {
         const mod = parsed.namespaceImports.get(parts[0]!)!;
         if (mod.startsWith('.')) {
-          const nextFile = resolveDtsPath(path.dirname(filePath), mod);
-          if (nextFile) return resolveTypeDeclTarget(nextFile, parts[1]!, nextStack);
+          const nextFile = resolveDtsPath(dir, mod);
+          if (nextFile) return resolveTypeDeclTarget(nextFile, parts[1]!, nextStack, true);
         }
       }
       return null;
+    }
+
+    if (viaExport) {
+      const reexp = parsed.typeExports.get(trimmed);
+      if (reexp) {
+        if (reexp.module === null) {
+          return resolveTypeDeclTarget(filePath, reexp.importedName, nextStack, false);
+        }
+        if (reexp.module.startsWith('.')) {
+          const nextFile = resolveDtsPath(dir, reexp.module);
+          if (nextFile) return resolveTypeDeclTarget(nextFile, reexp.importedName, nextStack, true);
+        }
+        return null;
+      }
     }
 
     const local = parsed.declMap.get(trimmed);
@@ -853,9 +1108,19 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
 
     const imp = parsed.imports.get(trimmed);
     if (imp && imp.module.startsWith('.')) {
-      const nextFile = resolveDtsPath(path.dirname(filePath), imp.module);
+      const nextFile = resolveDtsPath(dir, imp.module);
       if (nextFile) {
-        return resolveTypeDeclTarget(nextFile, imp.importedName, nextStack);
+        return resolveTypeDeclTarget(nextFile, imp.importedName, nextStack, true);
+      }
+    }
+
+    if (viaExport) {
+      for (const spec of parsed.starExports) {
+        if (!spec.startsWith('.')) continue;
+        const nextFile = resolveDtsPath(dir, spec);
+        if (!nextFile) continue;
+        const found = resolveTypeDeclTarget(nextFile, trimmed, nextStack, true);
+        if (found) return found;
       }
     }
     return null;
@@ -866,46 +1131,60 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
     typeName: string,
     activeStack: Set<string>,
     resolvedTypeArgs?: CollectedProps[],
+    viaExport = false,
   ): { props: string[]; allowsHtmlProps: boolean; omittedHtmlProps: string[] } => {
     const stackKey = `${filePath}::${typeName}`;
-    if (activeStack.has(stackKey)) {
-      return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
-    }
+    if (activeStack.has(stackKey)) return EMPTY_RESOLVED_TYPE();
     const nextStack = new Set(activeStack);
     nextStack.add(stackKey);
 
-    const { declMap, imports, namespaceImports, reactNamespaces } = getParsed(filePath);
-    const local = declMap.get(typeName);
-    if (local) {
-      const resolver = makeFileImportResolver(filePath, nextStack);
-      const baseOptions: CollectPropsOptions = { reactNamespaces, namespaceImports };
-      const typeParamMap = buildTypeParamBindings(
-        local.typeParameters,
-        resolvedTypeArgs,
-        declMap,
-        resolver,
-        new Set([typeName]),
-        baseOptions,
-      );
-      const res = collectPropsFromDeclaration(local, declMap, resolver, new Set([typeName]), {
-        ...baseOptions,
-        typeParamMap,
-      });
-      return {
-        props: [...res.props],
-        allowsHtmlProps: res.allowsHtmlProps,
-        omittedHtmlProps: [...res.omittedHtmlProps],
-      };
-    }
+    const target = resolveTypeDeclTarget(filePath, typeName, nextStack, viaExport);
+    if (!target) return EMPTY_RESOLVED_TYPE();
 
-    const imp = imports.get(typeName);
-    if (imp && imp.module.startsWith('.')) {
-      const nextFile = resolveDtsPath(path.dirname(filePath), imp.module);
-      if (nextFile) {
-        return resolveTypeFromFile(nextFile, imp.importedName, nextStack, resolvedTypeArgs);
-      }
+    const { declMap, namespaceImports, reactNamespaces } = getParsed(target.filePath);
+    const declName = target.decl.name.text;
+    const resolver = makeFileImportResolver(target.filePath, nextStack);
+    const baseOptions: CollectPropsOptions = { reactNamespaces, namespaceImports };
+    const typeParamMap = buildTypeParamBindings(
+      target.decl.typeParameters,
+      resolvedTypeArgs,
+      declMap,
+      resolver,
+      new Set([declName]),
+      baseOptions,
+    );
+    const res = collectPropsFromDeclaration(target.decl, declMap, resolver, new Set([declName]), {
+      ...baseOptions,
+      typeParamMap,
+    });
+    return {
+      props: [...res.props],
+      allowsHtmlProps: res.allowsHtmlProps,
+      omittedHtmlProps: [...res.omittedHtmlProps],
+    };
+  };
+
+  /** Props branch for a call signature's parameter list; null when its props are unknown. */
+  const branchFromParameters = (
+    filePath: string,
+    params: ts.NodeArray<ts.ParameterDeclaration>,
+    activeStack: Set<string>,
+    typeParamMap?: ReadonlyMap<string, CollectedProps>,
+  ): CollectedProps | null => {
+    // A parameterless component accepts no props at all
+    if (params.length === 0) {
+      return { props: new Set(), allowsHtmlProps: false, omittedHtmlProps: new Set() };
     }
-    return { props: [], allowsHtmlProps: false, omittedHtmlProps: [] };
+    const firstType = params[0]!.type;
+    if (!firstType) return null;
+    const { declMap, namespaceImports, reactNamespaces } = getParsed(filePath);
+    return collectPropsFromTypeNode(
+      firstType,
+      declMap,
+      makeFileImportResolver(filePath, activeStack),
+      new Set(),
+      { reactNamespaces, namespaceImports, typeParamMap },
+    );
   };
 
   const collectCallableBranchesFromTypeNode = (
@@ -914,26 +1193,19 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
     activeStack: Set<string>,
     typeParamMap?: ReadonlyMap<string, CollectedProps>,
   ): CollectedProps[] => {
-    const { declMap, namespaceImports, reactNamespaces } = getParsed(filePath);
-    const resolver = makeFileImportResolver(filePath, activeStack);
-    const opts: CollectPropsOptions = { reactNamespaces, namespaceImports, typeParamMap };
-
     if (ts.isParenthesizedTypeNode(typeNode)) {
       return collectCallableBranchesFromTypeNode(filePath, typeNode.type, activeStack, typeParamMap);
     }
     if (ts.isFunctionTypeNode(typeNode)) {
-      const firstParam = typeNode.parameters[0];
-      return firstParam?.type
-        ? [collectPropsFromTypeNode(firstParam.type, declMap, resolver, new Set(), opts)]
-        : [];
+      const branch = branchFromParameters(filePath, typeNode.parameters, activeStack, typeParamMap);
+      return branch ? [branch] : [];
     }
     if (ts.isTypeLiteralNode(typeNode)) {
       const out: CollectedProps[] = [];
       for (const member of typeNode.members) {
-        if (ts.isCallSignatureDeclaration(member) && member.parameters[0]?.type) {
-          out.push(
-            collectPropsFromTypeNode(member.parameters[0].type, declMap, resolver, new Set(), opts),
-          );
+        if (ts.isCallSignatureDeclaration(member)) {
+          const branch = branchFromParameters(filePath, member.parameters, activeStack, typeParamMap);
+          if (branch) out.push(branch);
         }
       }
       return out;
@@ -946,108 +1218,146 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
       return out;
     }
     if (ts.isTypeReferenceNode(typeNode)) {
-      const rawName = typeNode.typeName.getText();
-      // Only extract typeArguments[0] directly for known React component wrapper types
-      if (isKnownReactComponentWrapper(rawName, reactNamespaces)) {
-        const arg0 = typeNode.typeArguments?.[0];
-        return arg0 ? [collectPropsFromTypeNode(arg0, declMap, resolver, new Set(), opts)] : [];
-      }
-
-      // Otherwise resolve the callable type declaration and substitute its type parameters
-      const target = resolveTypeDeclTarget(filePath, rawName, activeStack);
-      if (!target) return [];
-
-      const callKey = `call::${target.filePath}::${target.decl.name.text}`;
-      if (activeStack.has(callKey)) return [];
-      const nextStack = new Set(activeStack);
-      nextStack.add(callKey);
-
-      const resolvedArgs = typeNode.typeArguments?.map((arg) =>
-        collectPropsFromTypeNode(arg, declMap, resolver, new Set(), opts),
+      return collectCallableBranchesFromReference(
+        filePath,
+        typeNode.typeName.getText(),
+        typeNode.typeArguments,
+        activeStack,
+        typeParamMap,
       );
-      const targetParsed = getParsed(target.filePath);
-      const targetResolver = makeFileImportResolver(target.filePath, nextStack);
-      const targetBaseOpts: CollectPropsOptions = {
-        reactNamespaces: targetParsed.reactNamespaces,
-        namespaceImports: targetParsed.namespaceImports,
-      };
-      const nextTypeParamMap = buildTypeParamBindings(
-        target.decl.typeParameters,
-        resolvedArgs,
-        targetParsed.declMap,
-        targetResolver,
-        new Set([target.decl.name.text]),
-        targetBaseOpts,
-      );
-
-      if (ts.isTypeAliasDeclaration(target.decl)) {
-        return collectCallableBranchesFromTypeNode(
-          target.filePath,
-          target.decl.type,
-          nextStack,
-          nextTypeParamMap,
-        );
-      }
-
-      const out: CollectedProps[] = [];
-      const targetOpts: CollectPropsOptions = {
-        ...targetBaseOpts,
-        typeParamMap: nextTypeParamMap,
-      };
-      for (const member of target.decl.members) {
-        if (ts.isCallSignatureDeclaration(member) && member.parameters[0]?.type) {
-          out.push(
-            collectPropsFromTypeNode(
-              member.parameters[0].type,
-              targetParsed.declMap,
-              targetResolver,
-              new Set(),
-              targetOpts,
-            ),
-          );
-        }
-      }
-      return out;
     }
     return [];
   };
 
+  const collectCallableBranchesFromReference = (
+    filePath: string,
+    rawName: string,
+    typeArguments: readonly ts.TypeNode[] | undefined,
+    activeStack: Set<string>,
+    typeParamMap?: ReadonlyMap<string, CollectedProps>,
+  ): CollectedProps[] => {
+    const parsed = getParsed(filePath);
+    const resolver = makeFileImportResolver(filePath, activeStack);
+    const opts: CollectPropsOptions = {
+      reactNamespaces: parsed.reactNamespaces,
+      namespaceImports: parsed.namespaceImports,
+      typeParamMap,
+    };
+
+    const wrapper = resolveReactWrapperName(rawName, parsed);
+    if (wrapper) {
+      const arg0 = typeArguments?.[0];
+      if (!arg0) return [];
+      // `MemoExoticComponent<T>` / `LazyExoticComponent<T>` wrap a component type, not props
+      if (REACT_COMPONENT_TYPE_WRAPPERS.has(wrapper)) {
+        return collectCallableBranchesFromTypeNode(filePath, arg0, activeStack, typeParamMap);
+      }
+      return [collectPropsFromTypeNode(arg0, parsed.declMap, resolver, new Set(), opts)];
+    }
+
+    // Otherwise resolve the callable type declaration and substitute its type parameters
+    const target = resolveTypeDeclTarget(filePath, rawName, activeStack);
+    if (!target) return [];
+
+    const callKey = `call::${target.filePath}::${target.decl.name.text}`;
+    if (activeStack.has(callKey)) return [];
+    const nextStack = new Set(activeStack);
+    nextStack.add(callKey);
+
+    const resolvedArgs = typeArguments?.map((arg) =>
+      collectPropsFromTypeNode(arg, parsed.declMap, resolver, new Set(), opts),
+    );
+    const targetParsed = getParsed(target.filePath);
+    const targetResolver = makeFileImportResolver(target.filePath, nextStack);
+    const nextTypeParamMap = buildTypeParamBindings(
+      target.decl.typeParameters,
+      resolvedArgs,
+      targetParsed.declMap,
+      targetResolver,
+      new Set([target.decl.name.text]),
+      {
+        reactNamespaces: targetParsed.reactNamespaces,
+        namespaceImports: targetParsed.namespaceImports,
+      },
+    );
+
+    if (ts.isTypeAliasDeclaration(target.decl)) {
+      return collectCallableBranchesFromTypeNode(
+        target.filePath,
+        target.decl.type,
+        nextStack,
+        nextTypeParamMap,
+      );
+    }
+
+    const out: CollectedProps[] = [];
+    for (const member of target.decl.members) {
+      if (ts.isCallSignatureDeclaration(member)) {
+        const branch = branchFromParameters(
+          target.filePath,
+          member.parameters,
+          nextStack,
+          nextTypeParamMap,
+        );
+        if (branch) out.push(branch);
+      }
+    }
+    // Call signatures inherited through `extends`, instantiated with this interface's arguments
+    for (const clause of target.decl.heritageClauses ?? []) {
+      if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
+      for (const expr of clause.types) {
+        out.push(
+          ...collectCallableBranchesFromReference(
+            target.filePath,
+            expr.expression.getText(),
+            expr.typeArguments,
+            nextStack,
+            nextTypeParamMap,
+          ),
+        );
+      }
+    }
+    return out;
+  };
+
+  /**
+   * Branches for a binding in `filePath`'s own scope. Returns null when no such binding exists,
+   * and an array (possibly empty when its props cannot be determined) when it does.
+   */
   const collectLocalValueBindingBranches = (
     filePath: string,
     localName: string,
     activeStack: Set<string>,
-  ): CollectedProps[] => {
+  ): CollectedProps[] | null => {
     const key = `localval::${filePath}::${localName}`;
-    if (activeStack.has(key)) return [];
+    if (activeStack.has(key)) return null;
     const nextStack = new Set(activeStack);
     nextStack.add(key);
 
     const parsed = getParsed(filePath);
-    const resolver = makeFileImportResolver(filePath, nextStack);
-    const opts: CollectPropsOptions = {
-      reactNamespaces: parsed.reactNamespaces,
-      namespaceImports: parsed.namespaceImports,
-    };
     const out: CollectedProps[] = [];
+    let matched = false;
 
     for (const stmt of parsed.sourceFile.statements) {
       if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === localName) {
-        const firstParam = stmt.parameters[0];
-        if (firstParam?.type) {
-          out.push(
-            collectPropsFromTypeNode(firstParam.type, parsed.declMap, resolver, new Set(), opts),
-          );
-        }
+        matched = true;
+        const branch = branchFromParameters(filePath, stmt.parameters, nextStack);
+        if (branch) out.push(branch);
+      } else if (ts.isClassDeclaration(stmt) && stmt.name?.text === localName) {
+        matched = true;
       } else if (ts.isVariableStatement(stmt)) {
         for (const decl of stmt.declarationList.declarations) {
-          if (ts.isIdentifier(decl.name) && decl.name.text === localName && decl.type) {
-            out.push(...collectCallableBranchesFromTypeNode(filePath, decl.type, nextStack));
+          if (ts.isIdentifier(decl.name) && decl.name.text === localName) {
+            matched = true;
+            if (decl.type) {
+              out.push(...collectCallableBranchesFromTypeNode(filePath, decl.type, nextStack));
+            }
           }
         }
       }
     }
 
-    if (out.length > 0) return out;
+    if (matched) return out;
 
     const imp = parsed.imports.get(localName);
     if (imp && imp.module.startsWith('.')) {
@@ -1056,47 +1366,55 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
         return collectExportedValueBindingBranches(nextFile, imp.importedName, nextStack);
       }
     }
-    return out;
+    return null;
   };
 
+  /**
+   * Branches for the value exported from `filePath` as `exportedName` (including `default`).
+   * Returns null when the module has no such export; a direct export, even one whose props
+   * cannot be determined, stops the search before `export *` targets are consulted.
+   */
   const collectExportedValueBindingBranches = (
     filePath: string,
     exportedName: string,
     activeStack: Set<string>,
-  ): CollectedProps[] => {
+  ): CollectedProps[] | null => {
     const key = `exportval::${filePath}::${exportedName}`;
-    if (activeStack.has(key)) return [];
+    if (activeStack.has(key)) return null;
     const nextStack = new Set(activeStack);
     nextStack.add(key);
 
     const parsed = getParsed(filePath);
-    const resolver = makeFileImportResolver(filePath, nextStack);
-    const opts: CollectPropsOptions = {
-      reactNamespaces: parsed.reactNamespaces,
-      namespaceImports: parsed.namespaceImports,
-    };
     const out: CollectedProps[] = [];
+    let matched = false;
 
     for (const stmt of parsed.sourceFile.statements) {
       if (exportedName === 'default') {
-        if (ts.isExportAssignment(stmt) && ts.isIdentifier(stmt.expression)) {
-          out.push(...collectLocalValueBindingBranches(filePath, stmt.expression.text, nextStack));
-        } else if (
-          ts.isFunctionDeclaration(stmt) &&
+        if (ts.isExportAssignment(stmt) && !stmt.isExportEquals) {
+          matched = true;
+          if (ts.isIdentifier(stmt.expression)) {
+            const local = collectLocalValueBindingBranches(filePath, stmt.expression.text, nextStack);
+            if (local) out.push(...local);
+          }
+          continue;
+        }
+        if (
+          (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) &&
           hasExportKeyword(stmt) &&
           hasDefaultKeyword(stmt)
         ) {
-          const firstParam = stmt.parameters[0];
-          if (firstParam?.type) {
-            out.push(
-              collectPropsFromTypeNode(firstParam.type, parsed.declMap, resolver, new Set(), opts),
-            );
+          matched = true;
+          if (ts.isFunctionDeclaration(stmt)) {
+            const branch = branchFromParameters(filePath, stmt.parameters, nextStack);
+            if (branch) out.push(branch);
           }
+          continue;
         }
-        continue;
       }
 
-      if (ts.isExportDeclaration(stmt) && !stmt.isTypeOnly) {
+      // Named export specifiers, including `export { Impl as default }`
+      if (ts.isExportDeclaration(stmt)) {
+        if (stmt.isTypeOnly) continue;
         const spec =
           stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)
             ? stmt.moduleSpecifier.text
@@ -1105,15 +1423,18 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
           for (const el of stmt.exportClause.elements) {
             if (el.isTypeOnly) continue;
             if (el.name.text !== exportedName) continue;
+            matched = true;
             const localOrOrig = el.propertyName ? el.propertyName.text : el.name.text;
+            let found: CollectedProps[] | null = null;
             if (!spec) {
-              out.push(...collectLocalValueBindingBranches(filePath, localOrOrig, nextStack));
+              found = collectLocalValueBindingBranches(filePath, localOrOrig, nextStack);
             } else if (spec.startsWith('.')) {
               const nextFile = resolveDtsPath(path.dirname(filePath), spec);
               if (nextFile) {
-                out.push(...collectExportedValueBindingBranches(nextFile, localOrOrig, nextStack));
+                found = collectExportedValueBindingBranches(nextFile, localOrOrig, nextStack);
               }
             }
+            if (found) out.push(...found);
           }
         }
         continue;
@@ -1122,24 +1443,26 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
       if (!hasExportKeyword(stmt) || hasDefaultKeyword(stmt)) continue;
 
       if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === exportedName) {
-        const firstParam = stmt.parameters[0];
-        if (firstParam?.type) {
-          out.push(
-            collectPropsFromTypeNode(firstParam.type, parsed.declMap, resolver, new Set(), opts),
-          );
-        }
+        matched = true;
+        const branch = branchFromParameters(filePath, stmt.parameters, nextStack);
+        if (branch) out.push(branch);
+      } else if (ts.isClassDeclaration(stmt) && stmt.name?.text === exportedName) {
+        matched = true;
       } else if (ts.isVariableStatement(stmt)) {
         for (const decl of stmt.declarationList.declarations) {
-          if (ts.isIdentifier(decl.name) && decl.name.text === exportedName && decl.type) {
-            out.push(...collectCallableBranchesFromTypeNode(filePath, decl.type, nextStack));
+          if (ts.isIdentifier(decl.name) && decl.name.text === exportedName) {
+            matched = true;
+            if (decl.type) {
+              out.push(...collectCallableBranchesFromTypeNode(filePath, decl.type, nextStack));
+            }
           }
         }
       }
     }
 
-    if (out.length > 0) return out;
+    if (matched) return out;
 
-    // Follow star re-exports only if no direct export matched
+    // Follow star re-exports only if no direct export exists (`default` is never star-forwarded)
     if (exportedName !== 'default') {
       for (const stmt of parsed.sourceFile.statements) {
         if (
@@ -1153,18 +1476,18 @@ function extractButtonContractFromDts(pkgDir: string): PolymorphicComponentContr
           const nextFile = resolveDtsPath(path.dirname(filePath), stmt.moduleSpecifier.text);
           if (nextFile) {
             const starFound = collectExportedValueBindingBranches(nextFile, exportedName, nextStack);
-            if (starFound.length > 0) return starFound;
+            if (starFound) return starFound;
           }
         }
       }
     }
 
-    return out;
+    return null;
   };
 
   // Start strictly from the publicly exported `Button` binding's own signature(s),
   // falling back ONLY to `ButtonProps` (never private local helpers or unrelated file text).
-  const branches = collectExportedValueBindingBranches(buttonDts, 'Button', new Set());
+  const branches = collectExportedValueBindingBranches(buttonDts, 'Button', new Set()) ?? [];
 
   if (branches.length === 0) {
     const { declMap } = getParsed(buttonDts);
@@ -1272,6 +1595,7 @@ export function extractGravityPackage(
   }
 
   if (allExports.size === 0) {
+    const exportCtx = createDtsExportContext();
     if (pkgJson.exports && typeof pkgJson.exports === 'object') {
       for (const key of Object.keys(pkgJson.exports).sort()) {
         if (
@@ -1291,7 +1615,7 @@ export function extractGravityPackage(
           resolveDtsPath(pkgDir, target.types) ??
           resolveDtsPath(pkgDir, target.js) ??
           (key === '.' ? resolveDtsPath(pkgDir, pkgJson.types ?? pkgJson.typings ?? pkgJson.main) : null);
-        for (const sym of extractExportsFromDts(dts)) {
+        for (const sym of extractExportsFromDts(dts, exportCtx)) {
           allExports.add(sym);
         }
       }
@@ -1301,7 +1625,7 @@ export function extractGravityPackage(
         resolveDtsPath(pkgDir, pkgJson.module) ??
         resolveDtsPath(pkgDir, pkgJson.main) ??
         resolveDtsPath(pkgDir, 'index.d.ts');
-      for (const sym of extractExportsFromDts(dts)) {
+      for (const sym of extractExportsFromDts(dts, exportCtx)) {
         allExports.add(sym);
       }
     }

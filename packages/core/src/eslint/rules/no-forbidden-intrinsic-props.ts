@@ -27,6 +27,20 @@ function matchesPropPattern(propName: string, patterns: string[]): boolean {
   return false;
 }
 
+/** True when every name matched by `forbidden` is also matched by some pattern in `allowed`. */
+function patternCoveredBy(forbidden: string, allowed: string[]): boolean {
+  const forbiddenPrefix = forbidden.endsWith('*') ? forbidden.slice(0, -1) : null;
+  for (const pat of allowed) {
+    if (pat.endsWith('*')) {
+      const prefix = pat.slice(0, -1);
+      if ((forbiddenPrefix ?? forbidden).startsWith(prefix)) return true;
+    } else if (forbiddenPrefix === null && forbidden === pat) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export const noForbiddenIntrinsicPropsRule: Rule.RuleModule = {
   meta: {
     type: 'problem',
@@ -64,9 +78,16 @@ export const noForbiddenIntrinsicPropsRule: Rule.RuleModule = {
       });
     }
 
-    /** The exception exempts everything only when it lists no prop subset. */
+    /**
+     * The exception exempts every forbidden prop when it lists no subset, or when its allowed
+     * patterns cover the whole forbidden set; only then can an opaque member never violate.
+     */
+    const exemptsAll =
+      inA11yException &&
+      (allowedExceptionProps.length === 0 ||
+        policy.forbiddenIntrinsicProps.every((p) => patternCoveredBy(p, allowedExceptionProps)));
     function exceptionExemptsAll(): boolean {
-      return inA11yException && allowedExceptionProps.length === 0;
+      return exemptsAll;
     }
 
     /**
@@ -104,14 +125,6 @@ export const noForbiddenIntrinsicPropsRule: Rule.RuleModule = {
     }
 
     return {
-      ImportDeclaration(node: AnyNode) {
-        reactTracker.onImportDeclaration(node);
-      },
-
-      VariableDeclarator(node: AnyNode) {
-        reactTracker.onVariableDeclarator(node);
-      },
-
       JSXOpeningElement(node: AnyNode) {
         if (node.name?.type !== 'JSXIdentifier') return;
         const rawName = node.name.name as string;

@@ -4,10 +4,14 @@ import path from 'node:path';
 import { ESLint } from 'eslint';
 import picomatch from 'picomatch';
 import stylelint from 'stylelint';
-import ts from 'typescript';
 import { checkDependencyPolicy } from '../checks/dependencies.js';
 import { checkUntrackedRouteDir } from '../checks/truecanvas.js';
-import { runTypecheckGate } from '../checks/typecheck.js';
+import {
+  getProjectSourceFileSet,
+  loadTypeScriptProject,
+  runTypecheckGate,
+  type TypeScriptProject,
+} from '../checks/typecheck.js';
 import {
   ComplianceViolation,
   createEslintConfig,
@@ -108,10 +112,10 @@ function readIndexedFileStrict(gitRoot: string, gitRelPath: string, label: strin
     gitRelPath,
   ]);
   // Format: "<mode> <object> <stage>\t<path>"
-  const stages = entries
-    .map((entry) => /^\d+ [0-9a-f]+ (\d)\t(.*)$/s.exec(entry))
-    .filter((m): m is RegExpExecArray => m !== null && m[2] === gitRelPath)
-    .map((m) => m[1]);
+  const matches = entries
+    .map((entry) => /^(\d+) [0-9a-f]+ (\d)\t(.*)$/s.exec(entry))
+    .filter((m): m is RegExpExecArray => m !== null && m[3] === gitRelPath);
+  const stages = matches.map((m) => m[2]);
   if (stages.length === 0) {
     throw new Error(
       `${label} "${gitRelPath}" is not in the Git index (untracked or staged for deletion). ` +
@@ -121,6 +125,13 @@ function readIndexedFileStrict(gitRoot: string, gitRelPath: string, label: strin
   if (!stages.includes('0')) {
     throw new Error(
       `${label} "${gitRelPath}" has unresolved merge conflicts in the Git index. Resolve and stage it before running --staged.`,
+    );
+  }
+  const stage0 = matches.find((m) => m[2] === '0')!;
+  if (stage0[1] !== '100644' && stage0[1] !== '100755') {
+    throw new Error(
+      `${label} "${gitRelPath}" is not a regular file in the Git index (mode ${stage0[1]}). ` +
+        'Symlinked or submodule policy files are not supported with --staged.',
     );
   }
   return readStagedBlobStrict(gitRoot, gitRelPath);
@@ -163,7 +174,12 @@ function loadPolicyForMode(
   if (mode === 'staged') {
     const gitRoot = resolveGitRootStrict(absCwd);
     // `git rev-parse --show-toplevel` returns a realpath; compare like with like (e.g. macOS /tmp).
-    const policyForCompare = realpathOfExistingPrefix(resolvedPolicyPath);
+    // Canonicalize only the containing directory: following a working-tree symlink at the policy
+    // path itself would let an unstaged link redirect --staged away from the indexed blob.
+    const policyForCompare = path.join(
+      realpathOfExistingPrefix(path.dirname(path.resolve(resolvedPolicyPath))),
+      path.basename(resolvedPolicyPath),
+    );
     const relFromGitRoot = path
       .relative(realpathOfExistingPrefix(gitRoot), policyForCompare)
       .replace(/\\/g, '/');
@@ -294,36 +310,6 @@ function collectCandidateFiles(
   return { files };
 }
 
-function getTsProjectFileSet(absCwd: string): Set<string> | null {
-  const tsconfigPath = path.join(absCwd, 'tsconfig.json');
-  if (!fs.existsSync(tsconfigPath)) return null;
-  const configFile = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
-  if (configFile.error) return null;
-  const parsed = ts.parseJsonConfigFileContent(
-    configFile.config,
-    ts.sys,
-    absCwd,
-    { noEmit: true },
-    tsconfigPath,
-  );
-  if (parsed.errors.some((e) => e.category === ts.DiagnosticCategory.Error)) {
-    return null;
-  }
-  // Membership is the resolved program (root files plus everything they import), not just
-  // the root file list, so imported sources outside `include` also get type-aware rules.
-  const program = ts.createProgram({
-    rootNames: parsed.fileNames,
-    options: { ...parsed.options, noEmit: true },
-  });
-  const members = new Set<string>();
-  for (const sf of program.getSourceFiles()) {
-    if (sf.isDeclarationFile) continue;
-    if (program.isSourceFileFromExternalLibrary(sf)) continue;
-    members.add(path.resolve(sf.fileName));
-  }
-  return members;
-}
-
 function sortAndDedupeViolations(violations: ComplianceViolation[]): ComplianceViolation[] {
   const sorted = [...violations].sort((a, b) => {
     return (
@@ -360,11 +346,14 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
 
   const violations: ComplianceViolation[] = [];
   const shouldTypecheck = options.typecheck ?? mode === 'all';
+  // Build the TypeScript project at most once; shared by type-aware lint membership and tsc.
+  let tsProject: TypeScriptProject | undefined;
+  const getTsProject = (): TypeScriptProject => (tsProject ??= loadTypeScriptProject(absCwd));
 
   // 1. ESLint gate (enable type-aware rules for in-project TS files during full type-checked runs)
   if (jsFiles.length > 0) {
     const tsProjectFiles =
-      shouldTypecheck && mode !== 'staged' ? getTsProjectFileSet(absCwd) : null;
+      shouldTypecheck && mode !== 'staged' ? getProjectSourceFileSet(getTsProject()) : null;
 
     const typeCheckedJsFiles = tsProjectFiles
       ? jsFiles.filter((f) => TS_EXT_RE.test(f.rel) && tsProjectFiles.has(path.resolve(f.abs)))
@@ -464,7 +453,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
 
   // 5. TypeScript tsc --noEmit gate
   if (shouldTypecheck) {
-    violations.push(...runTypecheckGate(absCwd));
+    violations.push(...runTypecheckGate(absCwd, undefined, getTsProject()));
   }
 
   const finalViolations = sortAndDedupeViolations(violations);

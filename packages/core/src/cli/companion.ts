@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { NormalizedPolicy } from '../policy/index.js';
 import type { ComplianceRegistry } from '../registry/index.js';
 
@@ -71,21 +73,32 @@ export function isMissingCompanionModuleError(err: unknown, specifier: string): 
 
   if (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') {
     // Node: "Cannot find package '<name>' imported from <importer>"
-    //   or  "Cannot find module '<name>' imported from <importer>"
-    const m = /Cannot find (?:package|module) '([^']+)'/.exec(message);
+    //   or  "Cannot find module '<name-or-absolute-path>' imported from <importer>"
+    const m = /Cannot find (?:package|module) '([^']+)'(?: imported from (.+))?/.exec(message);
     if (!m) return false;
-    const missing = m[1]!;
-    return missing === specifier || missing === COMPANION_PACKAGE_NAME;
+    const missing = m[1]!.replace(/\\/g, '/');
+    if (missing === specifier || missing === COMPANION_PACKAGE_NAME) return true;
+    // A package without an "exports" map reports a missing subpath by absolute path. Accept it
+    // only when the missing path is exactly the probed target and the importer is not a file
+    // inside the companion itself (which would mean an internal import of the companion broke).
+    if (missing.endsWith(`/node_modules/${specifier}`)) {
+      const importer = (m[2] ?? '').replace(/\\/g, '/');
+      return !importer.includes(`/node_modules/${COMPANION_PACKAGE_NAME}/`);
+    }
+    return false;
   }
 
   if (code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') {
-    // Node: "Package subpath './cli' is not defined by \"exports\" in <dir>/package.json imported from <importer>"
-    const m = /Package subpath '([^']+)' is not defined by "exports" in (.+?package\.json)/.exec(
+    // Node: "Package subpath './cli' is not defined by \"exports\" in <dir>/package.json ..."
+    //   or  "No \"exports\" main defined in <dir>/package.json ..." (root not exported)
+    const sub = /Package subpath '([^']+)' is not defined by "exports" in (.+?package\.json)/.exec(
       message,
     );
-    if (!m) return false;
-    const subpath = m[1]!;
-    const pkgJson = m[2]!.replace(/\\/g, '/');
+    const root = sub ? null : /No "exports" main defined in (.+?package\.json)/.exec(message);
+    const subpath = sub ? sub[1]! : root ? '.' : null;
+    const pkgJsonRaw = sub ? sub[2] : root ? root[1] : null;
+    if (subpath === null || !pkgJsonRaw) return false;
+    const pkgJson = pkgJsonRaw.replace(/\\/g, '/');
     if (!pkgJson.endsWith(`/node_modules/${COMPANION_PACKAGE_NAME}/package.json`)) return false;
     const expectedSubpath =
       specifier === COMPANION_PACKAGE_NAME ? '.' : `.${specifier.slice(COMPANION_PACKAGE_NAME.length)}`;
@@ -94,20 +107,71 @@ export function isMissingCompanionModuleError(err: unknown, specifier: string): 
   return false;
 }
 
-export async function discoverCompanionCommands(): Promise<CompanionCommand[]> {
+/**
+ * Resolves a companion candidate without loading it. Returns null when the candidate itself is
+ * absent (package not installed, subpath not exported, or legacy subpath file missing); rethrows
+ * any other resolution failure (e.g. an invalid package.json).
+ */
+export function resolveCompanionCandidate(specifier: string): string | null {
+  const resolve = (import.meta as { resolve?: (s: string) => string }).resolve;
+  if (typeof resolve !== 'function') return specifier;
+  let url: string;
+  try {
+    url = resolve(specifier);
+  } catch (err) {
+    if (isMissingCompanionModuleError(err, specifier)) return null;
+    throw err;
+  }
+  // Legacy (no "exports") resolution does not check that the target file exists.
+  if (url.startsWith('file:') && !existsSync(fileURLToPath(url))) return null;
+  return url;
+}
+
+export interface CompanionDiscoveryOptions {
+  /** Returns the module URL to import, or null if the candidate is not installed. */
+  resolveCandidate?: (specifier: string) => string | null;
+  importModule?: (url: string) => Promise<unknown>;
+}
+
+function errorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  try {
+    return String(err);
+  } catch {
+    return 'Unknown error';
+  }
+}
+
+export async function discoverCompanionCommands(
+  options: CompanionDiscoveryOptions = {},
+): Promise<CompanionCommand[]> {
+  const resolveCandidate = options.resolveCandidate ?? resolveCompanionCandidate;
+  const importModule = options.importModule ?? ((url: string) => import(url));
   for (const specifier of OPTIONAL_COMPANION_PACKAGES) {
     let mod: {
       registerCommands?: (register: typeof registerCompanionCommand) => void | Promise<void>;
       companionCommands?: CompanionCommand[];
     };
+    let target: string | null;
     try {
-      mod = (await import(specifier)) as typeof mod;
+      target = resolveCandidate(specifier);
     } catch (err) {
-      if (isMissingCompanionModuleError(err, specifier)) {
+      throw new Error(
+        `Failed to resolve installed companion package "${specifier}": ${errorMessage(err)}`,
+      );
+    }
+    if (target === null) continue;
+    try {
+      mod = (await importModule(target)) as typeof mod;
+    } catch (err) {
+      // Fallback path (no import.meta.resolve): the import itself is the probe.
+      if (target === specifier && isMissingCompanionModuleError(err, specifier)) {
         continue;
       }
+      // The candidate resolved, so any failure while loading it is a broken companion.
       throw new Error(
-        `Failed to load installed companion package "${specifier}": ${(err as Error).message}`,
+        `Failed to load installed companion package "${specifier}": ${errorMessage(err)}`,
       );
     }
 
@@ -120,7 +184,13 @@ export async function discoverCompanionCommands(): Promise<CompanionCommand[]> {
 
     if (typeof mod.registerCommands === 'function') {
       // Await async hooks so registration completes (or rejects) before staged commands commit.
-      await mod.registerCommands(stageRegister);
+      try {
+        await mod.registerCommands(stageRegister);
+      } catch (err) {
+        throw new Error(
+          `Companion package "${specifier}" failed to register commands: ${errorMessage(err)}`,
+        );
+      }
     } else if (Array.isArray(mod.companionCommands)) {
       for (const cmd of mod.companionCommands) {
         stageRegister(cmd);

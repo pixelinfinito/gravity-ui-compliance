@@ -3,7 +3,7 @@ import {
   collectStaticStringFragments,
   extractKnownLeadingStringPrefix,
   extractStaticStringExpression,
-  isUnshadowedGlobal,
+  isModuleLoaderCall,
 } from '../ast-helpers.js';
 import {
   buildMessageWithGuidance,
@@ -172,8 +172,7 @@ export const noDirectGravityImportRule: Rule.RuleModule = {
       },
 
       CallExpression(node: AnyNode) {
-        if (node.callee?.type !== 'Identifier' || node.callee.name !== 'require') return;
-        if (!isUnshadowedGlobal(context, node.callee, 'require')) return;
+        if (!isModuleLoaderCall(context, node)) return;
         const arg = node.arguments?.[0];
         if (!arg) return;
         checkDynamicOrStaticExpression(node, arg);

@@ -29,10 +29,23 @@ function diagnosticToViolation(
   };
 }
 
-export function runTypecheckGate(
+export interface TypeScriptProject {
+  absRoot: string;
+  relConfigPath: string;
+  /** Errors found while reading or parsing the config (reported by the typecheck gate). */
+  configViolations: ComplianceViolation[];
+  /** The compiled program, or null when no config exists or it could not be read. */
+  program: ts.Program | null;
+}
+
+/**
+ * Reads, parses and compiles the TypeScript project once, so callers that need both program
+ * membership and diagnostics (the CLI's full check) do not build the project graph twice.
+ */
+export function loadTypeScriptProject(
   workspaceRoot: string,
   tsconfigPath?: string,
-): ComplianceViolation[] {
+): TypeScriptProject {
   const absRoot = path.resolve(workspaceRoot);
   const explicit = tsconfigPath !== undefined;
   const resolvedConfigPath = explicit
@@ -42,24 +55,34 @@ export function runTypecheckGate(
 
   if (!fs.existsSync(resolvedConfigPath)) {
     if (explicit) {
-      return [
-        {
-          ruleId: 'tsc/config',
-          file: relConfigPath,
-          line: 1,
-          column: 1,
-          message: `Explicitly requested TypeScript config file was not found: "${resolvedConfigPath}".`,
-          severity: 'error',
-          replacement: null,
-        },
-      ];
+      return {
+        absRoot,
+        relConfigPath,
+        program: null,
+        configViolations: [
+          {
+            ruleId: 'tsc/config',
+            file: relConfigPath,
+            line: 1,
+            column: 1,
+            message: `Explicitly requested TypeScript config file was not found: "${resolvedConfigPath}".`,
+            severity: 'error',
+            replacement: null,
+          },
+        ],
+      };
     }
-    return [];
+    return { absRoot, relConfigPath, program: null, configViolations: [] };
   }
 
   const configFile = ts.readConfigFile(resolvedConfigPath, ts.sys.readFile);
   if (configFile.error) {
-    return [diagnosticToViolation(absRoot, configFile.error, relConfigPath)];
+    return {
+      absRoot,
+      relConfigPath,
+      program: null,
+      configViolations: [diagnosticToViolation(absRoot, configFile.error, relConfigPath)],
+    };
   }
 
   const parsed = ts.parseJsonConfigFileContent(
@@ -70,23 +93,47 @@ export function runTypecheckGate(
     resolvedConfigPath,
   );
 
-  const violations: ComplianceViolation[] = [];
-
+  const configViolations: ComplianceViolation[] = [];
   for (const diag of parsed.errors) {
     if (diag.category !== ts.DiagnosticCategory.Error) continue;
-    violations.push(diagnosticToViolation(absRoot, diag, relConfigPath));
+    configViolations.push(diagnosticToViolation(absRoot, diag, relConfigPath));
   }
 
   const program = ts.createProgram({
     rootNames: parsed.fileNames,
     options: { ...parsed.options, noEmit: true },
   });
+  return { absRoot, relConfigPath, program, configViolations };
+}
 
-  const diagnostics = ts.getPreEmitDiagnostics(program);
-  for (const diag of diagnostics) {
-    if (diag.category !== ts.DiagnosticCategory.Error) continue;
-    violations.push(diagnosticToViolation(absRoot, diag, relConfigPath));
+/**
+ * Files that belong to the project itself: every program member except default-library and
+ * external-library (node_modules) files. Authored `.d.ts` files are kept.
+ */
+export function getProjectSourceFileSet(project: TypeScriptProject): Set<string> | null {
+  const { program } = project;
+  if (!program || project.configViolations.length > 0) return null;
+  const members = new Set<string>();
+  for (const sf of program.getSourceFiles()) {
+    if (program.isSourceFileDefaultLibrary(sf)) continue;
+    if (program.isSourceFileFromExternalLibrary(sf)) continue;
+    const abs = path.resolve(sf.fileName);
+    if (abs.split(path.sep).includes('node_modules')) continue;
+    members.add(abs);
   }
+  return members;
+}
 
+export function runTypecheckGate(
+  workspaceRoot: string,
+  tsconfigPath?: string,
+  project: TypeScriptProject = loadTypeScriptProject(workspaceRoot, tsconfigPath),
+): ComplianceViolation[] {
+  const violations: ComplianceViolation[] = [...project.configViolations];
+  if (!project.program) return violations;
+  for (const diag of ts.getPreEmitDiagnostics(project.program)) {
+    if (diag.category !== ts.DiagnosticCategory.Error) continue;
+    violations.push(diagnosticToViolation(project.absRoot, diag, project.relConfigPath));
+  }
   return violations;
 }

@@ -3,8 +3,6 @@ import type { Rule, Scope } from 'eslint';
 type AnyNode = Record<string, any>;
 
 export interface ReactFactoryTracker {
-  onImportDeclaration(node: AnyNode): void;
-  onVariableDeclarator(node: AnyNode): void;
   isReactCreateElementCall(node: AnyNode, context: Rule.RuleContext): boolean;
 }
 
@@ -103,47 +101,61 @@ export function collectStaticStringFragments(
   node: AnyNode | null | undefined,
   context?: Rule.RuleContext,
 ): string[] {
-  if (!node) return [];
+  return collectFragmentsOnce(node, context).parts;
+}
+
+/**
+ * Single-traversal fragment collector: each node is visited once. `complete === true` means the
+ * node folded entirely to `parts[0]` (or `''` when `parts` is empty).
+ */
+function collectFragmentsOnce(
+  node: AnyNode | null | undefined,
+  context?: Rule.RuleContext,
+): { parts: string[]; complete: boolean } {
+  if (!node) return { parts: [], complete: false };
   if (node.type === 'ParenthesizedExpression') {
-    return collectStaticStringFragments(node.expression, context);
+    return collectFragmentsOnce(node.expression, context);
   }
   if (node.type === 'Literal' && typeof node.value === 'string') {
-    return [node.value];
+    return { parts: [node.value], complete: true };
   }
   if (node.type === 'TemplateLiteral') {
     const quasis: AnyNode[] = node.quasis ?? [];
     const exprs: AnyNode[] = node.expressions ?? [];
     const out: string[] = [];
     let current = '';
+    let complete = true;
     for (let i = 0; i < quasis.length; i++) {
       current += String(quasis[i]?.value?.cooked ?? quasis[i]?.value?.raw ?? '');
       if (i < exprs.length) {
-        const staticExpr = getStaticString(exprs[i], context);
-        if (staticExpr !== null) {
-          current += staticExpr;
+        const sub = collectFragmentsOnce(exprs[i], context);
+        if (sub.complete) {
+          current += sub.parts[0] ?? '';
         } else {
+          complete = false;
           if (current.length > 0) out.push(current);
           current = '';
-          out.push(...collectStaticStringFragments(exprs[i], context));
+          out.push(...sub.parts);
         }
       }
     }
+    if (complete) return { parts: [current], complete: true };
     if (current.length > 0) out.push(current);
-    return out;
+    return { parts: out, complete: false };
   }
   if (node.type === 'BinaryExpression' && node.operator === '+') {
-    const staticAll = getStaticString(node, context);
-    if (staticAll !== null) return [staticAll];
-    return [
-      ...collectStaticStringFragments(node.left, context),
-      ...collectStaticStringFragments(node.right, context),
-    ];
+    const left = collectFragmentsOnce(node.left, context);
+    const right = collectFragmentsOnce(node.right, context);
+    if (left.complete && right.complete) {
+      return { parts: [(left.parts[0] ?? '') + (right.parts[0] ?? '')], complete: true };
+    }
+    return { parts: [...left.parts, ...right.parts], complete: false };
   }
   if (context && node.type === 'Identifier') {
     const bound = resolveConstStringBinding(context, node, node.name as string);
-    if (bound !== null) return [bound];
+    if (bound !== null) return { parts: [bound], complete: true };
   }
-  return [];
+  return { parts: [], complete: false };
 }
 
 function findVariableInScope(scope: Scope.Scope | null, name: string): Scope.Variable | null {
@@ -213,8 +225,17 @@ export function resolveConstStringBinding(
   ) {
     return null;
   }
-  return getStaticString(declarator.init);
+  // Follow constant aliases (`const a = 'x'; const b = a;`) with a guard against cyclic bindings.
+  if (resolvingDeclarators.has(declarator)) return null;
+  resolvingDeclarators.add(declarator);
+  try {
+    return getStaticString(declarator.init, context);
+  } finally {
+    resolvingDeclarators.delete(declarator);
+  }
 }
+
+const resolvingDeclarators = new Set<AnyNode>();
 
 /**
  * Resolves an ObjectExpression Property's key name, including static computed keys
@@ -271,12 +292,7 @@ export function resolveImportBinding(
   if (!spec) return null;
 
   if (spec.type === 'ImportSpecifier') {
-    const importedName =
-      spec.imported?.type === 'Identifier'
-        ? (spec.imported.name as string)
-        : spec.imported?.type === 'Literal'
-          ? String(spec.imported.value)
-          : name;
+    const importedName = importedNameOf(spec) ?? name;
     return { kind: 'named', source, importedName, localName: name };
   }
   if (spec.type === 'ImportDefaultSpecifier') {
@@ -288,13 +304,64 @@ export function resolveImportBinding(
   return null;
 }
 
-function hasExtraWrites(variable: Scope.Variable, initIdent: AnyNode | undefined): boolean {
-  for (const ref of variable.references) {
-    if (ref.isWrite() && ref.identifier !== initIdent) {
-      return true;
-    }
+const LOOP_TYPES = new Set([
+  'ForStatement',
+  'ForInStatement',
+  'ForOfStatement',
+  'WhileStatement',
+  'DoWhileStatement',
+]);
+
+function containsRange(outer: AnyNode, inner: AnyNode): boolean {
+  return (
+    Array.isArray(outer.range) &&
+    Array.isArray(inner.range) &&
+    outer.range[0] <= inner.range[0] &&
+    inner.range[1] <= outer.range[1]
+  );
+}
+
+/**
+ * True when a write other than the initializer can reach `useNode`. A write cannot reach it only
+ * when the write and the use run in the binding's own function scope (not a nested function that
+ * could be invoked earlier), the write is located after the use, and no loop enclosing the use
+ * also contains the write.
+ */
+function hasReachingExtraWrites(
+  context: Rule.RuleContext,
+  variable: Scope.Variable,
+  initIdent: AnyNode | undefined,
+  useNode: AnyNode,
+): boolean {
+  const extraWrites = variable.references.filter(
+    (ref) => ref.isWrite() && ref.identifier !== initIdent,
+  );
+  if (extraWrites.length === 0) return false;
+
+  const bindingFnScope = variable.scope.variableScope;
+  const useScope = getScopeForNode(context, useNode);
+  if (!useScope || useScope.variableScope !== bindingFnScope) return true;
+
+  const loops: AnyNode[] = [];
+  for (let cur = (useNode as AnyNode).parent; cur; cur = cur.parent) {
+    if (LOOP_TYPES.has(cur.type)) loops.push(cur);
+  }
+
+  for (const ref of extraWrites) {
+    const writeIdent = ref.identifier as AnyNode;
+    if (ref.from.variableScope !== bindingFnScope) return true;
+    if (!Array.isArray(writeIdent.range) || !Array.isArray(useNode.range)) return true;
+    if (writeIdent.range[0] < useNode.range[1]) return true;
+    if (loops.some((loop) => containsRange(loop, writeIdent))) return true;
   }
   return false;
+}
+
+function importedNameOf(spec: AnyNode | undefined): string | null {
+  if (!spec || spec.type !== 'ImportSpecifier') return null;
+  if (spec.imported?.type === 'Identifier') return spec.imported.name as string;
+  if (spec.imported?.type === 'Literal') return String(spec.imported.value);
+  return null;
 }
 
 function isUnshadowedReactRequireCall(context: Rule.RuleContext, expr: AnyNode | undefined): boolean {
@@ -312,7 +379,11 @@ function isUnshadowedReactRequireCall(context: Rule.RuleContext, expr: AnyNode |
   return getStaticString(expr.arguments?.[0], context) === 'react';
 }
 
-function isBindingToReactCreateElement(context: Rule.RuleContext, identNode: AnyNode): boolean {
+function isBindingToReactCreateElement(
+  context: Rule.RuleContext,
+  identNode: AnyNode,
+  useNode: AnyNode,
+): boolean {
   const scope = getScopeForNode(context, identNode);
   if (!scope) return false;
   const variable = findVariableInScope(scope, identNode.name as string);
@@ -325,13 +396,12 @@ function isBindingToReactCreateElement(context: Rule.RuleContext, identNode: Any
     return (
       decl?.type === 'ImportDeclaration' &&
       decl.source?.value === 'react' &&
-      spec?.type === 'ImportSpecifier' &&
-      spec.imported?.name === 'createElement'
+      importedNameOf(spec) === 'createElement'
     );
   }
 
   if (def.type === 'Variable') {
-    if (hasExtraWrites(variable, def.name as AnyNode)) return false;
+    if (hasReachingExtraWrites(context, variable, def.name as AnyNode, useNode)) return false;
     const declarator = def.node as AnyNode | undefined;
     if (!declarator || declarator.type !== 'VariableDeclarator') return false;
     if (!isUnshadowedReactRequireCall(context, declarator.init)) return false;
@@ -349,7 +419,11 @@ function isBindingToReactCreateElement(context: Rule.RuleContext, identNode: Any
   return false;
 }
 
-function isBindingToReactNamespace(context: Rule.RuleContext, identNode: AnyNode): boolean {
+function isBindingToReactNamespace(
+  context: Rule.RuleContext,
+  identNode: AnyNode,
+  useNode: AnyNode,
+): boolean {
   const name = identNode.name as string;
   const scope = getScopeForNode(context, identNode);
   if (!scope) return name === 'React';
@@ -374,7 +448,7 @@ function isBindingToReactNamespace(context: Rule.RuleContext, identNode: AnyNode
   }
 
   if (def.type === 'Variable') {
-    if (hasExtraWrites(variable, def.name as AnyNode)) return false;
+    if (hasReachingExtraWrites(context, variable, def.name as AnyNode, useNode)) return false;
     const declarator = def.node as AnyNode | undefined;
     if (
       !declarator ||
@@ -397,20 +471,12 @@ function isBindingToReactNamespace(context: Rule.RuleContext, identNode: AnyNode
  */
 export function createReactFactoryTracker(): ReactFactoryTracker {
   return {
-    onImportDeclaration() {
-      // Resolution is performed lexically at each call site via ESLint's scope manager
-    },
-
-    onVariableDeclarator() {
-      // Resolution is performed lexically at each call site via ESLint's scope manager
-    },
-
     isReactCreateElementCall(node: AnyNode, context: Rule.RuleContext): boolean {
       const callee = node.callee;
       if (!callee) return false;
 
       if (callee.type === 'Identifier') {
-        return isBindingToReactCreateElement(context, callee);
+        return isBindingToReactCreateElement(context, callee, node);
       }
 
       if (
@@ -420,10 +486,80 @@ export function createReactFactoryTracker(): ReactFactoryTracker {
         callee.property?.type === 'Identifier' &&
         callee.property.name === 'createElement'
       ) {
-        return isBindingToReactNamespace(context, callee.object);
+        return isBindingToReactNamespace(context, callee.object, node);
       }
 
       return false;
     },
   };
+}
+
+const NODE_MODULE_SOURCES = new Set(['module', 'node:module']);
+
+function isCreateRequireCallee(context: Rule.RuleContext, callee: AnyNode | undefined): boolean {
+  if (!callee) return false;
+  if (callee.type === 'Identifier') {
+    const binding = resolveImportBinding(context, callee);
+    return Boolean(
+      binding &&
+        NODE_MODULE_SOURCES.has(binding.source) &&
+        binding.kind === 'named' &&
+        binding.importedName === 'createRequire',
+    );
+  }
+  if (
+    callee.type === 'MemberExpression' &&
+    !callee.computed &&
+    callee.property?.type === 'Identifier' &&
+    callee.property.name === 'createRequire'
+  ) {
+    const obj = callee.object as AnyNode;
+    if (obj?.type === 'Identifier') {
+      const binding = resolveImportBinding(context, obj);
+      return Boolean(
+        binding &&
+          NODE_MODULE_SOURCES.has(binding.source) &&
+          (binding.kind === 'namespace' || binding.kind === 'default'),
+      );
+    }
+    if (obj?.type === 'CallExpression') {
+      return (
+        obj.callee?.type === 'Identifier' &&
+        obj.callee.name === 'require' &&
+        isUnshadowedGlobal(context, obj.callee, 'require') &&
+        NODE_MODULE_SOURCES.has(getStaticString(obj.arguments?.[0], context) ?? '')
+      );
+    }
+  }
+  return false;
+}
+
+/**
+ * True when `callNode` invokes a CommonJS module loader: the unshadowed global `require`, or a
+ * binding initialized once from `createRequire(...)` imported from `node:module`. Unrelated local
+ * functions that merely share the name are ignored.
+ */
+export function isModuleLoaderCall(context: Rule.RuleContext, callNode: AnyNode): boolean {
+  const callee = callNode?.callee as AnyNode | undefined;
+  if (!callee || callee.type !== 'Identifier') return false;
+  const name = callee.name as string;
+  if (name === 'require' && isUnshadowedGlobal(context, callee, 'require')) return true;
+
+  const scope = getScopeForNode(context, callee);
+  if (!scope) return false;
+  const variable = findVariableInScope(scope, name);
+  if (!variable || variable.defs.length !== 1) return false;
+  const def = variable.defs[0]!;
+  if (def.type !== 'Variable') return false;
+  const declarator = def.node as AnyNode | undefined;
+  if (
+    !declarator ||
+    declarator.type !== 'VariableDeclarator' ||
+    declarator.id?.type !== 'Identifier' ||
+    declarator.init?.type !== 'CallExpression'
+  ) {
+    return false;
+  }
+  if (hasReachingExtraWrites(context, variable, def.name as AnyNode, callNode)) return false;
+  return isCreateRequireCallee(context, declarator.init.callee);
 }

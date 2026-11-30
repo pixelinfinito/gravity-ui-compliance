@@ -66,14 +66,6 @@ export const noRestyleRule: Rule.RuleModule = {
     }
 
     return {
-      ImportDeclaration(node: AnyNode) {
-        reactTracker.onImportDeclaration(node);
-      },
-
-      VariableDeclarator(node: AnyNode) {
-        reactTracker.onVariableDeclarator(node);
-      },
-
       JSXOpeningElement(node: AnyNode) {
         const compName = resolveDsComponentName(node.name);
         if (!compName) return;

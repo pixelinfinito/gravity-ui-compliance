@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
-import { describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { afterEach, describe, expect, it } from 'vitest';
 import { detectForbiddenColorLiterals } from '../src/checks/colors.js';
 import { checkDependencyPolicy } from '../src/checks/dependencies.js';
 import {
@@ -48,8 +49,32 @@ function issueCodes(input: Record<string, unknown>): string[] {
   }
 }
 
+const createdTmpDirs: string[] = [];
+
 function tmpDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'gc-r2-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-r2-'));
+  createdTmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of createdTmpDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Compiles the published POLICY_JSON_SCHEMA with Ajv (already in the dev tree via ESLint).
+ * Ajv 6 implements draft-07; the schema only uses keywords shared with draft 2020-12, so the
+ * `$schema` marker is dropped before compiling.
+ */
+function compilePublishedSchema(): (data: unknown) => boolean {
+  const require = createRequire(import.meta.url);
+  const Ajv = require('ajv') as new (opts: object) => {
+    compile: (schema: object) => (data: unknown) => boolean;
+  };
+  const { $schema: _ignored, ...schema } = POLICY_JSON_SCHEMA as Record<string, unknown>;
+  return new Ajv({ allErrors: true }).compile(schema);
 }
 
 function writeJson(file: string, value: unknown): void {
@@ -105,11 +130,21 @@ describe('rio round 2: policy', () => {
   });
 
   it('publishes a schema requiring a non-empty allowedApps or deniedApps', () => {
-    const schemaText = JSON.stringify(POLICY_JSON_SCHEMA);
-    expect(schemaText).toContain('"anyOf"');
-    expect(
-      issueCodes(policyInput({ restrictedEntryPoints: [{ entryPoint: 'ds/admin' }] })).length,
-    ).toBeGreaterThan(0);
+    const validate = compilePublishedSchema();
+    const withRestriction = (restriction: Record<string, unknown>) =>
+      policyInput({ restrictedEntryPoints: [{ entryPoint: 'ds/admin', ...restriction }] });
+
+    // Sanity: the base fixture is schema-valid.
+    expect(validate(policyInput())).toBe(true);
+    // Neither list, or both lists empty: rejected by the schema itself.
+    expect(validate(withRestriction({}))).toBe(false);
+    expect(validate(withRestriction({ allowedApps: [], deniedApps: [] }))).toBe(false);
+    expect(validate(withRestriction({ allowedApps: [] }))).toBe(false);
+    // Each non-empty alternative is accepted.
+    expect(validate(withRestriction({ allowedApps: ['apps/admin'] }))).toBe(true);
+    expect(validate(withRestriction({ deniedApps: ['apps/web'] }))).toBe(true);
+    // Runtime validation agrees on the rejected shape.
+    expect(issueCodes(withRestriction({})).length).toBeGreaterThan(0);
   });
 });
 

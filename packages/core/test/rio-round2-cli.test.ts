@@ -138,11 +138,15 @@ describe('Rio round 2: CLI', () => {
     const root = setupRepo();
     clearCompanionCommands();
     try {
-      const io = createBufferIo();
-      await runCli(['check', '--no-typecheck'], { cwd: root, io: io.io, skipCompanionDiscovery: true });
-      expect(io.getStderr().trimEnd().split('\n').at(-1)).toMatch(
-        /^Run: npx gravity-ui-lint check .*--no-typecheck/,
-      );
+      for (const flag of ['--typecheck', '--no-typecheck'] as const) {
+        const io = createBufferIo();
+        await runCli(['check', flag], { cwd: root, io: io.io, skipCompanionDiscovery: true });
+        const hint = io.getStderr().trimEnd().split('\n').at(-1)!;
+        expect(hint).toMatch(/^Run: npx gravity-ui-lint check /);
+        expect(hint.split(' ')).toContain(flag);
+        const other = flag === '--typecheck' ? '--no-typecheck' : '--typecheck';
+        expect(hint.split(' ')).not.toContain(other);
+      }
 
       registerCompanionCommand({
         name: 'canvas',

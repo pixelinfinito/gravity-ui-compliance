@@ -8,11 +8,14 @@ const ESLINT_DISABLE_DIRECTIVE_RE = /^\s*(eslint-disable(?:-next-line|-line)?)(?
 
 /**
  * Matches TypeScript suppression directives in directive position (leading whitespace, optional
- * extra slashes for `/// @ts-nocheck`, or start of a block comment line). Like TypeScript's own
- * directive scanner, no particular suffix is required (`@ts-ignore: why`, `@ts-ignore.` both apply).
+ * extra slashes, or start of a block comment line).
+ * - `@ts-ignore` / `@ts-expect-error` are comment directives that TypeScript prefix-matches, so no
+ *   particular suffix is required (`@ts-ignore: why`, `@ts-ignore.` both apply).
+ * - `@ts-nocheck` is a file-level pragma whose name must end at whitespace or end of comment, so
+ *   `@ts-nochecked` is not a suppression.
  */
 const TS_SUPPRESSION_DIRECTIVE_RE =
-  /(?:^|\n)\s*(?:\/+\s*|\*\s*)?(@ts-(?:ignore|expect-error|nocheck))/;
+  /(?:^|\n)\s*(?:\/+\s*|\*\s*)?(@ts-(?:ignore|expect-error)|@ts-nocheck(?=\s|$))/;
 
 export const noRawSuppressionsRule: Rule.RuleModule = {
   meta: {
