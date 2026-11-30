@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { detectForbiddenColorLiterals } from '../src/checks/colors.js';
 import { checkDependencyPolicy } from '../src/checks/dependencies.js';
@@ -15,7 +16,6 @@ import {
   discoverCompanionCommands,
   isMissingCompanionModuleError,
   listCompanionCommands,
-  resolveCompanionCandidate,
 } from '../src/cli/companion.js';
 import { runComplianceCheck } from '../src/cli/runner.js';
 import {
@@ -150,11 +150,34 @@ describe('rio round 3: companion discovery', () => {
   });
 
   it('an uninstalled companion yields no commands through the default resolver', async () => {
-    // Under Node, resolveCompanionCandidate uses import.meta.resolve and returns null; runners
-    // without it (e.g. vite-node) fall back to the import probe. Either way: no commands, no throw.
-    const resolved = resolveCompanionCandidate(`${COMPANION}/cli`);
-    expect(resolved === null || resolved === `${COMPANION}/cli`).toBe(true);
-    await expect(discoverCompanionCommands()).resolves.toEqual([]);
+    // Exercise Node's real import.meta.resolve against the real companion package name in an
+    // isolated core-only fixture where the companion is absent.
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'guc-core-only-'));
+    try {
+      const coreDist = path.resolve(import.meta.dirname, '..', 'dist');
+      const corePkg = path.resolve(import.meta.dirname, '..', 'package.json');
+      const installedCore = path.join(tmpRoot, 'node_modules', '@pixelinfinito', 'gravity-ui-compliance');
+      fs.cpSync(coreDist, path.join(installedCore, 'dist'), { recursive: true });
+      fs.copyFileSync(corePkg, path.join(installedCore, 'package.json'));
+      const modUrl = pathToFileURL(
+        path.join(installedCore, 'dist', 'cli', 'companion.js'),
+      ).href;
+      const out = execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `import { discoverCompanionCommands, resolveCompanionCandidate } from ${JSON.stringify(modUrl)};
+const r = resolveCompanionCandidate(${JSON.stringify(`${COMPANION}/cli`)});
+const cmds = await discoverCompanionCommands();
+console.log(JSON.stringify({ resolved: r, count: cmds.length }));`,
+        ],
+        { cwd: tmpRoot, encoding: 'utf8' },
+      );
+      expect(JSON.parse(out.trim())).toEqual({ resolved: null, count: 0 });
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   it('efd9b3fe/b7211d19: normalizes non-Error rejections from registerCommands', async () => {

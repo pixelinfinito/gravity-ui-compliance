@@ -1,0 +1,14 @@
+{
+  "appUrl": "http://localhost:5173",
+  "port": 4817,
+  "canvasDir": "canvas",
+  "routeDir": ".truecanvas",
+  "components": ["src/**/*.tsx"],
+  "libraries": ["@example/ui"],
+  "darkMode": {
+    "strategy": "attribute",
+    "attribute": "data-theme",
+    "value": "dark",
+    "lightValue": "light"
+  }
+}

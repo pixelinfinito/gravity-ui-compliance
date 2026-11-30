@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1.0.0",
+  "task": "phase-1b-task-2.4-production-build-isolation",
+  "verifiedAt": "2026-11-30T11:37:08.513Z",
+  "verdict": "PASS",
+  "vite": {
+    "schemaVersion": "1.0.0",
+    "ok": true,
+    "framework": "vite",
+    "buildDir": "dist",
+    "routeDir": ".truecanvas",
+    "routeDirPresentOnDisk": true,
+    "inspectedManifests": [
+      "dist/.vite/manifest.json",
+      "dist/index.html"
+    ],
+    "inspectedBundlesCount": 3,
+    "findings": []
+  },
+  "next": {
+    "schemaVersion": "1.0.0",
+    "ok": true,
+    "framework": "next",
+    "buildDir": ".next",
+    "routeDir": "app/truecanvas",
+    "routeDirPresentOnDisk": true,
+    "inspectedManifests": [
+      ".next/app-build-manifest.json",
+      ".next/app-path-routes-manifest.json",
+      ".next/build-manifest.json",
+      ".next/prerender-manifest.json",
+      ".next/routes-manifest.json",
+      ".next/server/app-paths-manifest.json",
+      ".next/server/pages-manifest.json"
+    ],
+    "inspectedBundlesCount": 36,
+    "findings": []
+  }
+}
