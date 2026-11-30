@@ -249,7 +249,11 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
         ),
       ).toBe(true);
       expect(parsed.violations.some((v) => v.message.includes('.canvas.tsx'))).toBe(true);
-      expect(parsed.violations.some((v) => v.file === 'dist/assets/linked-chunk.js')).toBe(true);
+      expect(
+        parsed.violations.some(
+          (v) => v.file === 'dist/assets/linked-chunk.js' && /symbolic link/i.test(v.message),
+        ),
+      ).toBe(true);
     } finally {
       fs.rmSync(nextRoot, { recursive: true, force: true });
       fs.rmSync(viteRoot, { recursive: true, force: true });
@@ -282,7 +286,7 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
       );
       fs.writeFileSync(
         path.join(viteRoot, 'dist', 'index.html'),
-        `<!doctype html><html><body><!-- <script src="/assets/commented-out.js"></script> --><textarea><script src="/assets/textarea-example.js"></script></textarea><div title='<script src="/assets/attr-example.js"></script>' ${OVERLAY_DOM_MARKER}="true"></div><script / data-src="/assets/deferred-only.js" src=/assets/missing-unquoted.js></script></body></html>\n`,
+        `<!doctype html><html><body><!-- <script src="/assets/commented-out.js"></script> --><textarea/><script src="/assets/textarea-example.js"></script></textarea><div title='<script src="/assets/attr-example.js"></script>' ${OVERLAY_DOM_MARKER}="true"></div><script / data-src="/assets/deferred-only.js" src=/assets/missing-unquoted.js></script></body></html>\n`,
       );
       const htmlRes = auditProductionBuild({
         cwd: viteRoot,
@@ -304,19 +308,24 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
       );
       expect(overlayHtmlFindings).toHaveLength(1);
 
-      // Dot segments in root-absolute URL (/assets/./index-abc123.js) normalize cleanly
+      // Dot segments (/assets/./index-abc123.js) and URL-encoded spaces (/assets/my%20app.js) normalize cleanly
+      fs.writeFileSync(
+        path.join(viteRoot, 'dist', 'assets', 'my app.js'),
+        'console.log("encoded");\n',
+      );
       fs.writeFileSync(
         path.join(viteRoot, 'dist', 'index.html'),
-        '<!doctype html><html><body><script type="module" src="/assets/./index-abc123.js"></script></body></html>\n',
+        '<!doctype html><html><body><script type="module" src="/assets/./index-abc123.js"></script><script type="module" src="/assets/my%20app.js"></script></body></html>\n',
       );
       expect(
         auditProductionBuild({ cwd: viteRoot, framework: 'vite', routeDir: '.truecanvas' }).ok,
       ).toBe(true);
 
       // Non-root Vite base URL: fails by default (no false pass on stale prefix), passes with explicit base
+      // including relative navigation ../docs/assets/index-abc123.js from /docs/index.html
       fs.writeFileSync(
         path.join(viteRoot, 'dist', 'index.html'),
-        '<!doctype html><html><body><script type="module" src="/docs/assets/index-abc123.js"></script></body></html>\n',
+        '<!doctype html><html><body><script type="module" src="/docs/assets/index-abc123.js"></script><script type="module" src="../docs/assets/my%20app.js"></script></body></html>\n',
       );
       const unconfiguredBaseRes = auditProductionBuild({
         cwd: viteRoot,

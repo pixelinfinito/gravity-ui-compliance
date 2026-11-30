@@ -395,6 +395,19 @@ function assertExistingRegularFileOrMissing(absPath: string, label: string): boo
   return true;
 }
 
+function stripUnescapedTrailingSpaces(line: string): string {
+  let end = line.length;
+  while (end > 0 && line[end - 1] === ' ') {
+    let backslashes = 0;
+    for (let j = end - 2; j >= 0 && line[j] === '\\'; j -= 1) {
+      backslashes += 1;
+    }
+    if (backslashes % 2 === 1) break;
+    end -= 1;
+  }
+  return line.slice(0, end);
+}
+
 function normalizeGitignoreGlob(raw: string): string {
   // Unescape Git-specific leading/trailing literals (#, !, space) while preserving
   // glob wildcard escapes (\*, \?, \[, \], \\) so picomatch treats escaped wildcards literally.
@@ -402,15 +415,19 @@ function normalizeGitignoreGlob(raw: string): string {
 }
 
 function negationMatchesDirectory(negationRule: string, canonicalRelDir: string): boolean {
-  const trimmed = normalizeGitignoreGlob(negationRule.trim());
-  if (!trimmed) return false;
-  const anchored = trimmed.startsWith('/') || trimmed.slice(0, -1).includes('/');
-  const cleaned = trimmed.replace(/^\/+/, '').replace(/\/+$/, '');
+  // Preserve leading whitespace (significant in Git); strip only unescaped trailing spaces.
+  const body = normalizeGitignoreGlob(stripUnescapedTrailingSpaces(negationRule));
+  if (!body) return false;
+  const anchored = body.startsWith('/') || body.slice(0, -1).includes('/');
+  const cleaned = body.replace(/^\/+/, '').replace(/\/+$/, '');
   if (!cleaned) return false;
 
-  // Evaluate ONLY the directory itself (not a synthetic child), because Git cannot re-include
-  // children inside an excluded directory unless the directory itself is re-included.
-  const matcher = picomatch(anchored ? cleaned : [cleaned, `**/${cleaned}`], { dot: true });
+  // Evaluate ONLY the directory itself with nonegate:true so a literal leading '!' in the
+  // filename (e.g. '!!notes') is not interpreted by picomatch as an inverse glob.
+  const matcher = picomatch(anchored ? cleaned : [cleaned, `**/${cleaned}`], {
+    dot: true,
+    nonegate: true,
+  });
   return matcher(canonicalRelDir);
 }
 
@@ -421,7 +438,7 @@ function isPatternActiveInGitignore(
 ): boolean {
   let active = false;
   for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trimEnd();
+    const line = stripUnescapedTrailingSpaces(rawLine);
     if (!line || line.startsWith('#')) continue;
     if (line === pattern) {
       active = true;

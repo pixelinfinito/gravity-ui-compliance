@@ -313,10 +313,11 @@ describe('Phase 1b Task 2.3: GravityCanvasProvider and neutral starter bundle', 
       const updatedGitignore = fs.readFileSync(path.join(negatedRoot, '.gitignore'), 'utf8');
       expect(updatedGitignore.trimEnd().endsWith('/.truecanvas/')).toBe(true);
 
-      // Escaped wildcard (!/\*) and child-only negation (!/.truecanvas/*) do NOT spuriously rewrite .gitignore
+      // Escaped wildcard (!/\*), child-only negation (!/.truecanvas/*), leading-space (! .truecanvas),
+      // and literal leading-bang (!!notes) do NOT spuriously rewrite .gitignore
       const preservedRoot = path.join(outerSandbox, 'preserved-gitignore');
       fs.mkdirSync(preservedRoot, { recursive: true });
-      const preservedContent = '/.truecanvas/\n!/\\*\n!/.truecanvas/*\n';
+      const preservedContent = '/.truecanvas/\n!/\\*\n!/.truecanvas/*\n! .truecanvas\n!!notes\n';
       fs.writeFileSync(path.join(preservedRoot, '.gitignore'), preservedContent);
       const writtenPreserved = writeStarterBundle(preservedRoot, spacedBundle);
       expect(writtenPreserved).not.toContain('.gitignore');

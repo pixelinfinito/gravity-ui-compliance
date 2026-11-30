@@ -57,59 +57,201 @@ check('Track A: registry-gravity-v8.json schema, fallback kits, subpaths & icon 
   assert.equal(d.cacheVerification.deterministicAcrossRuns, true);
 });
 
-function parseSemverTuple(v) {
-  const m = String(v).trim().match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
-  return m ? [Number(m[1]), Number(m[2] ?? 0), Number(m[3] ?? 0)] : null;
+const STRICT_SEMVER_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+
+function parseStrictSemver(v) {
+  if (typeof v !== 'string') return null;
+  const m = STRICT_SEMVER_RE.exec(v.trim());
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    prerelease: m[4] ? m[4].split('.').map((p) => (/^\d+$/.test(p) ? Number(p) : p)) : [],
+  };
 }
 
-function cmpTuple(a, b) {
-  for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return a[i] - b[i];
+function cmpSemver(a, b) {
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  if (a.patch !== b.patch) return a.patch - b.patch;
+  const aPre = a.prerelease;
+  const bPre = b.prerelease;
+  if (aPre.length === 0 && bPre.length === 0) return 0;
+  if (aPre.length === 0) return 1;
+  if (bPre.length === 0) return -1;
+  const len = Math.max(aPre.length, bPre.length);
+  for (let i = 0; i < len; i++) {
+    if (i >= aPre.length) return -1;
+    if (i >= bPre.length) return 1;
+    const x = aPre[i];
+    const y = bPre[i];
+    if (x === y) continue;
+    const xNum = typeof x === 'number';
+    const yNum = typeof y === 'number';
+    if (xNum && yNum) return x - y;
+    if (xNum) return -1;
+    if (yNum) return 1;
+    return x < y ? -1 : 1;
   }
   return 0;
 }
 
+function parsePartialRangeVersion(raw) {
+  const cleaned = raw.trim().replace(/^v/, '');
+  const [corePart, preAndBuild] = cleaned.split('-', 2);
+  const preStr = preAndBuild ? preAndBuild.split('+', 1)[0] : '';
+  const parts = corePart.split('.');
+  if (parts.length < 1 || parts.length > 3) return null;
+  const parsePart = (p) => {
+    if (p === undefined || p === '*' || p === 'x' || p === 'X') return null;
+    if (!/^(?:0|[1-9]\d*)$/.test(p)) return Number.NaN;
+    return Number(p);
+  };
+  const major = parsePart(parts[0]);
+  const minor = parsePart(parts[1]);
+  const patch = parsePart(parts[2]);
+  if (Number.isNaN(major) || Number.isNaN(minor) || Number.isNaN(patch)) return null;
+  const prerelease = preStr
+    ? preStr.split('.').map((p) => (/^\d+$/.test(p) ? Number(p) : p))
+    : [];
+  return { major, minor, patch, prerelease };
+}
+
+function expandComparator(tok) {
+  const trimmed = tok.trim();
+  if (!trimmed || trimmed === '*' || trimmed === 'x' || trimmed === 'X') return [];
+  const opMatch = /^(>=|<=|>|<|=|\^|~)?(.+)$/.exec(trimmed);
+  if (!opMatch) return null;
+  const op = opMatch[1] ?? '';
+  const p = parsePartialRangeVersion(opMatch[2]);
+  if (!p) return null;
+
+  const mk = (major, minor, patch, prerelease = []) => ({ major, minor, patch, prerelease });
+  const isWildMajor = p.major === null;
+  const isWildMinor = p.minor === null;
+  const isWildPatch = p.patch === null;
+
+  if (isWildMajor) {
+    return op === '<' || op === '>' ? [{ op: '<', ver: mk(0, 0, 0) }] : [];
+  }
+
+  if (op === '^') {
+    const lower = mk(p.major, p.minor ?? 0, p.patch ?? 0, p.prerelease);
+    let upper;
+    if (p.major > 0) upper = mk(p.major + 1, 0, 0);
+    else if (!isWildMinor && p.minor > 0) upper = mk(0, p.minor + 1, 0);
+    else if (!isWildMinor && !isWildPatch) upper = mk(0, 0, p.patch + 1);
+    else upper = mk(1, 0, 0);
+    return [
+      { op: '>=', ver: lower },
+      { op: '<', ver: upper },
+    ];
+  }
+  if (op === '~') {
+    const lower = mk(p.major, p.minor ?? 0, p.patch ?? 0, p.prerelease);
+    const upper = isWildMinor ? mk(p.major + 1, 0, 0) : mk(p.major, p.minor + 1, 0);
+    return [
+      { op: '>=', ver: lower },
+      { op: '<', ver: upper },
+    ];
+  }
+  if (op === '' || op === '=') {
+    if (isWildMinor) {
+      return [
+        { op: '>=', ver: mk(p.major, 0, 0) },
+        { op: '<', ver: mk(p.major + 1, 0, 0) },
+      ];
+    }
+    if (isWildPatch) {
+      return [
+        { op: '>=', ver: mk(p.major, p.minor, 0) },
+        { op: '<', ver: mk(p.major, p.minor + 1, 0) },
+      ];
+    }
+    return [{ op: '=', ver: mk(p.major, p.minor, p.patch, p.prerelease) }];
+  }
+  if (op === '>=') {
+    return [{ op: '>=', ver: mk(p.major, p.minor ?? 0, p.patch ?? 0, p.prerelease) }];
+  }
+  if (op === '<') {
+    return [{ op: '<', ver: mk(p.major, p.minor ?? 0, p.patch ?? 0, p.prerelease) }];
+  }
+  if (op === '>') {
+    if (isWildMinor) return [{ op: '>=', ver: mk(p.major + 1, 0, 0) }];
+    if (isWildPatch) return [{ op: '>=', ver: mk(p.major, p.minor + 1, 0) }];
+    return [{ op: '>', ver: mk(p.major, p.minor, p.patch, p.prerelease) }];
+  }
+  if (op === '<=') {
+    if (isWildMinor) return [{ op: '<', ver: mk(p.major + 1, 0, 0) }];
+    if (isWildPatch) return [{ op: '<', ver: mk(p.major, p.minor + 1, 0) }];
+    return [{ op: '<=', ver: mk(p.major, p.minor, p.patch, p.prerelease) }];
+  }
+  return null;
+}
+
 function semverSatisfies(versionStr, rangeStr) {
-  if (!rangeStr) return true;
-  const ver = parseSemverTuple(versionStr);
+  const ver = parseStrictSemver(versionStr);
   if (!ver) return false;
+  if (!rangeStr) return ver.prerelease.length === 0;
   return String(rangeStr)
     .split('||')
     .some((branch) => {
       const cleaned = branch.trim();
       if (!cleaned) return false;
+      let comparators = [];
       if (cleaned.includes(' - ')) {
-        const [lo, hi] = cleaned.split(' - ').map((s) => parseSemverTuple(s));
-        return Boolean(lo && hi && cmpTuple(ver, lo) >= 0 && cmpTuple(ver, hi) <= 0);
+        const [loRaw, hiRaw] = cleaned.split(' - ');
+        const lo = parsePartialRangeVersion(loRaw);
+        const hi = parsePartialRangeVersion(hiRaw);
+        if (!lo || !hi || lo.major === null || hi.major === null) return false;
+        comparators.push({
+          op: '>=',
+          ver: { major: lo.major, minor: lo.minor ?? 0, patch: lo.patch ?? 0, prerelease: lo.prerelease },
+        });
+        if (hi.minor === null) {
+          comparators.push({ op: '<', ver: { major: hi.major + 1, minor: 0, patch: 0, prerelease: [] } });
+        } else if (hi.patch === null) {
+          comparators.push({ op: '<', ver: { major: hi.major, minor: hi.minor + 1, patch: 0, prerelease: [] } });
+        } else {
+          comparators.push({
+            op: '<=',
+            ver: { major: hi.major, minor: hi.minor, patch: hi.patch, prerelease: hi.prerelease },
+          });
+        }
+      } else {
+        const tokens = cleaned
+          .replace(/([<>]=?|~|\^|=)\s+/g, '$1')
+          .split(/\s+/)
+          .filter(Boolean);
+        for (const tok of tokens) {
+          const expanded = expandComparator(tok);
+          if (expanded === null) return false;
+          comparators.push(...expanded);
+        }
       }
-      const tokens = cleaned
-        .replace(/([<>]=?|~|\^)\s+/g, '$1')
-        .split(/\s+/)
-        .filter(Boolean);
-      return tokens.every((tok) => {
-        if (tok === '*' || tok === 'x') return true;
-        if (tok.startsWith('>=')) return cmpTuple(ver, parseSemverTuple(tok.slice(2))) >= 0;
-        if (tok.startsWith('<=')) return cmpTuple(ver, parseSemverTuple(tok.slice(2))) <= 0;
-        if (tok.startsWith('>')) return cmpTuple(ver, parseSemverTuple(tok.slice(1))) > 0;
-        if (tok.startsWith('<')) return cmpTuple(ver, parseSemverTuple(tok.slice(1))) < 0;
-        if (tok.startsWith('^')) {
-          const base = parseSemverTuple(tok.slice(1));
-          if (!base) return false;
-          const upper =
-            base[0] > 0
-              ? [base[0] + 1, 0, 0]
-              : base[1] > 0
-                ? [0, base[1] + 1, 0]
-                : [0, 0, base[2] + 1];
-          return cmpTuple(ver, base) >= 0 && cmpTuple(ver, upper) < 0;
-        }
-        if (tok.startsWith('~')) {
-          const base = parseSemverTuple(tok.slice(1));
-          if (!base) return false;
-          return cmpTuple(ver, base) >= 0 && cmpTuple(ver, [base[0], base[1] + 1, 0]) < 0;
-        }
-        const exact = parseSemverTuple(tok);
-        return Boolean(exact && cmpTuple(ver, exact) === 0);
+
+      // Per npm semver rules, a prerelease target only matches a comparator set if at least
+      // one comparator has a prerelease tag on the same [major, minor, patch] tuple.
+      if (ver.prerelease.length > 0) {
+        const allowed = comparators.some(
+          (c) =>
+            c.ver.prerelease.length > 0 &&
+            c.ver.major === ver.major &&
+            c.ver.minor === ver.minor &&
+            c.ver.patch === ver.patch,
+        );
+        if (!allowed) return false;
+      }
+
+      return comparators.every((c) => {
+        const diff = cmpSemver(ver, c.ver);
+        if (c.op === '>=') return diff >= 0;
+        if (c.op === '<=') return diff <= 0;
+        if (c.op === '>') return diff > 0;
+        if (c.op === '<') return diff < 0;
+        return diff === 0;
       });
     });
 }
@@ -120,17 +262,19 @@ check('Track A: peer-compatibility-23-kits.json flags v7-only and React 18-cappe
   assert.equal(d.summary.totalKits, 23);
   assert.equal(d.kits.length, 23);
 
+  // Assert the intended UIKit 8 & React 19 targets before computing expectations
+  assert.equal(d.summary.targetUikit, '8.3.0', `Unexpected targetUikit: ${d.summary.targetUikit}`);
+  assert.equal(d.summary.targetReact, '19.1.0', `Unexpected targetReact: ${d.summary.targetReact}`);
   const targetUikit = d.summary.targetUikit;
   const targetReact = d.summary.targetReact;
-  assert.ok(parseSemverTuple(targetUikit), `Invalid targetUikit: ${targetUikit}`);
-  assert.ok(parseSemverTuple(targetReact), `Invalid targetReact: ${targetReact}`);
 
   // Independently verify each kit's compatibility flags against its recorded peer ranges
   for (const k of d.kits) {
-    assert.ok(parseSemverTuple(k.latestVersion), `Invalid latestVersion for ${k.name}`);
+    const latestVer = parseStrictSemver(k.latestVersion);
+    assert.ok(latestVer, `Invalid latestVersion for ${k.name}: ${k.latestVersion}`);
     const expectedUikitV8 =
       k.name === '@gravity-ui/uikit'
-        ? parseSemverTuple(k.latestVersion)?.[0] === 8
+        ? latestVer.major === 8 && latestVer.prerelease.length === 0
         : semverSatisfies(targetUikit, k.uikitPeer);
     const expectedReact19 = semverSatisfies(targetReact, k.reactPeer);
     assert.equal(

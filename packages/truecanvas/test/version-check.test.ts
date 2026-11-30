@@ -115,7 +115,14 @@ describe('Phase 1b Task 2.2: Truecanvas startup version-mismatch check', () => {
         JSON.stringify({ name: 'other-pkg', version: PINNED_TRUECANVAS_VERSION }),
       );
 
-      // Run missing-package check in an isolated subprocess with cleared NODE_PATH
+      // Verify no ancestor of missingRoot has node_modules/truecanvas and run with cleared NODE_PATH
+      let ancestor = path.resolve(missingRoot);
+      while (true) {
+        expect(fs.existsSync(path.join(ancestor, 'node_modules', 'truecanvas', 'package.json'))).toBe(false);
+        const parent = path.dirname(ancestor);
+        if (parent === ancestor) break;
+        ancestor = parent;
+      }
       const versionModuleUrl = pathToFileURL(
         path.join(REPO_ROOT, 'packages', 'truecanvas', 'dist', 'version', 'index.js'),
       ).href;

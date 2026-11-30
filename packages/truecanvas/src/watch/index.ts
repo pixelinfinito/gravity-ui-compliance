@@ -538,7 +538,16 @@ export async function startComplianceWatcher(
   let nextCheckToken = 0;
   const activeTokens = new Map<string, number>();
   const lastFileStat = new Map<string, string>();
+  const knownTrackedDirs = new Set<string>();
   const sseClients = new Set<SseClientState>();
+
+  const registerTrackedAncestors = (rel: string): void => {
+    let idx = rel.indexOf('/');
+    while (idx !== -1) {
+      knownTrackedDirs.add(rel.slice(0, idx));
+      idx = rel.indexOf('/', idx + 1);
+    }
+  };
   const timers = new Map<string, NodeJS.Timeout>();
   const watchers: fs.FSWatcher[] = [];
   let overlayServer: http.Server | null = null;
@@ -560,6 +569,7 @@ export async function startComplianceWatcher(
   const allocateToken = (rel: string): number => {
     const token = ++nextCheckToken;
     activeTokens.set(rel, token);
+    registerTrackedAncestors(rel);
     return token;
   };
 
@@ -928,8 +938,13 @@ export async function startComplianceWatcher(
       stat = null;
     }
 
-    // O(1) fast path for ordinary regular file edits (a regular file cannot have tracked descendants)
+    // O(1) fast path for ordinary regular file edits; if this path previously held a tracked
+    // directory replaced by a file, reconcile its vanished descendants first.
     if (stat?.isFile()) {
+      if (knownTrackedDirs.has(relPath)) {
+        reconcileSubtree(absPath);
+        knownTrackedDirs.delete(relPath);
+      }
       if (linter.isWatchedPath(absPath)) {
         scheduleFileCheck(absPath);
       }
@@ -1029,6 +1044,7 @@ export async function startComplianceWatcher(
         const sig = getFileStatSignature(absFile);
         if (sig !== null) {
           lastFileStat.set(rel, sig);
+          registerTrackedAncestors(rel);
         }
       }
     }

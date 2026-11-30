@@ -30,7 +30,7 @@ export interface ProductionBuildAuditOptions {
   framework?: 'auto' | AuditFramework;
   buildDir?: string;
   routeDir?: string;
-  /** Optional Vite deployment base URL prefix (e.g. "/docs/"). Auto-inferred when omitted. */
+  /** Optional Vite deployment base URL prefix (e.g. "/docs/"). Defaults to "/" (root); supply your Vite base for subpath builds. */
   base?: string;
   /**
    * When true, fails closed if `routeDir` is not present on disk (proving the production build
@@ -260,8 +260,18 @@ function walkFilesSorted(dir: string): {
 
   const files: string[] = [];
   const symlinks: string[] = [];
+  const unreadableRoots: Array<{ path: string; reason: string }> = [];
   const walk = (cur: string): void => {
-    const entries = fs.readdirSync(cur, { withFileTypes: true });
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch (err) {
+      unreadableRoots.push({
+        path: cur,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
     for (const entry of entries) {
       const full = path.join(cur, entry.name);
       if (entry.isSymbolicLink()) {
@@ -278,7 +288,7 @@ function walkFilesSorted(dir: string): {
     files: files.sort(),
     symlinks: symlinks.sort(),
     nonDirectoryRoots: [],
-    unreadableRoots: [],
+    unreadableRoots,
   };
 }
 
@@ -369,7 +379,6 @@ function extractLocalScriptSourcesFromHtml(html: string): string[] {
     const tagName = openMatch[1]!.toLowerCase();
     let pos = lt + openMatch[0].length;
     let scriptSrc: string | null = null;
-    let selfClosing = false;
 
     // Parse every attribute on this element so quoted '>' or '<script>' inside other tags are consumed
     while (pos < len) {
@@ -382,7 +391,6 @@ function extractLocalScriptSourcesFromHtml(html: string): string[] {
       }
       if (ch === '/') {
         if (html[pos + 1] === '>') {
-          selfClosing = true;
           pos += 2;
           break;
         }
@@ -440,8 +448,9 @@ function extractLocalScriptSourcesFromHtml(html: string): string[] {
 
     i = pos;
 
-    // Skip body of raw-text / RCDATA elements so literal markup inside <textarea>, <script>, <style>, etc. is ignored
-    if (HTML_RAW_TEXT_TAGS.has(tagName) && (!selfClosing || tagName === 'script')) {
+    // Skip body of raw-text / RCDATA elements so literal markup inside <textarea>, <script>, <style>, etc. is ignored.
+    // Per HTML parsing rules, non-void elements ignore trailing '/>' self-closing slashes.
+    if (HTML_RAW_TEXT_TAGS.has(tagName)) {
       if (tagName === 'plaintext') {
         i = len;
       } else {
@@ -469,33 +478,46 @@ function resolveViteScriptRef(
   basePrefix: string,
   emittedRelFiles: Set<string>,
 ): boolean {
-  if (localRef.startsWith('/')) {
-    // Normalize URL pathname so dot segments like /assets/./app.js match assets/app.js
-    const normalizedPathname = path.posix.normalize(localRef);
-    if (!normalizedPathname.startsWith('/')) return false;
-    const cleaned = normalizedPathname.replace(/^\/+/, '');
-    if (!cleaned || cleaned === '.' || cleaned === '..' || cleaned.startsWith('../')) {
-      return false;
-    }
-    if (basePrefix) {
-      if (!cleaned.startsWith(basePrefix)) return false;
-      return emittedRelFiles.has(cleaned.slice(basePrefix.length));
-    }
-    return emittedRelFiles.has(cleaned);
-  }
+  const basePath = basePrefix ? `/${basePrefix}` : '/';
+  const entryUrl = new URL(`https://vite.local${basePath}index.html`);
 
-  // Relative script ref (resolved relative to dist/index.html)
-  const normalizedRel = path.posix.normalize(localRef);
-  if (
-    !normalizedRel ||
-    normalizedRel === '.' ||
-    normalizedRel === '..' ||
-    normalizedRel.startsWith('../') ||
-    path.posix.isAbsolute(normalizedRel)
-  ) {
+  let resolved: URL;
+  try {
+    resolved = new URL(localRef, entryUrl);
+  } catch {
     return false;
   }
-  return emittedRelFiles.has(normalizedRel);
+  if (resolved.origin !== entryUrl.origin) {
+    return false;
+  }
+  if (!resolved.pathname.startsWith(basePath)) {
+    return false;
+  }
+
+  const encodedRel = resolved.pathname.slice(basePath.length);
+  if (!encodedRel) return false;
+
+  const decodedSegments: string[] = [];
+  for (const seg of encodedRel.split('/')) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return false;
+    }
+    if (
+      !decoded ||
+      decoded === '.' ||
+      decoded === '..' ||
+      decoded.includes('/') ||
+      decoded.includes('\\')
+    ) {
+      return false;
+    }
+    decodedSegments.push(decoded);
+  }
+
+  return emittedRelFiles.has(decodedSegments.join('/'));
 }
 
 function sortAndDedupeFindings(
