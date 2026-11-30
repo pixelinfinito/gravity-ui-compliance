@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { OVERLAY_DOM_MARKER } from '../overlay/constants.js';
@@ -29,6 +30,8 @@ export interface ProductionBuildAuditOptions {
   framework?: 'auto' | AuditFramework;
   buildDir?: string;
   routeDir?: string;
+  /** Optional Vite deployment base URL prefix (e.g. "/docs/"). Defaults to "/" (root); supply your Vite base for subpath builds. */
+  base?: string;
   /**
    * When true, fails closed if `routeDir` is not present on disk (proving the production build
    * stays isolated even when a local Truecanvas session has generated `routeDir` on disk).
@@ -61,12 +64,16 @@ const NEXT_ROUTE_MANIFESTS = [
   'server/middleware-manifest.json',
 ] as const;
 
-// Scan all emitted client static assets and all emitted server entry points (pages, app, chunks,
-// middleware.js, instrumentation.js, edge runtimes, etc.).
 const NEXT_BUNDLE_SUBDIRS = ['static', 'server'] as const;
 
 const TEXT_BUNDLE_EXT_RE = /\.(?:js|mjs|cjs|css|html|json|rsc|meta|map)$/i;
 const EMITTED_CODE_EXT_RE = /\.(?:js|mjs|cjs|html)$/i;
+const PROTECTED_TOP_SEGMENTS = new Set([
+  '.git',
+  'node_modules',
+  '.next',
+  '.truecanvas-build-stash',
+]);
 
 interface ForbiddenMatcher {
   label: string;
@@ -91,8 +98,9 @@ function deriveRouteSegment(canonicalRouteDir: string): string | null {
 /**
  * Builds separate matchers for:
  * - `pathAndManifest`: routes, manifest keys, and emitted file paths (matches `truecanvas` paths/routes)
- * - `bundleContent`: emitted JS/CSS/HTML content (matches static/minified/dynamic imports, require,
- *   runtime markers, and overlay markers without false-positiving on plain prose mentioning "Truecanvas")
+ * - `bundleContent`: emitted JS/CSS/HTML content (matches static/minified/dynamic imports with
+ *   optional whitespace before `(`, CommonJS require, runtime markers, and overlay markers without
+ *   false-positiving on plain prose mentioning "Truecanvas")
  */
 function buildForbiddenMatchers(
   canonicalRouteDir: string,
@@ -122,12 +130,12 @@ function buildForbiddenMatchers(
   ];
 
   const bundleContent: ForbiddenMatcher[] = [
-    // Static/minified ESM imports & re-exports (`import'truecanvas'`, `from"truecanvas"`),
-    // CommonJS require, dynamic import(), bundler subpath imports, and Truecanvas runtime routes
+    // Static/minified ESM imports & re-exports, spaced or unspaced dynamic `import (...)` and
+    // CommonJS `require (...)`, bundler subpath imports, and Truecanvas runtime routes
     {
       label: 'truecanvas',
       regex:
-        /(?:\b(?:from|import)\s*["']truecanvas(?:\/[^"']*)?["']|\brequire\(\s*["']truecanvas(?:\/[^"']*)?["']\s*\)|\bimport\(\s*["']truecanvas(?:\/[^"']*)?["']\s*\)|["']truecanvas\/(?:vite|next|runtime|core)["']|node_modules\/truecanvas\/|\/truecanvas\/(?:__preview|main)\b)/i,
+        /(?:\b(?:from|import)\s*["']truecanvas(?:\/[^"']*)?["']|\b(?:require|import)\s*\(\s*["']truecanvas(?:\/[^"']*)?["']\s*\)|["']truecanvas\/(?:vite|next|runtime|core)["']|node_modules\/truecanvas\/|\/truecanvas\/(?:__preview|main)\b)/i,
     },
     ...shared,
   ];
@@ -164,8 +172,41 @@ function buildForbiddenMatchers(
   return { pathAndManifest, bundleContent };
 }
 
-function detectFramework(absCwd: string, explicit?: 'auto' | AuditFramework): AuditFramework {
+function hasLegacyViteRootManifest(absDir: string): boolean {
+  const absRootManifest = path.join(absDir, 'manifest.json');
+  try {
+    const stat = fs.lstatSync(absRootManifest);
+    if (!stat.isFile() || stat.isSymbolicLink()) return false;
+    const parsed: unknown = JSON.parse(fs.readFileSync(absRootManifest, 'utf8'));
+    return isPlainObject(parsed) && isViteChunkManifestShape(parsed);
+  } catch {
+    return false;
+  }
+}
+
+function detectFramework(
+  absCwd: string,
+  explicit?: 'auto' | AuditFramework,
+  buildDir?: string,
+): AuditFramework {
   if (explicit && explicit !== 'auto') return explicit;
+
+  // When a custom buildDir is provided, inspect framework-specific markers inside it first
+  if (buildDir) {
+    const absSelected = path.resolve(absCwd, buildDir);
+    if (fs.existsSync(absSelected) && fs.statSync(absSelected).isDirectory()) {
+      const hasNextMarker = NEXT_ROUTE_MANIFESTS.some((m) =>
+        fs.existsSync(path.join(absSelected, m)),
+      );
+      const hasViteMarker =
+        fs.existsSync(path.join(absSelected, '.vite/manifest.json')) ||
+        fs.existsSync(path.join(absSelected, 'index.html')) ||
+        hasLegacyViteRootManifest(absSelected);
+      if (hasNextMarker && !hasViteMarker) return 'next';
+      if (hasViteMarker && !hasNextMarker) return 'vite';
+    }
+  }
+
   const hasNext = fs.existsSync(path.join(absCwd, '.next'));
   const hasDist = fs.existsSync(path.join(absCwd, 'dist'));
   if (hasNext && !hasDist) return 'next';
@@ -190,12 +231,47 @@ function detectFramework(absCwd: string, explicit?: 'auto' | AuditFramework): Au
   return 'vite';
 }
 
-function walkFilesSorted(dir: string): { files: string[]; symlinks: string[] } {
-  if (!fs.existsSync(dir)) return { files: [], symlinks: [] };
+function walkFilesSorted(dir: string): {
+  files: string[];
+  symlinks: string[];
+  nonDirectoryRoots: string[];
+  unreadableRoots: Array<{ path: string; reason: string }>;
+} {
+  let rootStat: fs.Stats;
+  try {
+    rootStat = fs.lstatSync(dir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { files: [], symlinks: [], nonDirectoryRoots: [], unreadableRoots: [] };
+    }
+    return {
+      files: [],
+      symlinks: [],
+      nonDirectoryRoots: [],
+      unreadableRoots: [{ path: dir, reason: err instanceof Error ? err.message : String(err) }],
+    };
+  }
+  if (rootStat.isSymbolicLink()) {
+    return { files: [], symlinks: [dir], nonDirectoryRoots: [], unreadableRoots: [] };
+  }
+  if (!rootStat.isDirectory()) {
+    return { files: [], symlinks: [], nonDirectoryRoots: [dir], unreadableRoots: [] };
+  }
+
   const files: string[] = [];
   const symlinks: string[] = [];
+  const unreadableRoots: Array<{ path: string; reason: string }> = [];
   const walk = (cur: string): void => {
-    const entries = fs.readdirSync(cur, { withFileTypes: true });
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch (err) {
+      unreadableRoots.push({
+        path: cur,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
     for (const entry of entries) {
       const full = path.join(cur, entry.name);
       if (entry.isSymbolicLink()) {
@@ -208,7 +284,12 @@ function walkFilesSorted(dir: string): { files: string[]; symlinks: string[] } {
     }
   };
   walk(dir);
-  return { files: files.sort(), symlinks: symlinks.sort() };
+  return {
+    files: files.sort(),
+    symlinks: symlinks.sort(),
+    nonDirectoryRoots: [],
+    unreadableRoots,
+  };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -216,12 +297,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Distinguishes Vite's chunk-map manifest (`{ "index.html": { file: "assets/..." } }`)
- * from a PWA web app manifest (`{ name: "...", icons: [...] }`).
+ * Distinguishes a non-empty Vite chunk-map manifest (`{ "index.html": { file: "assets/..." } }`)
+ * from an empty `{}` object or a PWA web app manifest (`{ name: "...", icons: [...] }`).
  */
 function isViteChunkManifestShape(parsed: Record<string, unknown>): boolean {
   const entries = Object.values(parsed);
-  if (entries.length === 0) return true;
+  if (entries.length === 0) return false;
   return entries.every(
     (entry) => isPlainObject(entry) && typeof entry.file === 'string' && entry.file.length > 0,
   );
@@ -238,6 +319,205 @@ function collectJsonStrings(value: unknown, out: string[]): void {
       collectJsonStrings(v, out);
     }
   }
+}
+
+const HTML_RAW_TEXT_TAGS = new Set([
+  'script',
+  'style',
+  'textarea',
+  'title',
+  'xmp',
+  'iframe',
+  'noembed',
+  'noframes',
+  'plaintext',
+]);
+
+/**
+ * Strictly-advancing HTML tokenizer that extracts exact `src` attributes (double-quoted, single-quoted,
+ * or unquoted) from actual `<script>` elements while properly consuming other elements' quoted attributes,
+ * HTML comments, and raw-text/RCDATA element bodies (`<textarea>`, `<title>`, `<style>`, `<script>`, etc.).
+ */
+function extractLocalScriptSourcesFromHtml(html: string): string[] {
+  const refs: string[] = [];
+  const len = html.length;
+  let i = 0;
+
+  while (i < len) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) break;
+
+    // 1. HTML comments: <!-- ... -->
+    if (html.startsWith('<!--', lt)) {
+      const endComment = html.indexOf('-->', lt + 4);
+      i = endComment === -1 ? len : endComment + 3;
+      continue;
+    }
+
+    // 2. Declarations / DOCTYPE / CDATA / processing instructions (<!...> or <?...>)
+    const nextChar = html[lt + 1];
+    if (nextChar === '!' || nextChar === '?') {
+      const gt = html.indexOf('>', lt + 2);
+      i = gt === -1 ? len : gt + 1;
+      continue;
+    }
+
+    // 3. Closing tags: </...>
+    if (nextChar === '/') {
+      const gt = html.indexOf('>', lt + 2);
+      i = gt === -1 ? len : gt + 1;
+      continue;
+    }
+
+    // 4. Opening tags: <tagName ...>
+    const openMatch = /^<([a-zA-Z][^\s/>]*)/.exec(html.slice(lt));
+    if (!openMatch) {
+      i = lt + 1;
+      continue;
+    }
+
+    const tagName = openMatch[1]!.toLowerCase();
+    let pos = lt + openMatch[0].length;
+    let scriptSrc: string | null = null;
+
+    // Parse every attribute on this element so quoted '>' or '<script>' inside other tags are consumed
+    while (pos < len) {
+      while (pos < len && /\s/.test(html[pos]!)) pos += 1;
+      if (pos >= len) break;
+      const ch = html[pos]!;
+      if (ch === '>') {
+        pos += 1;
+        break;
+      }
+      if (ch === '/') {
+        if (html[pos + 1] === '>') {
+          pos += 2;
+          break;
+        }
+        // Stray '/' inside tag: consume and continue (guarantees forward progress)
+        pos += 1;
+        continue;
+      }
+      if (ch === '=') {
+        // Stray '=' without attribute name: consume and continue
+        pos += 1;
+        continue;
+      }
+
+      // Read attribute name (guaranteed >= 1 char)
+      const nameStart = pos;
+      while (pos < len && !/[\s=/>]/.test(html[pos]!)) pos += 1;
+      const attrName = html.slice(nameStart, pos).toLowerCase();
+
+      while (pos < len && /\s/.test(html[pos]!)) pos += 1;
+      let attrValue: string | null = null;
+      if (html[pos] === '=') {
+        pos += 1;
+        while (pos < len && /\s/.test(html[pos]!)) pos += 1;
+        if (pos < len && (html[pos] === '"' || html[pos] === "'")) {
+          const quote = html[pos]!;
+          pos += 1;
+          const valStart = pos;
+          const valEnd = html.indexOf(quote, pos);
+          if (valEnd === -1) {
+            attrValue = html.slice(valStart);
+            pos = len;
+          } else {
+            attrValue = html.slice(valStart, valEnd);
+            pos = valEnd + 1;
+          }
+        } else {
+          const valStart = pos;
+          while (pos < len && !/[\s>]/.test(html[pos]!)) pos += 1;
+          attrValue = html.slice(valStart, pos);
+        }
+      }
+
+      if (tagName === 'script' && attrName === 'src' && attrValue !== null && scriptSrc === null) {
+        scriptSrc = attrValue;
+      }
+    }
+
+    if (tagName === 'script' && scriptSrc !== null) {
+      const trimmed = scriptSrc.trim();
+      if (trimmed && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(trimmed)) {
+        const withoutQuery = trimmed.split(/[?#]/)[0] ?? '';
+        if (withoutQuery) refs.push(withoutQuery);
+      }
+    }
+
+    i = pos;
+
+    // Skip body of raw-text / RCDATA elements so literal markup inside <textarea>, <script>, <style>, etc. is ignored.
+    // Per HTML parsing rules, non-void elements ignore trailing '/>' self-closing slashes.
+    if (HTML_RAW_TEXT_TAGS.has(tagName)) {
+      if (tagName === 'plaintext') {
+        i = len;
+      } else {
+        const closeRe = new RegExp(`</${tagName}(?=[\\s>/])[^>]*>`, 'i');
+        const closeMatch = closeRe.exec(html.slice(i));
+        i = closeMatch ? i + closeMatch.index + closeMatch[0].length : len;
+      }
+    }
+  }
+
+  return refs;
+}
+
+function normalizeBasePrefix(base?: string): string {
+  if (!base) return '';
+  const normalized = path.posix.normalize(`/${base.trim()}`).replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    return '';
+  }
+  return `${normalized}/`;
+}
+
+function resolveViteScriptRef(
+  localRef: string,
+  basePrefix: string,
+  emittedRelFiles: Set<string>,
+): boolean {
+  const basePath = basePrefix ? `/${basePrefix}` : '/';
+  const entryUrl = new URL(`https://vite.local${basePath}index.html`);
+
+  let resolved: URL;
+  try {
+    resolved = new URL(localRef, entryUrl);
+  } catch {
+    return false;
+  }
+  if (resolved.origin !== entryUrl.origin) {
+    return false;
+  }
+  if (!resolved.pathname.startsWith(basePath)) {
+    return false;
+  }
+
+  const encodedRel = resolved.pathname.slice(basePath.length);
+  if (!encodedRel) return false;
+
+  const decodedSegments: string[] = [];
+  for (const seg of encodedRel.split('/')) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return false;
+    }
+    if (
+      !decoded ||
+      decoded === '.' ||
+      decoded === '..' ||
+      decoded.includes('/') ||
+      decoded.includes('\\')
+    ) {
+      return false;
+    }
+    decodedSegments.push(decoded);
+  }
+
+  return emittedRelFiles.has(decodedSegments.join('/'));
 }
 
 function sortAndDedupeFindings(
@@ -271,7 +551,7 @@ export function auditProductionBuild(
   options: ProductionBuildAuditOptions,
 ): ProductionBuildAuditResult {
   const absCwd = path.resolve(options.cwd);
-  const framework = detectFramework(absCwd, options.framework);
+  const framework = detectFramework(absCwd, options.framework, options.buildDir);
   const rawBuildDir = options.buildDir ?? (framework === 'next' ? '.next' : 'dist');
   const rawRouteDir = options.routeDir ?? (framework === 'next' ? 'app/truecanvas' : '.truecanvas');
 
@@ -283,7 +563,6 @@ export function auditProductionBuild(
     path.relative(absCwd, absRouteDir).replace(/\\/g, '/').replace(/\/+$/, '') ||
     rawRouteDir.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
 
-  // Strictly require an existing non-empty directory (not an ordinary file) for routeDir presence
   const routeDirPresentOnDisk =
     fs.existsSync(absRouteDir) &&
     fs.statSync(absRouteDir).isDirectory() &&
@@ -305,12 +584,21 @@ export function auditProductionBuild(
     });
   }
 
-  if (!fs.existsSync(absBuildDir) || !fs.statSync(absBuildDir).isDirectory()) {
+  let buildDirStat: fs.Stats | null = null;
+  try {
+    buildDirStat = fs.lstatSync(absBuildDir);
+  } catch {
+    buildDirStat = null;
+  }
+
+  if (!buildDirStat || buildDirStat.isSymbolicLink() || !buildDirStat.isDirectory()) {
     findings.push({
-      category: 'missing-build',
+      category: buildDirStat?.isSymbolicLink() ? 'emitted-path' : 'missing-build',
       file: buildDirRel,
-      pattern: buildDirRel,
-      message: `Production build directory "${buildDirRel}" does not exist. Run the production build before auditing.`,
+      pattern: buildDirStat?.isSymbolicLink() ? 'symlink' : buildDirRel,
+      message: buildDirStat?.isSymbolicLink()
+        ? `Unsupported symbolic link "${buildDirRel}" used as production build directory.`
+        : `Production build directory "${buildDirRel}" does not exist. Run the production build before auditing.`,
     });
     return {
       schemaVersion: '1.0.0',
@@ -348,6 +636,8 @@ export function auditProductionBuild(
 
   let bundleFiles: string[] = [];
   const symlinks: string[] = [];
+  const nonDirectoryRoots: string[] = [];
+  const unreadableRoots: Array<{ path: string; reason: string }> = [];
   const inspectedManifestSet = new Set<string>();
 
   if (framework === 'next') {
@@ -397,6 +687,8 @@ export function auditProductionBuild(
       const walked = walkFilesSorted(path.join(absBuildDir, subdir));
       bundleFiles.push(...walked.files);
       symlinks.push(...walked.symlinks);
+      nonDirectoryRoots.push(...walked.nonDirectoryRoots);
+      unreadableRoots.push(...walked.unreadableRoots);
     }
     bundleFiles = bundleFiles.filter((f) => !inspectedManifestSet.has(path.resolve(f)));
 
@@ -411,19 +703,42 @@ export function auditProductionBuild(
     }
   } else {
     // Vite production build
+    const walked = walkFilesSorted(absBuildDir);
+    bundleFiles = walked.files;
+    symlinks.push(...walked.symlinks);
+    nonDirectoryRoots.push(...walked.nonDirectoryRoots);
+    unreadableRoots.push(...walked.unreadableRoots);
+    const emittedFileSet = new Set(bundleFiles.map((f) => path.resolve(f)));
+    const emittedRelFiles = new Set(
+      bundleFiles.map((f) => path.relative(absBuildDir, f).replace(/\\/g, '/')),
+    );
+
     const absIndexHtml = path.join(absBuildDir, 'index.html');
-    if (fs.existsSync(absIndexHtml)) {
+    if (emittedFileSet.has(path.resolve(absIndexHtml))) {
       const relFromCwd = path.relative(absCwd, absIndexHtml).replace(/\\/g, '/');
       inspectedManifests.push(relFromCwd);
       inspectedManifestSet.add(path.resolve(absIndexHtml));
-      const raw = fs.readFileSync(absIndexHtml, 'utf8');
-      checkStringsAgainstMatchers('route-manifest', relFromCwd, [raw], bundleContent);
+      // Verify local <script src="..."> references in index.html resolve to inspected files in dist/
+      // (Content itself is scanned once in the bundle loop below to avoid duplicate findings.)
+      const htmlContent = fs.readFileSync(absIndexHtml, 'utf8');
+      const localRefs = extractLocalScriptSourcesFromHtml(htmlContent);
+      const basePrefix = normalizeBasePrefix(options.base);
+      for (const localRef of localRefs) {
+        if (!resolveViteScriptRef(localRef, basePrefix, emittedRelFiles)) {
+          findings.push({
+            category: 'missing-bundles',
+            file: relFromCwd,
+            pattern: localRef,
+            message: `Vite entry "${relFromCwd}" references local script "${localRef}", which was not found in "${buildDirRel}"${basePrefix ? ` under base "/${basePrefix}"` : ''}.`,
+          });
+        }
+      }
     }
 
     const absDotViteManifest = path.join(absBuildDir, '.vite/manifest.json');
     const absRootManifest = path.join(absBuildDir, 'manifest.json');
 
-    if (fs.existsSync(absDotViteManifest)) {
+    if (emittedFileSet.has(path.resolve(absDotViteManifest))) {
       const relFromCwd = path.relative(absCwd, absDotViteManifest).replace(/\\/g, '/');
       inspectedManifests.push(relFromCwd);
       inspectedManifestSet.add(path.resolve(absDotViteManifest));
@@ -445,7 +760,7 @@ export function auditProductionBuild(
             category: 'invalid-manifest',
             file: relFromCwd,
             pattern: 'manifest-shape',
-            message: `Vite production manifest "${relFromCwd}" does not have a valid chunk-map object shape.`,
+            message: `Vite production manifest "${relFromCwd}" must be a non-empty chunk-map object.`,
           });
         } else {
           const strings: string[] = [];
@@ -453,8 +768,8 @@ export function auditProductionBuild(
           checkStringsAgainstMatchers('route-manifest', relFromCwd, strings, pathAndManifest);
         }
       }
-    } else if (fs.existsSync(absRootManifest)) {
-      // Distinguish legacy Vite root manifest.json from a PWA web app manifest copied from public/
+    } else if (emittedFileSet.has(path.resolve(absRootManifest))) {
+      // Distinguish legacy non-empty Vite root manifest.json from a PWA web app manifest
       const relFromCwd = path.relative(absCwd, absRootManifest).replace(/\\/g, '/');
       const raw = fs.readFileSync(absRootManifest, 'utf8');
       let parsed: unknown;
@@ -477,13 +792,9 @@ export function auditProductionBuild(
         category: 'missing-manifest',
         file: buildDirRel,
         pattern: 'vite-manifest',
-        message: `No Vite production entry or build manifest found under "${buildDirRel}". Expected at least one of: index.html, .vite/manifest.json, or a legacy Vite chunk manifest.json.`,
+        message: `No Vite production entry or non-empty build manifest found under "${buildDirRel}". Expected at least one of: index.html, .vite/manifest.json, or a legacy Vite chunk manifest.json.`,
       });
     }
-
-    const walked = walkFilesSorted(absBuildDir);
-    bundleFiles = walked.files;
-    symlinks.push(...walked.symlinks);
 
     const hasEmittedCode = bundleFiles.some((f) => EMITTED_CODE_EXT_RE.test(f));
     if (!hasEmittedCode) {
@@ -496,7 +807,6 @@ export function auditProductionBuild(
     }
   }
 
-  // Fail closed on any symbolic links emitted inside build output
   for (const absLink of [...new Set(symlinks)].sort()) {
     const relFromCwd = path.relative(absCwd, absLink).replace(/\\/g, '/');
     findings.push({
@@ -504,6 +814,26 @@ export function auditProductionBuild(
       file: relFromCwd,
       pattern: 'symlink',
       message: `Unsupported symbolic link "${relFromCwd}" found in production build output; audit cannot verify symlinked artifacts safely.`,
+    });
+  }
+
+  for (const absBadRoot of [...new Set(nonDirectoryRoots)].sort()) {
+    const relFromCwd = path.relative(absCwd, absBadRoot).replace(/\\/g, '/');
+    findings.push({
+      category: 'emitted-path',
+      file: relFromCwd,
+      pattern: 'non-directory-root',
+      message: `Expected directory at "${relFromCwd}" in production build output, but found a non-directory entry.`,
+    });
+  }
+
+  for (const unreadable of unreadableRoots) {
+    const relFromCwd = path.relative(absCwd, unreadable.path).replace(/\\/g, '/');
+    findings.push({
+      category: 'emitted-path',
+      file: relFromCwd,
+      pattern: 'unreadable-root',
+      message: `Failed to inspect production build directory "${relFromCwd}": ${unreadable.reason}.`,
     });
   }
 
@@ -564,18 +894,45 @@ const STASH_CONTAINER_DIR = '.truecanvas-build-stash';
 function realpathOfDeepestExisting(targetPath: string): string {
   let current = path.resolve(targetPath);
   const remainder: string[] = [];
-  while (!fs.existsSync(current)) {
-    const parent = path.dirname(current);
-    if (parent === current) return path.resolve(targetPath);
-    remainder.unshift(path.basename(current));
-    current = parent;
+  while (true) {
+    try {
+      fs.lstatSync(current);
+      break;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.resolve(targetPath);
+      remainder.unshift(path.basename(current));
+      current = parent;
+    }
   }
   return path.join(fs.realpathSync(current), ...remainder);
 }
 
 function isStrictlyInside(parentReal: string, childReal: string): boolean {
   const rel = path.relative(parentReal, childReal).replace(/\\/g, '/');
-  return Boolean(rel && rel !== '.' && rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel));
+  return Boolean(
+    rel && rel !== '.' && rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel),
+  );
+}
+
+function assertNoSymlinkPathComponents(baseDir: string, targetPath: string, label: string): void {
+  const rel = path.relative(baseDir, targetPath).replace(/\\/g, '/');
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) {
+    throw new Error(`Refused ${label} "${targetPath}": outside "${baseDir}".`);
+  }
+  let cur = baseDir;
+  for (const seg of rel.split('/')) {
+    cur = path.join(cur, seg);
+    let stat: fs.Stats | null = null;
+    try {
+      stat = fs.lstatSync(cur);
+    } catch {
+      stat = null;
+    }
+    if (stat && stat.isSymbolicLink()) {
+      throw new Error(`Refused symlinked path component "${cur}" for ${label}.`);
+    }
+  }
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -596,7 +953,7 @@ function assertContainedRouteDir(cwd: string, routeDir: string): {
   canonicalRel: string;
 } {
   const absCwd = path.resolve(cwd);
-  const realCwd = fs.existsSync(absCwd) ? fs.realpathSync(absCwd) : absCwd;
+  const realCwd = realpathOfDeepestExisting(absCwd);
   const trimmed = routeDir.trim();
   if (!trimmed) {
     throw new Error('withTruecanvasIsolation requires a non-empty "routeDir" subdirectory.');
@@ -609,18 +966,13 @@ function assertContainedRouteDir(cwd: string, routeDir: string): {
     );
   }
   const topSegment = rel.split('/')[0]!;
-  if (
-    topSegment === '.git' ||
-    topSegment === 'node_modules' ||
-    topSegment === '.next' ||
-    topSegment === STASH_CONTAINER_DIR
-  ) {
-    throw new Error(
-      `withTruecanvasIsolation refused protected directory "${rel}" as routeDir.`,
-    );
+  if (PROTECTED_TOP_SEGMENTS.has(topSegment)) {
+    throw new Error(`withTruecanvasIsolation refused protected directory "${rel}" as routeDir.`);
   }
 
-  // Enforce realpath containment against symlinked ancestors or symlinked routeDir
+  // Reject symlinked components along routeDir and verify resolved path is strictly inside realCwd
+  // AND not inside a protected directory (even via symlinked ancestors)
+  assertNoSymlinkPathComponents(absCwd, absRouteDir, 'routeDir');
   const realRouteParent = realpathOfDeepestExisting(path.dirname(absRouteDir));
   const realRouteResolved = realpathOfDeepestExisting(absRouteDir);
   if (
@@ -628,34 +980,65 @@ function assertContainedRouteDir(cwd: string, routeDir: string): {
     !isStrictlyInside(realCwd, realRouteResolved)
   ) {
     throw new Error(
-      `withTruecanvasIsolation refused routeDir "${routeDir}": symlinked path resolves outside project root "${realCwd}".`,
+      `withTruecanvasIsolation refused routeDir "${routeDir}": resolved path escapes project root "${realCwd}".`,
     );
   }
-  if (fs.existsSync(absRouteDir) && fs.lstatSync(absRouteDir).isSymbolicLink()) {
+  const resolvedRel = path.relative(realCwd, realRouteResolved).replace(/\\/g, '/');
+  const resolvedTop = resolvedRel.split('/')[0]!;
+  if (PROTECTED_TOP_SEGMENTS.has(resolvedTop)) {
     throw new Error(
-      `withTruecanvasIsolation refused symlinked routeDir "${routeDir}".`,
+      `withTruecanvasIsolation refused routeDir "${routeDir}": resolves into protected directory "${resolvedRel}".`,
     );
   }
 
   return { absCwd, realCwd, absRouteDir, canonicalRel: rel };
 }
 
-function getStashEntryPaths(absCwd: string, canonicalRel: string): {
+interface StashEntryPaths {
   stashRoot: string;
   entryDir: string;
   dataDir: string;
   metaFile: string;
-} {
+}
+
+function getStashEntryPaths(absCwd: string, canonicalRel: string): StashEntryPaths {
   const stashRoot = path.join(absCwd, STASH_CONTAINER_DIR);
-  // Reversible collision-free encoding of canonicalRel
-  const key = Buffer.from(canonicalRel, 'utf8').toString('base64url');
-  const entryDir = path.join(stashRoot, key);
+  // Bounded fixed-length digest prevents ENAMETOOLONG on deep nested routeDirs;
+  // full canonicalRel is persisted and verified inside meta.json.
+  const digest = crypto.createHash('sha256').update(canonicalRel, 'utf8').digest('hex').slice(0, 32);
+  const entryDir = path.join(stashRoot, digest);
   return {
     stashRoot,
     entryDir,
     dataDir: path.join(entryDir, 'route'),
     metaFile: path.join(entryDir, 'meta.json'),
   };
+}
+
+function getLegacyStashEntryPaths(absCwd: string, canonicalRel: string): StashEntryPaths | null {
+  const encoded = Buffer.from(canonicalRel, 'utf8').toString('base64url');
+  if (!encoded) return null;
+  const stashRoot = path.join(absCwd, STASH_CONTAINER_DIR);
+  const entryDir = path.join(stashRoot, encoded);
+  return {
+    stashRoot,
+    entryDir,
+    dataDir: path.join(entryDir, 'route'),
+    metaFile: path.join(entryDir, 'meta.json'),
+  };
+}
+
+function safePathExists(targetPath: string): boolean {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENAMETOOLONG' || code === 'ENOTDIR') {
+      return false;
+    }
+    throw err;
+  }
 }
 
 function tryCleanupEmptyDir(dir: string): void {
@@ -675,8 +1058,9 @@ interface StashMeta {
 }
 
 function readStashMeta(metaFile: string): StashMeta | null {
-  if (!fs.existsSync(metaFile)) return null;
   try {
+    const stat = fs.lstatSync(metaFile);
+    if (!stat.isFile() || stat.isSymbolicLink()) return null;
     const parsed = JSON.parse(fs.readFileSync(metaFile, 'utf8')) as Partial<StashMeta>;
     if (
       parsed &&
@@ -687,7 +1071,7 @@ function readStashMeta(metaFile: string): StashMeta | null {
       return parsed as StashMeta;
     }
   } catch {
-    // Unreadable metadata -> treat as unknown owner (do not recover blindly)
+    // Missing or unreadable metadata
   }
   return null;
 }
@@ -706,53 +1090,126 @@ export function withTruecanvasIsolation<T extends Record<string, unknown>>(
     options.cwd ?? process.cwd(),
     options.routeDir ?? 'app/truecanvas',
   );
-  const { stashRoot, entryDir, dataDir, metaFile } = getStashEntryPaths(absCwd, canonicalRel);
+  const primaryPaths = getStashEntryPaths(absCwd, canonicalRel);
+  const legacyPaths = getLegacyStashEntryPaths(absCwd, canonicalRel);
+  const { stashRoot, entryDir, dataDir, metaFile } = primaryPaths;
+
+  const assertStashPathsSafe = (paths: StashEntryPaths = primaryPaths) => {
+    assertNoSymlinkPathComponents(absCwd, paths.stashRoot, 'stashRoot');
+    assertNoSymlinkPathComponents(absCwd, paths.entryDir, 'stash entryDir');
+    assertNoSymlinkPathComponents(absCwd, paths.dataDir, 'stash dataDir');
+    assertNoSymlinkPathComponents(absCwd, paths.metaFile, 'stash metaFile');
+    for (const p of [paths.stashRoot, paths.entryDir, paths.dataDir, paths.metaFile]) {
+      const resolved = realpathOfDeepestExisting(p);
+      if (!isStrictlyInside(realCwd, resolved)) {
+        throw new Error(`withTruecanvasIsolation refused stash path "${p}": escapes "${realCwd}".`);
+      }
+    }
+  };
+
+  const recoverOrphanedStash = (paths: StashEntryPaths): boolean => {
+    if (!safePathExists(paths.dataDir) || fs.existsSync(absRouteDir)) return false;
+    assertStashPathsSafe(paths);
+    const meta = readStashMeta(paths.metaFile);
+    if (!meta || meta.canonicalRel !== canonicalRel || isProcessAlive(meta.pid)) {
+      return false;
+    }
+    assertContainedRouteDir(absCwd, canonicalRel);
+    fs.mkdirSync(path.dirname(absRouteDir), { recursive: true });
+    fs.renameSync(paths.dataDir, absRouteDir);
+    try {
+      fs.rmSync(paths.metaFile, { force: true });
+    } catch {}
+    tryCleanupEmptyDir(paths.entryDir);
+    tryCleanupEmptyDir(paths.stashRoot);
+    return true;
+  };
 
   return (phase: string): T => {
-    // Re-validate realpath containment at phase invocation time before any filesystem move
-    const realStashRoot = realpathOfDeepestExisting(stashRoot);
-    if (!isStrictlyInside(realCwd, realStashRoot)) {
-      throw new Error(
-        `withTruecanvasIsolation refused stash directory "${stashRoot}": resolves outside "${realCwd}".`,
-      );
+    assertStashPathsSafe(primaryPaths);
+    const legacyEntryExists = legacyPaths ? safePathExists(legacyPaths.entryDir) : false;
+    if (legacyPaths && legacyEntryExists) {
+      assertStashPathsSafe(legacyPaths);
     }
 
-    // Recover orphaned stash ONLY when verified to belong to this canonicalRel and owning PID is dead
-    if (phase !== 'phase-production-build' && fs.existsSync(dataDir) && !fs.existsSync(absRouteDir)) {
-      const meta = readStashMeta(metaFile);
-      if (meta && meta.canonicalRel === canonicalRel && !isProcessAlive(meta.pid)) {
-        fs.mkdirSync(path.dirname(absRouteDir), { recursive: true });
-        fs.renameSync(dataDir, absRouteDir);
-        try {
-          fs.rmSync(metaFile, { force: true });
-        } catch {}
-        tryCleanupEmptyDir(entryDir);
-        tryCleanupEmptyDir(stashRoot);
+    // Recover orphaned stash (including legacy base64url stash entries) when verified to belong
+    // to this canonicalRel and owning PID is dead
+    if (phase !== 'phase-production-build' && !fs.existsSync(absRouteDir)) {
+      if (!recoverOrphanedStash(primaryPaths) && legacyPaths && legacyEntryExists) {
+        recoverOrphanedStash(legacyPaths);
       }
     }
 
     if (phase === 'phase-production-build') {
-      // Re-verify routeDir containment right before rename
       assertContainedRouteDir(absCwd, canonicalRel);
+
+      // Reject overlapping production builds (across primary or legacy stash entries) before shortcutting
+      const candidateEntries =
+        legacyPaths && legacyEntryExists ? [primaryPaths, legacyPaths] : [primaryPaths];
+      for (const candidate of candidateEntries) {
+        const existingMeta = readStashMeta(candidate.metaFile);
+        if (
+          existingMeta &&
+          existingMeta.canonicalRel === canonicalRel &&
+          existingMeta.pid !== process.pid &&
+          isProcessAlive(existingMeta.pid)
+        ) {
+          throw new Error(
+            `withTruecanvasIsolation detected an active production build (pid ${existingMeta.pid}) already stashing "${canonicalRel}". Wait for it to finish before starting another build.`,
+          );
+        }
+      }
+
+      // Report stranded legacy stash if it still holds the route directory
+      if (legacyPaths && legacyEntryExists && safePathExists(legacyPaths.dataDir)) {
+        throw new Error(
+          `withTruecanvasIsolation found an unrecovered legacy stash at "${legacyPaths.entryDir}" for "${canonicalRel}". Start the dev server once or move "${legacyPaths.dataDir}" back to "${canonicalRel}" before building.`,
+        );
+      }
+
       if (fs.existsSync(absRouteDir)) {
         if (!fs.statSync(absRouteDir).isDirectory()) {
           throw new Error(
             `withTruecanvasIsolation expected routeDir "${canonicalRel}" to be a directory.`,
           );
         }
-        if (fs.existsSync(dataDir)) {
+        if (fs.existsSync(dataDir) || fs.existsSync(metaFile)) {
           throw new Error(
-            `withTruecanvasIsolation found an existing stash at "${dataDir}" alongside "${canonicalRel}". Resolve or remove the stale stash before running next build.`,
+            `withTruecanvasIsolation found an existing stash at "${entryDir}" alongside "${canonicalRel}". Resolve or remove the stale stash before running next build.`,
           );
         }
         fs.mkdirSync(entryDir, { recursive: true });
+        assertStashPathsSafe(primaryPaths);
         const meta: StashMeta = {
           pid: process.pid,
           canonicalRel,
           createdAt: new Date().toISOString(),
         };
-        fs.writeFileSync(metaFile, JSON.stringify(meta, null, 2) + '\n', 'utf8');
-        fs.renameSync(absRouteDir, dataDir);
+        // Exclusive open tracks creation before writing so partial write failures roll back cleanly
+        let fd: number | null = null;
+        let metaCreated = false;
+        try {
+          fd = fs.openSync(metaFile, 'wx');
+          metaCreated = true;
+          fs.writeFileSync(fd, JSON.stringify(meta, null, 2) + '\n', 'utf8');
+          fs.closeSync(fd);
+          fd = null;
+          fs.renameSync(absRouteDir, dataDir);
+        } catch (err) {
+          if (fd !== null) {
+            try {
+              fs.closeSync(fd);
+            } catch {}
+          }
+          if (metaCreated) {
+            try {
+              fs.rmSync(metaFile, { force: true });
+            } catch {}
+            tryCleanupEmptyDir(entryDir);
+            tryCleanupEmptyDir(stashRoot);
+          }
+          throw err;
+        }
 
         const restore = () => {
           if (!fs.existsSync(dataDir)) return;
@@ -763,6 +1220,9 @@ export function withTruecanvasIsolation<T extends Record<string, unknown>>(
             return;
           }
           try {
+            // Revalidate both stash and destination containment right before restoring
+            assertStashPathsSafe(primaryPaths);
+            assertContainedRouteDir(absCwd, canonicalRel);
             fs.mkdirSync(path.dirname(absRouteDir), { recursive: true });
             fs.renameSync(dataDir, absRouteDir);
             try {

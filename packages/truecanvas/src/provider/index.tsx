@@ -102,18 +102,25 @@ export function useTruecanvasTheme(options: TruecanvasThemeOptions = {}): Gravit
       }
     };
 
-    sync();
-
-    if (typeof MutationObserver === 'undefined') {
-      return undefined;
+    // Attach MutationObserver BEFORE the initial sync so synchronous mutations triggered by
+    // `onThemeChange` during mount are never missed.
+    let observer: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(sync);
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: [attribute],
+      });
     }
 
-    const observer = new MutationObserver(sync);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: [attribute],
-    });
-    return () => observer.disconnect();
+    try {
+      sync();
+    } catch (err) {
+      observer?.disconnect();
+      throw err;
+    }
+
+    return observer ? () => observer.disconnect() : undefined;
   }, [attribute, darkValue, lightValue, defaultTheme, onThemeChange]);
 
   return theme;

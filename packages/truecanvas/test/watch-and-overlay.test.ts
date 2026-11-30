@@ -4,14 +4,18 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { runCli } from '@pixelinfinito/gravity-ui-compliance';
+import { loadPolicyFile, runCli } from '@pixelinfinito/gravity-ui-compliance';
 import { describe, expect, it } from 'vitest';
 import {
   ComplianceOverlay,
   OVERLAY_DOM_MARKER,
   type OverlayViolation,
 } from '../src/overlay/index.js';
-import { startComplianceWatcher, type WatchFileResult } from '../src/watch/index.js';
+import {
+  createFastAstLinter,
+  startComplianceWatcher,
+  type WatchFileResult,
+} from '../src/watch/index.js';
 
 function createWatchFixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guc-tc-watch-'));
@@ -144,6 +148,13 @@ describe('Phase 1b Task 3.1: live watch (<200ms pure-AST fast path) and dev-only
         }),
       ).rejects.toThrow(/self-trigger/i);
 
+      // Seed stale diagnostics file before startup to verify it is overwritten immediately when !initialScan
+      fs.mkdirSync(path.join(root, '.truecanvas'), { recursive: true });
+      fs.writeFileSync(
+        path.join(root, '.truecanvas', 'diagnostics.json'),
+        JSON.stringify({ stale: true }),
+      );
+
       const results: WatchFileResult[] = [];
       handle = await startComplianceWatcher({
         cwd: root,
@@ -155,6 +166,13 @@ describe('Phase 1b Task 3.1: live watch (<200ms pure-AST fast path) and dev-only
         diagnosticsFile: '.truecanvas/diagnostics.json',
         onResult: (r) => results.push(r),
       });
+
+      // Stale diagnostics file is initialized cleanly on startup even without initialScan
+      const initialDiskDiag = JSON.parse(
+        fs.readFileSync(path.join(root, '.truecanvas', 'diagnostics.json'), 'utf8'),
+      ) as { schemaVersion?: string; violations?: unknown[] };
+      expect(initialDiskDiag.schemaVersion).toBe('1.0.0');
+      expect(initialDiskDiag.violations).toEqual([]);
 
       // Public handle.checkFile rejects paths outside watched scope
       await expect(handle.checkFile(path.join(root, 'package.json'))).rejects.toThrow(
@@ -261,6 +279,28 @@ describe('Phase 1b Task 3.1: live watch (<200ms pure-AST fast path) and dev-only
             v.replacement?.export === 'Button',
         ),
       ).toBe(true);
+      // Verify getLatestDiagnostics returns detached objects that cannot mutate internal state
+      const snapA = handle.getLatestDiagnostics();
+      const firstViolation = snapA.violations[0];
+      expect(firstViolation).toBeDefined();
+      firstViolation!.message = 'MUTATED';
+      snapA.files['canvas/main.canvas.tsx']?.violations.splice(0);
+      const snapB = handle.getLatestDiagnostics();
+      expect(snapB.violations[0]?.message).not.toBe('MUTATED');
+      expect(snapB.files['canvas/main.canvas.tsx']?.violations.length).toBeGreaterThan(0);
+
+      // Verify disabled truecanvas policy does not inject canvas/**/*.canvas.tsx into watched scope
+      const { policy } = loadPolicyFile(policyPath);
+      const disabledLinter = createFastAstLinter({
+        cwd: root,
+        policy: {
+          ...policy,
+          sources: { ...policy.sources, include: ['apps/**/*.{ts,tsx}'] },
+          truecanvas: { enabled: false, canvasGlobs: ['canvas/**/*.canvas.tsx'], routeDir: '.truecanvas' },
+        },
+      });
+      expect(disabledLinter.isWatchedPath(path.join(root, 'canvas', 'main.canvas.tsx'))).toBe(false);
+      expect(disabledLinter.isWatchedPath(path.join(root, 'apps', 'web', 'src', 'Page.tsx'))).toBe(true);
     } finally {
       if (handle) await handle.close();
       fs.rmSync(root, { recursive: true, force: true });
@@ -370,6 +410,13 @@ describe('Phase 1b Task 3.1: live watch (<200ms pure-AST fast path) and dev-only
         React.createElement(ComplianceOverlay, { violations: sampleViolations }),
       );
       expect(prodHtml).toBe('');
+
+      // Unset NODE_ENV -> fails closed (returns null) so non-dev environments never render overlay
+      delete process.env.NODE_ENV;
+      const unsetEnvHtml = renderToStaticMarkup(
+        React.createElement(ComplianceOverlay, { violations: sampleViolations }),
+      );
+      expect(unsetEnvHtml).toBe('');
     } finally {
       if (hadNodeEnv) {
         process.env.NODE_ENV = prevNodeEnv;

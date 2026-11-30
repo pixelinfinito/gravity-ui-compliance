@@ -202,10 +202,19 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
         ),
       ).toBe(true);
 
-      // 3. Vite leaks minified `from"truecanvas"`, bare `import'truecanvas'`, and .canvas.tsx
+      // 3. Vite leaks minified `from"truecanvas"`, bare `import'truecanvas'`, and whitespace `import ("truecanvas")`
+      // in three SEPARATE chunks so each regex pattern is independently verified
       fs.writeFileSync(
         path.join(viteRoot, 'dist', 'assets', 'index-abc123.js'),
-        'import{Canvas}from"truecanvas";import\'truecanvas\';const src="canvas/starter.canvas.tsx";\n',
+        'import{Canvas}from"truecanvas";const src="canvas/starter.canvas.tsx";\n',
+      );
+      fs.writeFileSync(
+        path.join(viteRoot, 'dist', 'assets', 'bare-import.js'),
+        "import'truecanvas';\n",
+      );
+      fs.writeFileSync(
+        path.join(viteRoot, 'dist', 'assets', 'dynamic-import.js'),
+        'export const load = () => import ("truecanvas");\n',
       );
       // Also verify symlinks inside dist/ fail closed
       fs.symlinkSync(
@@ -220,15 +229,184 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
       expect(exitCode).toBe(1);
       const parsed = JSON.parse(io.getStdout()) as {
         ok: boolean;
-        violations: Array<{ ruleId: string; message: string }>;
+        violations: Array<{ ruleId: string; file: string; message: string }>;
       };
       expect(parsed.ok).toBe(false);
       expect(parsed.violations[0]?.ruleId).toBe(PRODUCTION_BUILD_AUDIT_RULE_ID);
-      expect(parsed.violations.some((v) => v.message.includes('truecanvas'))).toBe(true);
+      expect(
+        parsed.violations.some(
+          (v) => v.file === 'dist/assets/index-abc123.js' && v.message.includes('truecanvas'),
+        ),
+      ).toBe(true);
+      expect(
+        parsed.violations.some(
+          (v) => v.file === 'dist/assets/bare-import.js' && v.message.includes('truecanvas'),
+        ),
+      ).toBe(true);
+      expect(
+        parsed.violations.some(
+          (v) => v.file === 'dist/assets/dynamic-import.js' && v.message.includes('truecanvas'),
+        ),
+      ).toBe(true);
       expect(parsed.violations.some((v) => v.message.includes('.canvas.tsx'))).toBe(true);
+      expect(
+        parsed.violations.some(
+          (v) => v.file === 'dist/assets/linked-chunk.js' && /symbolic link/i.test(v.message),
+        ),
+      ).toBe(true);
     } finally {
       fs.rmSync(nextRoot, { recursive: true, force: true });
       fs.rmSync(viteRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('catches empty Vite manifests, missing HTML script refs, symlinked walk roots, duplicate HTML findings, and respects buildDir framework detection', () => {
+    const viteRoot = createCleanViteFixture();
+    const nextRoot = createCleanNextFixture();
+    try {
+      // 1. Empty `{}` Vite .vite/manifest.json fails invalid-manifest
+      fs.writeFileSync(path.join(viteRoot, 'dist', '.vite', 'manifest.json'), '{}');
+      const emptyManifestRes = auditProductionBuild({
+        cwd: viteRoot,
+        framework: 'vite',
+        routeDir: '.truecanvas',
+      });
+      expect(emptyManifestRes.ok).toBe(false);
+      expect(
+        emptyManifestRes.findings.some(
+          (f) => f.category === 'invalid-manifest' && f.file === 'dist/.vite/manifest.json',
+        ),
+      ).toBe(true);
+
+      // Restore valid manifest, then check missing local <script src> (including unquoted src & stray '/'),
+      // while ignoring data-src, commented-out scripts, <textarea> bodies, and other tags' quoted attributes
+      fs.writeFileSync(
+        path.join(viteRoot, 'dist', '.vite', 'manifest.json'),
+        JSON.stringify({ 'index.html': { file: 'assets/index-abc123.js', isEntry: true } }),
+      );
+      fs.writeFileSync(
+        path.join(viteRoot, 'dist', 'index.html'),
+        `<!doctype html><html><body><!-- <script src="/assets/commented-out.js"></script> --><textarea/><script src="/assets/textarea-example.js"></script></textarea><div title='<script src="/assets/attr-example.js"></script>' ${OVERLAY_DOM_MARKER}="true"></div><script / data-src="/assets/deferred-only.js" src=/assets/missing-unquoted.js></script></body></html>\n`,
+      );
+      const htmlRes = auditProductionBuild({
+        cwd: viteRoot,
+        framework: 'vite',
+        routeDir: '.truecanvas',
+      });
+      expect(htmlRes.ok).toBe(false);
+      expect(
+        htmlRes.findings.some(
+          (f) => f.category === 'missing-bundles' && f.pattern === '/assets/missing-unquoted.js',
+        ),
+      ).toBe(true);
+      expect(htmlRes.findings.some((f) => f.pattern === '/assets/commented-out.js')).toBe(false);
+      expect(htmlRes.findings.some((f) => f.pattern === '/assets/textarea-example.js')).toBe(false);
+      expect(htmlRes.findings.some((f) => f.pattern === '/assets/attr-example.js')).toBe(false);
+      expect(htmlRes.findings.some((f) => f.pattern === '/assets/deferred-only.js')).toBe(false);
+      const overlayHtmlFindings = htmlRes.findings.filter(
+        (f) => f.file === 'dist/index.html' && f.pattern === OVERLAY_DOM_MARKER,
+      );
+      expect(overlayHtmlFindings).toHaveLength(1);
+
+      // Dot segments (/assets/./index-abc123.js) and URL-encoded spaces (/assets/my%20app.js) normalize cleanly
+      fs.writeFileSync(
+        path.join(viteRoot, 'dist', 'assets', 'my app.js'),
+        'console.log("encoded");\n',
+      );
+      fs.writeFileSync(
+        path.join(viteRoot, 'dist', 'index.html'),
+        '<!doctype html><html><body><script type="module" src="/assets/./index-abc123.js"></script><script type="module" src="/assets/my%20app.js"></script></body></html>\n',
+      );
+      expect(
+        auditProductionBuild({ cwd: viteRoot, framework: 'vite', routeDir: '.truecanvas' }).ok,
+      ).toBe(true);
+
+      // Non-root Vite base URL: fails by default (no false pass on stale prefix), passes with explicit base
+      // including relative navigation ../docs/assets/index-abc123.js from /docs/index.html
+      fs.writeFileSync(
+        path.join(viteRoot, 'dist', 'index.html'),
+        '<!doctype html><html><body><script type="module" src="/docs/assets/index-abc123.js"></script><script type="module" src="../docs/assets/my%20app.js"></script></body></html>\n',
+      );
+      const unconfiguredBaseRes = auditProductionBuild({
+        cwd: viteRoot,
+        framework: 'vite',
+        routeDir: '.truecanvas',
+      });
+      expect(unconfiguredBaseRes.ok).toBe(false);
+      expect(
+        unconfiguredBaseRes.findings.some(
+          (f) => f.category === 'missing-bundles' && f.pattern === '/docs/assets/index-abc123.js',
+        ),
+      ).toBe(true);
+      const explicitBaseRes = auditProductionBuild({
+        cwd: viteRoot,
+        framework: 'vite',
+        routeDir: '.truecanvas',
+        base: '/docs/',
+      });
+      expect(explicitBaseRes.ok).toBe(true);
+
+      // 2. Framework auto-detection honors explicit buildDir (including legacy root manifest.json)
+      const dualRoot = createCleanNextFixture();
+      try {
+        fs.mkdirSync(path.join(dualRoot, 'custom-vite-out', 'assets'), { recursive: true });
+        fs.writeFileSync(
+          path.join(dualRoot, 'custom-vite-out', 'manifest.json'),
+          JSON.stringify({ 'src/main.tsx': { file: 'assets/app.js', isEntry: true } }),
+        );
+        fs.writeFileSync(
+          path.join(dualRoot, 'custom-vite-out', 'assets', 'app.js'),
+          'console.log("ok");\n',
+        );
+        const autoViteRes = auditProductionBuild({
+          cwd: dualRoot,
+          buildDir: 'custom-vite-out',
+          routeDir: '.truecanvas',
+        });
+        expect(autoViteRes.framework).toBe('vite');
+        expect(autoViteRes.ok).toBe(true);
+      } finally {
+        fs.rmSync(dualRoot, { recursive: true, force: true });
+      }
+
+      // 3. Regular file in place of .next/static fails closed (non-directory-root)
+      fs.rmSync(path.join(nextRoot, '.next', 'static'), { recursive: true, force: true });
+      fs.writeFileSync(path.join(nextRoot, '.next', 'static'), 'not-a-dir');
+      const nonDirRootRes = auditProductionBuild({
+        cwd: nextRoot,
+        framework: 'next',
+        routeDir: 'app/truecanvas',
+      });
+      expect(nonDirRootRes.ok).toBe(false);
+      expect(
+        nonDirRootRes.findings.some(
+          (f) => f.category === 'emitted-path' && f.pattern === 'non-directory-root' && f.file === '.next/static',
+        ),
+      ).toBe(true);
+      fs.unlinkSync(path.join(nextRoot, '.next', 'static'));
+
+      // 4. Symlinked .next/static walk root fails closed
+      const externalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guc-audit-ext-static-'));
+      try {
+        fs.writeFileSync(path.join(externalDir, 'chunk.js'), 'console.log("ok");\n');
+        fs.symlinkSync(externalDir, path.join(nextRoot, '.next', 'static'));
+        const symlinkRootRes = auditProductionBuild({
+          cwd: nextRoot,
+          framework: 'next',
+          routeDir: 'app/truecanvas',
+        });
+        expect(symlinkRootRes.ok).toBe(false);
+        expect(
+          symlinkRootRes.findings.some(
+            (f) => f.category === 'emitted-path' && f.pattern === 'symlink' && f.file === '.next/static',
+          ),
+        ).toBe(true);
+      } finally {
+        fs.rmSync(externalDir, { recursive: true, force: true });
+      }
+    } finally {
+      fs.rmSync(viteRoot, { recursive: true, force: true });
+      fs.rmSync(nextRoot, { recursive: true, force: true });
     }
   });
 
@@ -315,11 +493,19 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
   it('withTruecanvasIsolation validates routeDir containment, stashes locally, and restores cleanly on exit', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guc-next-isolate-'));
     try {
-      // Refuses empty, ".", and parent-escaping paths
+      // Refuses empty, ".", parent-escaping, and protected paths (including via symlink)
       expect(() => withTruecanvasIsolation({}, { cwd: root, routeDir: '' })).toThrow();
       expect(() => withTruecanvasIsolation({}, { cwd: root, routeDir: '.' })).toThrow();
       expect(() => withTruecanvasIsolation({}, { cwd: root, routeDir: '../outside' })).toThrow();
       expect(() => withTruecanvasIsolation({}, { cwd: root, routeDir: '.git' })).toThrow();
+
+      fs.mkdirSync(path.join(root, '.git'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'app'), { recursive: true });
+      fs.symlinkSync(path.join(root, '.git'), path.join(root, 'app', 'git-alias'));
+      expect(() =>
+        withTruecanvasIsolation({}, { cwd: root, routeDir: 'app/git-alias' })('phase-production-build'),
+      ).toThrow(/symlink|protected/i);
+      fs.unlinkSync(path.join(root, 'app', 'git-alias'));
 
       const routeDir = path.join(root, 'app', 'truecanvas');
       fs.mkdirSync(routeDir, { recursive: true });
@@ -328,7 +514,8 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
         'export default function P() { return null; }\n',
       );
 
-      // Execute inside a child process so process.once('exit') restores before cleanup
+      // Execute inside a child process so process.once('exit') restores before cleanup,
+      // and verify a second concurrent build process is rejected while stashed
       const auditModuleUrl = pathToFileURL(
         path.join(REPO_ROOT, 'packages', 'truecanvas', 'dist', 'audit', 'index.js'),
       ).href;
@@ -344,12 +531,27 @@ fn('phase-development-server');
 const devPresent = fs.existsSync(${JSON.stringify(routeDir)});
 fn('phase-production-build');
 const prodStashed = !fs.existsSync(${JSON.stringify(routeDir)});
-console.log(JSON.stringify({ devPresent, prodStashed }));`,
+// Simulate a second concurrent build process (different active PID) while stashed
+let concurrentBlocked = false;
+try {
+  // Create a second stash call from a child subprocess to test active-owner rejection
+  const { execFileSync } = await import('node:child_process');
+  try {
+    execFileSync(process.execPath, ['--input-type=module', '-e', 'import { withTruecanvasIsolation } from ' + JSON.stringify(${JSON.stringify(auditModuleUrl)}) + '; withTruecanvasIsolation({}, { cwd: ' + JSON.stringify(${JSON.stringify(root)}) + ', routeDir: "app/truecanvas" })("phase-production-build");'], { stdio: 'pipe' });
+  } catch (err) {
+    concurrentBlocked = String(err.stderr || err.message).includes('active production build');
+  }
+} finally {}
+console.log(JSON.stringify({ devPresent, prodStashed, concurrentBlocked }));`,
         ],
         { cwd: root, encoding: 'utf8' },
       );
 
-      expect(JSON.parse(out.trim())).toEqual({ devPresent: true, prodStashed: true });
+      expect(JSON.parse(out.trim())).toEqual({
+        devPresent: true,
+        prodStashed: true,
+        concurrentBlocked: true,
+      });
       // After child process exits, routeDir is restored on disk and stash container cleaned up
       expect(fs.existsSync(path.join(routeDir, 'page.tsx'))).toBe(true);
       expect(fs.existsSync(path.join(root, '.truecanvas-build-stash'))).toBe(false);

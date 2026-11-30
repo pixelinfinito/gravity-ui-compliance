@@ -4,6 +4,7 @@ declare module 'picomatch' {
     nocase?: boolean;
     bash?: boolean;
     strictSlashes?: boolean;
+    nonegate?: boolean;
   }
   type Matcher = (input: string) => boolean;
   export default function picomatch(

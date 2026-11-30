@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import { runCli } from '@pixelinfinito/gravity-ui-compliance';
 import { describe, expect, it } from 'vitest';
 import {
@@ -11,6 +13,8 @@ import {
   TRUECANVAS_VERSION_MISMATCH_RULE_ID,
   TruecanvasVersionMismatchError,
 } from '../src/version/index.js';
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 
 function createBufferIo() {
   const stdoutChunks: string[] = [];
@@ -94,19 +98,66 @@ describe('Phase 1b Task 2.2: Truecanvas startup version-mismatch check', () => {
     }
   });
 
-  it('fails closed when truecanvas is missing, invalid JSON, or JSON null', () => {
+  it('fails closed when truecanvas is missing, aliased/spoofed, invalid JSON, or JSON null', () => {
     const missingRoot = makeFixtureWithTruecanvas(undefined);
     const badJsonRoot = makeFixtureWithTruecanvas(undefined, true);
     const nullJsonRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'guc-tc-null-'));
+    const spoofedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'guc-tc-spoof-'));
     try {
       const tcDir = path.join(nullJsonRoot, 'node_modules', 'truecanvas');
       fs.mkdirSync(tcDir, { recursive: true });
       fs.writeFileSync(path.join(tcDir, 'package.json'), 'null');
 
-      const missingRes = checkTruecanvasVersion({ cwd: missingRoot });
+      const spoofDir = path.join(spoofedRoot, 'node_modules', 'truecanvas');
+      fs.mkdirSync(spoofDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(spoofDir, 'package.json'),
+        JSON.stringify({ name: 'other-pkg', version: PINNED_TRUECANVAS_VERSION }),
+      );
+
+      // Verify no ancestor of missingRoot has node_modules/truecanvas and run with cleared NODE_PATH
+      let ancestor = path.resolve(missingRoot);
+      while (true) {
+        expect(fs.existsSync(path.join(ancestor, 'node_modules', 'truecanvas', 'package.json'))).toBe(false);
+        const parent = path.dirname(ancestor);
+        if (parent === ancestor) break;
+        ancestor = parent;
+      }
+      const versionModuleUrl = pathToFileURL(
+        path.join(REPO_ROOT, 'packages', 'truecanvas', 'dist', 'version', 'index.js'),
+      ).href;
+      const missingJson = execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `import { checkTruecanvasVersion } from ${JSON.stringify(versionModuleUrl)};
+console.log(JSON.stringify(checkTruecanvasVersion({ cwd: ${JSON.stringify(missingRoot)} })));`,
+        ],
+        {
+          cwd: missingRoot,
+          env: { ...process.env, NODE_PATH: '' },
+          encoding: 'utf8',
+        },
+      );
+      const missingRes = JSON.parse(missingJson.trim()) as ReturnType<typeof checkTruecanvasVersion>;
       expect(missingRes.ok).toBe(false);
       expect(missingRes.status).toBe('missing');
       expect(missingRes.message).toContain('0.7.2');
+
+      const spoofedRes = checkTruecanvasVersion({ cwd: spoofedRoot });
+      expect(spoofedRes.ok).toBe(false);
+      expect(spoofedRes.status).toBe('mismatch');
+      expect(spoofedRes.message).toContain('other-pkg');
+
+      // Non-string name with broken toString (e.g. {"name":{"toString":null}}) must not throw
+      fs.writeFileSync(
+        path.join(spoofDir, 'package.json'),
+        JSON.stringify({ name: { toString: null }, version: PINNED_TRUECANVAS_VERSION }),
+      );
+      const weirdNameRes = checkTruecanvasVersion({ cwd: spoofedRoot });
+      expect(weirdNameRes.ok).toBe(false);
+      expect(weirdNameRes.status).toBe('mismatch');
 
       const badRes = checkTruecanvasVersion({ cwd: badJsonRoot });
       expect(badRes.ok).toBe(false);
@@ -119,6 +170,7 @@ describe('Phase 1b Task 2.2: Truecanvas startup version-mismatch check', () => {
       fs.rmSync(missingRoot, { recursive: true, force: true });
       fs.rmSync(badJsonRoot, { recursive: true, force: true });
       fs.rmSync(nullJsonRoot, { recursive: true, force: true });
+      fs.rmSync(spoofedRoot, { recursive: true, force: true });
     }
   });
 });
