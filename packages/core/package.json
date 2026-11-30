@@ -1,0 +1,62 @@
+{
+  "name": "@pixelinfinito/gravity-ui-compliance",
+  "version": "0.1.0",
+  "description": "Policy-driven compliance gate for Gravity UI wrapper-mode projects (ESLint, Stylelint, lazy registry, and CLI).",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "^20.9.0 || >=21.1.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./eslint": {
+      "types": "./dist/eslint/index.d.ts",
+      "import": "./dist/eslint/index.js"
+    },
+    "./stylelint": {
+      "types": "./dist/stylelint/index.d.ts",
+      "import": "./dist/stylelint/index.js"
+    },
+    "./registry": {
+      "types": "./dist/registry/index.d.ts",
+      "import": "./dist/registry/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "gravity-ui-lint": "./dist/cli/bin.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@gravity-ui/eslint-config": "^4.3.2",
+    "@gravity-ui/stylelint-config": "^5.0.0",
+    "picomatch": "^4.0.2",
+    "postcss-selector-parser": "^7.1.0",
+    "postcss-value-parser": "^4.2.0"
+  },
+  "peerDependencies": {
+    "eslint": "^9.0.0",
+    "stylelint": "^16.18.0",
+    "typescript": ">=5.0.0 <6.1.0",
+    "postcss-html": "^1.7.0",
+    "postcss-less": "^6.0.0"
+  },
+  "peerDependenciesMeta": {
+    "postcss-html": {
+      "optional": true
+    },
+    "postcss-less": {
+      "optional": true
+    }
+  }
+}
