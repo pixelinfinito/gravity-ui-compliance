@@ -300,14 +300,14 @@ describe('Phase 1b Task 2.3: GravityCanvasProvider and neutral starter bundle', 
       // .gitignore as directory fails preflight before writing any other starter file
       const dirGitignoreRoot = path.join(outerSandbox, 'dir-gitignore');
       fs.mkdirSync(path.join(dirGitignoreRoot, '.gitignore'), { recursive: true });
-      expect(() => writeStarterBundle(dirGitignoreRoot, spacedBundle)).toThrow(/is a directory/i);
+      expect(() => writeStarterBundle(dirGitignoreRoot, spacedBundle)).toThrow(/not a regular file/i);
       expect(fs.existsSync(path.join(dirGitignoreRoot, 'truecanvas.config.json'))).toBe(false);
       expect(fs.existsSync(path.join(dirGitignoreRoot, 'canvas', 'starter.canvas.tsx'))).toBe(false);
 
-      // Negated .gitignore rule (!/.truecanvas/) causes /.truecanvas/ to be re-appended
+      // Negated .gitignore rule (even without trailing slash, e.g. !/.truecanvas) causes /.truecanvas/ to be re-appended
       const negatedRoot = path.join(outerSandbox, 'negated-gitignore');
       fs.mkdirSync(negatedRoot, { recursive: true });
-      fs.writeFileSync(path.join(negatedRoot, '.gitignore'), '/.truecanvas/\n!/.truecanvas/\n');
+      fs.writeFileSync(path.join(negatedRoot, '.gitignore'), '/.truecanvas/\n!/.truecanvas\n');
       const writtenNegated = writeStarterBundle(negatedRoot, spacedBundle);
       expect(writtenNegated).toContain('.gitignore');
       const updatedGitignore = fs.readFileSync(path.join(negatedRoot, '.gitignore'), 'utf8');

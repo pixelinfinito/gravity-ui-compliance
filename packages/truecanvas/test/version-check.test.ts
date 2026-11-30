@@ -143,6 +143,15 @@ console.log(JSON.stringify(checkTruecanvasVersion({ cwd: ${JSON.stringify(missin
       expect(spoofedRes.status).toBe('mismatch');
       expect(spoofedRes.message).toContain('other-pkg');
 
+      // Non-string name with broken toString (e.g. {"name":{"toString":null}}) must not throw
+      fs.writeFileSync(
+        path.join(spoofDir, 'package.json'),
+        JSON.stringify({ name: { toString: null }, version: PINNED_TRUECANVAS_VERSION }),
+      );
+      const weirdNameRes = checkTruecanvasVersion({ cwd: spoofedRoot });
+      expect(weirdNameRes.ok).toBe(false);
+      expect(weirdNameRes.status).toBe('mismatch');
+
       const badRes = checkTruecanvasVersion({ cwd: badJsonRoot });
       expect(badRes.ok).toBe(false);
       expect(badRes.status).toBe('unreadable');

@@ -377,32 +377,57 @@ function resolveContainedDestination(
   return absDest;
 }
 
-function readExistingRegularFile(absPath: string, label: string): string | null {
+function assertExistingRegularFileOrMissing(absPath: string, label: string): boolean {
   let stat: fs.Stats;
   try {
     stat = fs.statSync(absPath);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      return null;
+      return false;
     }
     throw err;
   }
-  if (stat.isDirectory()) {
+  if (!stat.isFile()) {
     throw new Error(
-      `writeStarterBundle refused destination "${label}": existing path is a directory.`,
+      `writeStarterBundle refused destination "${label}": existing path is not a regular file.`,
     );
   }
-  return fs.readFileSync(absPath, 'utf8');
+  return true;
 }
 
-function isPatternActiveInGitignore(content: string, pattern: string): boolean {
-  const negated = `!${pattern}`;
+function unescapeGitignoreLine(raw: string): string {
+  return raw.replace(/\\([\\*?[\]#! ])/g, '$1');
+}
+
+function negationMatchesDirectory(negationRule: string, canonicalRelDir: string): boolean {
+  const unescaped = unescapeGitignoreLine(negationRule.trim());
+  if (!unescaped) return false;
+  const anchored = unescaped.startsWith('/');
+  const cleaned = unescaped.replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!cleaned) return false;
+  if (cleaned === canonicalRelDir) return true;
+
+  const targetPaths = [canonicalRelDir, `${canonicalRelDir}/__probe__`];
+  const matcher = picomatch(anchored ? cleaned : [cleaned, `**/${cleaned}`], { dot: true });
+  return targetPaths.some((p) => matcher(p));
+}
+
+function isPatternActiveInGitignore(
+  content: string,
+  canonicalRelDir: string,
+  pattern: string,
+): boolean {
   let active = false;
-  for (const line of content.split(/\r?\n/)) {
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trimEnd();
+    if (!line || line.startsWith('#')) continue;
     if (line === pattern) {
       active = true;
-    } else if (line === negated) {
-      active = false;
+    } else if (line.startsWith('!')) {
+      const negBody = line.slice(1);
+      if (negBody === pattern || negationMatchesDirectory(negBody, canonicalRelDir)) {
+        active = false;
+      }
     }
   }
   return active;
@@ -436,21 +461,28 @@ export function writeStarterBundle(
     'gitignorePath',
   );
 
-  // Preflight all existing target files (including .gitignore) BEFORE modifying any file
-  const existingConfig = readExistingRegularFile(configAbs, bundle.truecanvasConfigPath);
-  const existingCanvas = readExistingRegularFile(canvasAbs, bundle.starterCanvasPath);
-  const existingGitignore = readExistingRegularFile(gitignoreAbs, bundle.gitignorePath) ?? '';
+  // Preflight all existing target file types BEFORE modifying any file; only read config/canvas when overwrite is false
+  const configExists = assertExistingRegularFileOrMissing(configAbs, bundle.truecanvasConfigPath);
+  const canvasExists = assertExistingRegularFileOrMissing(canvasAbs, bundle.starterCanvasPath);
+  const gitignoreExists = assertExistingRegularFileOrMissing(gitignoreAbs, bundle.gitignorePath);
+  const existingGitignore = gitignoreExists ? fs.readFileSync(gitignoreAbs, 'utf8') : '';
 
   if (!options.overwrite) {
-    if (existingConfig !== null && existingConfig !== bundle.truecanvasConfigJson) {
-      throw new Error(
-        `Refusing to overwrite existing "${bundle.truecanvasConfigPath}" with different content. Pass { overwrite: true } to replace it.`,
-      );
+    if (configExists) {
+      const existingConfig = fs.readFileSync(configAbs, 'utf8');
+      if (existingConfig !== bundle.truecanvasConfigJson) {
+        throw new Error(
+          `Refusing to overwrite existing "${bundle.truecanvasConfigPath}" with different content. Pass { overwrite: true } to replace it.`,
+        );
+      }
     }
-    if (existingCanvas !== null && existingCanvas !== bundle.starterCanvasContent) {
-      throw new Error(
-        `Refusing to overwrite existing "${bundle.starterCanvasPath}" with different content. Pass { overwrite: true } to replace it.`,
-      );
+    if (canvasExists) {
+      const existingCanvas = fs.readFileSync(canvasAbs, 'utf8');
+      if (existingCanvas !== bundle.starterCanvasContent) {
+        throw new Error(
+          `Refusing to overwrite existing "${bundle.starterCanvasPath}" with different content. Pass { overwrite: true } to replace it.`,
+        );
+      }
     }
   }
 
@@ -464,7 +496,13 @@ export function writeStarterBundle(
   fs.writeFileSync(canvasAbs, bundle.starterCanvasContent, 'utf8');
   written.push(bundle.starterCanvasPath);
 
-  if (!isPatternActiveInGitignore(existingGitignore, bundle.gitignorePattern)) {
+  if (
+    !isPatternActiveInGitignore(
+      existingGitignore,
+      bundle.truecanvasConfig.routeDir,
+      bundle.gitignorePattern,
+    )
+  ) {
     const prefix =
       existingGitignore.length > 0 && !existingGitignore.endsWith('\n') ? '\n' : '';
     fs.mkdirSync(path.dirname(gitignoreAbs), { recursive: true });

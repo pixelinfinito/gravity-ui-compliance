@@ -113,7 +113,12 @@ export function useTruecanvasTheme(options: TruecanvasThemeOptions = {}): Gravit
       });
     }
 
-    sync();
+    try {
+      sync();
+    } catch (err) {
+      observer?.disconnect();
+      throw err;
+    }
 
     return observer ? () => observer.disconnect() : undefined;
   }, [attribute, darkValue, lightValue, defaultTheme, onThemeChange]);

@@ -167,22 +167,54 @@ function deriveWarmupFilePath(
   absCwd: string,
   canvasGlobs: string[],
   includeGlobs: string[] = [],
+  isWatchedPath?: (p: string) => boolean,
 ): string {
-  for (const glob of canvasGlobs) {
+  const candidates: string[] = [];
+  const pushCandidatesForGlob = (glob: string, preferCanvasExt: boolean) => {
     const normalized = glob.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
-    const m = /^([^*?[\]{}]+?)\/(?:\*\*\/)?\*\.canvas\.tsx$/.exec(normalized);
-    if (m?.[1]) {
-      return path.join(absCwd, m[1], '__warmup__.canvas.tsx');
+    const parts = normalized.split('/');
+    const staticDirParts: string[] = [];
+    for (const part of parts.slice(0, -1)) {
+      if (/[*?[\]{}!]/.test(part)) break;
+      staticDirParts.push(part);
     }
+    const baseDir = staticDirParts.length > 0 ? path.join(absCwd, ...staticDirParts) : absCwd;
+    const extOrder: string[] = [];
+    if (normalized.includes('.canvas.tsx') || preferCanvasExt) extOrder.push('.canvas.tsx');
+    const braceExtMatch = /\.(\{[^}]+\})$/.exec(normalized);
+    if (braceExtMatch?.[1]) {
+      for (const ext of braceExtMatch[1].slice(1, -1).split(',')) {
+        const trimmed = ext.trim();
+        if (trimmed) extOrder.push(`.${trimmed}`);
+      }
+    }
+    const singleExtMatch = /(\.[a-z0-9]+)$/i.exec(normalized);
+    if (singleExtMatch?.[1]) {
+      extOrder.push(singleExtMatch[1]);
+    }
+    for (const fallbackExt of ['.tsx', '.ts', '.jsx', '.js']) {
+      extOrder.push(fallbackExt);
+    }
+    for (const ext of new Set(extOrder)) {
+      candidates.push(path.join(baseDir, `__warmup__${ext}`));
+    }
+  };
+
+  for (const glob of canvasGlobs) {
+    pushCandidatesForGlob(glob, true);
   }
   for (const glob of includeGlobs) {
-    const normalized = glob.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
-    const m = /^([^*?[\]{}]+?)\//.exec(normalized);
-    if (m?.[1]) {
-      return path.join(absCwd, m[1], '__warmup__.tsx');
+    pushCandidatesForGlob(glob, false);
+  }
+
+  if (isWatchedPath) {
+    for (const candidate of candidates) {
+      if (isWatchedPath(candidate)) {
+        return candidate;
+      }
     }
   }
-  return path.join(absCwd, 'canvas', '__warmup__.canvas.tsx');
+  return candidates[0] ?? path.join(absCwd, 'canvas', '__warmup__.canvas.tsx');
 }
 
 /**
@@ -605,27 +637,52 @@ export async function startComplianceWatcher(
   };
 
   const terminateChildProcess = async (proc: ChildProcess): Promise<void> => {
-    if (proc.exitCode !== null || proc.signalCode !== null || proc.killed) {
+    if (proc.exitCode !== null || proc.signalCode !== null) {
       return;
     }
     await new Promise<void>((resolve) => {
-      const killTimer = setTimeout(() => {
+      let finished = false;
+      let killTimer: NodeJS.Timeout | null = null;
+      let hardDeadlineTimer: NodeJS.Timeout | null = null;
+
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        if (killTimer) clearTimeout(killTimer);
+        if (hardDeadlineTimer) clearTimeout(hardDeadlineTimer);
+        proc.off('exit', done);
+        resolve();
+      };
+
+      proc.once('exit', done);
+
+      killTimer = setTimeout(() => {
+        if (finished || proc.exitCode !== null || proc.signalCode !== null) {
+          done();
+          return;
+        }
         try {
           proc.kill('SIGKILL');
-        } catch {
-          // Ignore
+        } catch (err) {
+          stderr.write(
+            `[watch] failed to SIGKILL Truecanvas child (pid ${String(proc.pid ?? '?')}): ${err instanceof Error ? err.message : String(err)}\n`,
+          );
+          done();
+          return;
         }
-        resolve();
+        // Wait for confirmed exit after SIGKILL up to a bounded secondary timeout
+        hardDeadlineTimer = setTimeout(() => {
+          stderr.write(
+            `[watch] Truecanvas child (pid ${String(proc.pid ?? '?')}) did not confirm exit after SIGKILL.\n`,
+          );
+          done();
+        }, 1500);
       }, 1500);
-      proc.once('exit', () => {
-        clearTimeout(killTimer);
-        resolve();
-      });
+
       try {
         proc.kill('SIGTERM');
       } catch {
-        clearTimeout(killTimer);
-        resolve();
+        done();
       }
     });
   };
@@ -694,11 +751,21 @@ export async function startComplianceWatcher(
     }
     activeTokens.delete(rel);
     latestFiles[result.file] = cloneWatchFileResult(result);
-    stdout.write(formatWatchResult(result, format));
-    if (opts.publish !== false) {
-      broadcastSnapshot();
+
+    // Handle publication failures separately from lint failures so a valid lint result
+    // is neither overwritten nor silently dropped as a superseded check.
+    try {
+      stdout.write(formatWatchResult(result, format));
+      if (opts.publish !== false) {
+        broadcastSnapshot();
+      }
+      options.onResult?.(cloneWatchFileResult(result));
+    } catch (pubErr) {
+      stderr.write(
+        `[watch] error publishing result for ${rel}: ${pubErr instanceof Error ? pubErr.message : String(pubErr)}\n`,
+      );
     }
-    options.onResult?.(cloneWatchFileResult(result));
+
     return cloneWatchFileResult(result);
   };
 
@@ -773,6 +840,7 @@ export async function startComplianceWatcher(
     const trackedKeys = new Set<string>([
       ...Object.keys(latestFiles),
       ...activeTokens.keys(),
+      ...lastFileStat.keys(),
     ]);
     for (const timerAbs of timers.keys()) {
       trackedKeys.add(path.relative(absCwd, timerAbs).replace(/\\/g, '/'));
@@ -851,21 +919,37 @@ export async function startComplianceWatcher(
       return;
     }
 
-    let isDir = false;
+    let stat: fs.Stats | null = null;
     try {
-      isDir = fs.existsSync(absPath) && fs.statSync(absPath).isDirectory();
+      stat = fs.statSync(absPath);
     } catch {
-      isDir = false;
+      stat = null;
     }
+
+    // O(1) fast path for ordinary regular file edits (a regular file cannot have tracked descendants)
+    if (stat?.isFile()) {
+      if (linter.isWatchedPath(absPath)) {
+        scheduleFileCheck(absPath);
+      }
+      return;
+    }
+    if (stat?.isDirectory()) {
+      reconcileSubtree(absPath);
+      return;
+    }
+
+    // Path no longer exists on disk (deleted or renamed away): check tracked descendants/entries
+    const dirPrefix = `${relPath}/`;
     const hasTrackedDescendants =
-      Object.keys(latestFiles).some((k) => k.startsWith(`${relPath}/`)) ||
-      [...activeTokens.keys()].some((k) => k.startsWith(`${relPath}/`)) ||
+      Object.keys(latestFiles).some((k) => k.startsWith(dirPrefix)) ||
+      [...activeTokens.keys()].some((k) => k.startsWith(dirPrefix)) ||
+      [...lastFileStat.keys()].some((k) => k.startsWith(dirPrefix)) ||
       [...timers.keys()].some((k) => {
         const r = path.relative(absCwd, k).replace(/\\/g, '/');
-        return r.startsWith(`${relPath}/`);
+        return r.startsWith(dirPrefix);
       });
 
-    if (isDir || hasTrackedDescendants) {
+    if (hasTrackedDescendants) {
       reconcileSubtree(absPath);
       return;
     }
@@ -874,7 +958,10 @@ export async function startComplianceWatcher(
       return;
     }
     const hasExactTracked =
-      relPath in latestFiles || activeTokens.has(relPath) || timers.has(absPath);
+      relPath in latestFiles ||
+      activeTokens.has(relPath) ||
+      lastFileStat.has(relPath) ||
+      timers.has(absPath);
     if (hasExactTracked) {
       reconcileSubtree(absPath);
     }
@@ -925,13 +1012,27 @@ export async function startComplianceWatcher(
       });
     }
 
-    // 2. Warm up ESLint parser on a policy-matching path
+    // 2. Warm up ESLint parser on a policy-matching path verified by isWatchedPath
     await linter.checkFile(
-      deriveWarmupFilePath(absCwd, canvasGlobs, includeGlobs),
+      deriveWarmupFilePath(absCwd, canvasGlobs, includeGlobs, linter.isWatchedPath),
       'export const __warmup__ = 0;\n',
     );
 
-    // 3. Attach recursive fs.watch BEFORE initial scan; fail closed on startup or runtime watcher errors
+    // Seed file stat baselines BEFORE attaching fs.watch when !initialScan so any edit
+    // that races with watcher registration differs from the baseline and is scheduled.
+    if (!options.initialScan) {
+      const preWatchFiles = collectWatchedFilesInTree(absCwd, linter.isWatchedPath);
+      for (const absFile of preWatchFiles) {
+        const rel = path.relative(absCwd, absFile).replace(/\\/g, '/');
+        const sig = getFileStatSignature(absFile);
+        if (sig !== null) {
+          lastFileStat.set(rel, sig);
+        }
+      }
+    }
+
+    // 3. Attach recursive fs.watch while buffering startup events; fail closed on startup or runtime watcher errors
+    scanningInitial = true;
     const rootWatcher = fs.watch(absCwd, { recursive: true }, (_eventType, filename) => {
       handleWatchEvent(filename ? filename.toString() : null);
     });
@@ -941,10 +1042,9 @@ export async function startComplianceWatcher(
     });
     watchers.push(rootWatcher);
 
-    // 4. Optional initial scan (batch snapshot broadcast once at the end, then replay buffered edits)
-    if (options.initialScan) {
-      scanningInitial = true;
-      try {
+    // 4. Initial scan or post-registration baseline reconciliation, then replay buffered startup events
+    try {
+      if (options.initialScan) {
         const initialFiles = collectWatchedFilesInTree(absCwd, linter.isWatchedPath);
         for (const absFile of initialFiles) {
           if (closed) break;
@@ -952,28 +1052,20 @@ export async function startComplianceWatcher(
           await checkAndReport(absFile, undefined, { publish: false });
         }
         broadcastSnapshot();
-      } finally {
-        scanningInitial = false;
-      }
-      for (const pending of bufferedInitialEvents) {
-        handleWatchEvent(pending);
-      }
-      bufferedInitialEvents.clear();
-    } else {
-      // Seed file stat baselines so filename-less fs.watch fallback events only lint changed files,
-      // and initialize diagnosticsFile immediately so consumers never read stale diagnostics.
-      const existingFiles = collectWatchedFilesInTree(absCwd, linter.isWatchedPath);
-      for (const absFile of existingFiles) {
-        const rel = path.relative(absCwd, absFile).replace(/\\/g, '/');
-        const sig = getFileStatSignature(absFile);
-        if (sig !== null) {
-          lastFileStat.set(rel, sig);
+      } else {
+        if (options.diagnosticsFile) {
+          broadcastSnapshot();
         }
+        // Reconcile any file modified between pre-watch stat seeding and fs.watch registration
+        reconcileSubtree(absCwd, { onlyChanged: true });
       }
-      if (options.diagnosticsFile) {
-        broadcastSnapshot();
-      }
+    } finally {
+      scanningInitial = false;
     }
+    for (const pending of bufferedInitialEvents) {
+      handleWatchEvent(pending);
+    }
+    bufferedInitialEvents.clear();
 
     if (closed) {
       throw new Error('Compliance watcher closed during startup.');

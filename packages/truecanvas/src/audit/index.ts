@@ -30,6 +30,8 @@ export interface ProductionBuildAuditOptions {
   framework?: 'auto' | AuditFramework;
   buildDir?: string;
   routeDir?: string;
+  /** Optional Vite deployment base URL prefix (e.g. "/docs/"). Auto-inferred when omitted. */
+  base?: string;
   /**
    * When true, fails closed if `routeDir` is not present on disk (proving the production build
    * stays isolated even when a local Truecanvas session has generated `routeDir` on disk).
@@ -170,6 +172,18 @@ function buildForbiddenMatchers(
   return { pathAndManifest, bundleContent };
 }
 
+function hasLegacyViteRootManifest(absDir: string): boolean {
+  const absRootManifest = path.join(absDir, 'manifest.json');
+  try {
+    const stat = fs.lstatSync(absRootManifest);
+    if (!stat.isFile() || stat.isSymbolicLink()) return false;
+    const parsed: unknown = JSON.parse(fs.readFileSync(absRootManifest, 'utf8'));
+    return isPlainObject(parsed) && isViteChunkManifestShape(parsed);
+  } catch {
+    return false;
+  }
+}
+
 function detectFramework(
   absCwd: string,
   explicit?: 'auto' | AuditFramework,
@@ -186,7 +200,8 @@ function detectFramework(
       );
       const hasViteMarker =
         fs.existsSync(path.join(absSelected, '.vite/manifest.json')) ||
-        fs.existsSync(path.join(absSelected, 'index.html'));
+        fs.existsSync(path.join(absSelected, 'index.html')) ||
+        hasLegacyViteRootManifest(absSelected);
       if (hasNextMarker && !hasViteMarker) return 'next';
       if (hasViteMarker && !hasNextMarker) return 'vite';
     }
@@ -216,18 +231,25 @@ function detectFramework(
   return 'vite';
 }
 
-function walkFilesSorted(dir: string): { files: string[]; symlinks: string[] } {
+function walkFilesSorted(dir: string): {
+  files: string[];
+  symlinks: string[];
+  nonDirectoryRoots: string[];
+} {
   let rootStat: fs.Stats;
   try {
     rootStat = fs.lstatSync(dir);
-  } catch {
-    return { files: [], symlinks: [] };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { files: [], symlinks: [], nonDirectoryRoots: [] };
+    }
+    return { files: [], symlinks: [], nonDirectoryRoots: [dir] };
   }
   if (rootStat.isSymbolicLink()) {
-    return { files: [], symlinks: [dir] };
+    return { files: [], symlinks: [dir], nonDirectoryRoots: [] };
   }
   if (!rootStat.isDirectory()) {
-    return { files: [], symlinks: [] };
+    return { files: [], symlinks: [], nonDirectoryRoots: [dir] };
   }
 
   const files: string[] = [];
@@ -246,7 +268,7 @@ function walkFilesSorted(dir: string): { files: string[]; symlinks: string[] } {
     }
   };
   walk(dir);
-  return { files: files.sort(), symlinks: symlinks.sort() };
+  return { files: files.sort(), symlinks: symlinks.sort(), nonDirectoryRoots: [] };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -278,17 +300,145 @@ function collectJsonStrings(value: unknown, out: string[]): void {
   }
 }
 
+/**
+ * Lightweight HTML scanner that extracts exact `src` attributes (double-quoted, single-quoted, or unquoted)
+ * from active `<script>` elements while ignoring HTML comments, inline script bodies, and `data-src` attributes.
+ */
 function extractLocalScriptSourcesFromHtml(html: string): string[] {
   const refs: string[] = [];
-  const scriptSrcRe = /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
-  let m: RegExpExecArray | null;
-  while ((m = scriptSrcRe.exec(html)) !== null) {
-    const src = (m[1] ?? m[2] ?? '').trim();
-    if (!src || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(src)) continue;
-    const withoutQuery = src.split(/[?#]/)[0] ?? '';
-    if (withoutQuery) refs.push(withoutQuery);
+  const len = html.length;
+  let i = 0;
+
+  while (i < len) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) break;
+
+    // Skip HTML comments <!-- ... -->
+    if (html.startsWith('<!--', lt)) {
+      const endComment = html.indexOf('-->', lt + 4);
+      i = endComment === -1 ? len : endComment + 3;
+      continue;
+    }
+
+    // Match opening <script ...> tag (must be followed by whitespace, '/', or '>')
+    const tagMatch = /^<script(?=[\s/>])/i.exec(html.slice(lt));
+    if (!tagMatch) {
+      i = lt + 1;
+      continue;
+    }
+
+    // Parse attributes until the unquoted closing '>'
+    let pos = lt + tagMatch[0].length;
+    let scriptSrc: string | null = null;
+    while (pos < len) {
+      while (pos < len && /\s/.test(html[pos]!)) pos += 1;
+      if (pos >= len) break;
+      if (html[pos] === '>') {
+        pos += 1;
+        break;
+      }
+      if (html[pos] === '/' && html[pos + 1] === '>') {
+        pos += 2;
+        break;
+      }
+
+      // Read attribute name
+      const nameStart = pos;
+      while (pos < len && !/[\s=/>]/.test(html[pos]!)) pos += 1;
+      const attrName = html.slice(nameStart, pos).toLowerCase();
+
+      while (pos < len && /\s/.test(html[pos]!)) pos += 1;
+      let attrValue: string | null = null;
+      if (html[pos] === '=') {
+        pos += 1;
+        while (pos < len && /\s/.test(html[pos]!)) pos += 1;
+        if (pos < len && (html[pos] === '"' || html[pos] === "'")) {
+          const quote = html[pos]!;
+          pos += 1;
+          const valStart = pos;
+          const valEnd = html.indexOf(quote, pos);
+          if (valEnd === -1) {
+            attrValue = html.slice(valStart);
+            pos = len;
+          } else {
+            attrValue = html.slice(valStart, valEnd);
+            pos = valEnd + 1;
+          }
+        } else {
+          const valStart = pos;
+          while (pos < len && !/[\s>]/.test(html[pos]!)) pos += 1;
+          attrValue = html.slice(valStart, pos);
+        }
+      }
+
+      if (attrName === 'src' && attrValue !== null && scriptSrc === null) {
+        scriptSrc = attrValue;
+      }
+    }
+
+    if (scriptSrc !== null) {
+      const trimmed = scriptSrc.trim();
+      if (trimmed && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(trimmed)) {
+        const withoutQuery = trimmed.split(/[?#]/)[0] ?? '';
+        if (withoutQuery) refs.push(withoutQuery);
+      }
+    }
+
+    // Advance past </script> so script body strings aren't scanned as HTML tags
+    const closeMatch = /<\/script\s*>/i.exec(html.slice(pos));
+    i = closeMatch ? pos + closeMatch.index + closeMatch[0].length : len;
   }
+
   return refs;
+}
+
+function normalizeBasePrefix(base: string): string {
+  const stripped = base.trim().replace(/^\/+/, '').replace(/\/+$/, '');
+  return stripped ? `${stripped}/` : '';
+}
+
+function resolveViteBasePrefix(
+  rootAbsRefs: string[],
+  emittedRelFiles: Set<string>,
+  explicitBase?: string,
+): string {
+  if (explicitBase !== undefined) {
+    return normalizeBasePrefix(explicitBase);
+  }
+  if (rootAbsRefs.length === 0) return '';
+
+  // Candidate prefixes: root ("") plus any leading directory prefix of a root-absolute ref
+  // that maps that ref to an actual emitted file in dist/.
+  const candidates = new Set<string>(['']);
+  for (const ref of rootAbsRefs) {
+    const cleaned = ref.replace(/^\/+/, '');
+    const parts = cleaned.split('/').filter(Boolean);
+    for (let k = 1; k < parts.length; k += 1) {
+      const prefix = `${parts.slice(0, k).join('/')}/`;
+      const remainder = parts.slice(k).join('/');
+      if (emittedRelFiles.has(remainder)) {
+        candidates.add(prefix);
+      }
+    }
+  }
+
+  let bestPrefix = '';
+  let bestMatches = -1;
+  for (const prefix of candidates) {
+    let matches = 0;
+    for (const ref of rootAbsRefs) {
+      const cleaned = ref.replace(/^\/+/, '');
+      const rel = prefix && cleaned.startsWith(prefix) ? cleaned.slice(prefix.length) : cleaned;
+      if ((!prefix || cleaned.startsWith(prefix)) && emittedRelFiles.has(rel)) {
+        matches += 1;
+      }
+    }
+    if (matches > bestMatches) {
+      bestMatches = matches;
+      bestPrefix = prefix;
+    }
+  }
+  return bestPrefix;
 }
 
 function sortAndDedupeFindings(
@@ -407,6 +557,7 @@ export function auditProductionBuild(
 
   let bundleFiles: string[] = [];
   const symlinks: string[] = [];
+  const nonDirectoryRoots: string[] = [];
   const inspectedManifestSet = new Set<string>();
 
   if (framework === 'next') {
@@ -456,6 +607,7 @@ export function auditProductionBuild(
       const walked = walkFilesSorted(path.join(absBuildDir, subdir));
       bundleFiles.push(...walked.files);
       symlinks.push(...walked.symlinks);
+      nonDirectoryRoots.push(...walked.nonDirectoryRoots);
     }
     bundleFiles = bundleFiles.filter((f) => !inspectedManifestSet.has(path.resolve(f)));
 
@@ -473,7 +625,11 @@ export function auditProductionBuild(
     const walked = walkFilesSorted(absBuildDir);
     bundleFiles = walked.files;
     symlinks.push(...walked.symlinks);
+    nonDirectoryRoots.push(...walked.nonDirectoryRoots);
     const emittedFileSet = new Set(bundleFiles.map((f) => path.resolve(f)));
+    const emittedRelFiles = new Set(
+      bundleFiles.map((f) => path.relative(absBuildDir, f).replace(/\\/g, '/')),
+    );
 
     const absIndexHtml = path.join(absBuildDir, 'index.html');
     if (emittedFileSet.has(path.resolve(absIndexHtml))) {
@@ -483,10 +639,25 @@ export function auditProductionBuild(
       // Verify local <script src="..."> references in index.html resolve to inspected files in dist/
       // (Content itself is scanned once in the bundle loop below to avoid duplicate findings.)
       const htmlContent = fs.readFileSync(absIndexHtml, 'utf8');
-      for (const localRef of extractLocalScriptSourcesFromHtml(htmlContent)) {
-        const cleanedRef = localRef.replace(/^\/+/, '');
-        const absRef = path.resolve(absBuildDir, cleanedRef);
-        if (!emittedFileSet.has(absRef)) {
+      const localRefs = extractLocalScriptSourcesFromHtml(htmlContent);
+      const rootAbsRefs = localRefs.filter((r) => r.startsWith('/'));
+      const basePrefix = resolveViteBasePrefix(rootAbsRefs, emittedRelFiles, options.base);
+      for (const localRef of localRefs) {
+        let resolvedOk = false;
+        if (localRef.startsWith('/')) {
+          const cleaned = localRef.replace(/^\/+/, '');
+          if (basePrefix) {
+            if (cleaned.startsWith(basePrefix)) {
+              resolvedOk = emittedRelFiles.has(cleaned.slice(basePrefix.length));
+            }
+          } else {
+            resolvedOk = emittedRelFiles.has(cleaned);
+          }
+        } else {
+          const absRef = path.resolve(absBuildDir, localRef);
+          resolvedOk = emittedFileSet.has(absRef);
+        }
+        if (!resolvedOk) {
           findings.push({
             category: 'missing-bundles',
             file: relFromCwd,
@@ -576,6 +747,16 @@ export function auditProductionBuild(
       file: relFromCwd,
       pattern: 'symlink',
       message: `Unsupported symbolic link "${relFromCwd}" found in production build output; audit cannot verify symlinked artifacts safely.`,
+    });
+  }
+
+  for (const absBadRoot of [...new Set(nonDirectoryRoots)].sort()) {
+    const relFromCwd = path.relative(absCwd, absBadRoot).replace(/\\/g, '/');
+    findings.push({
+      category: 'emitted-path',
+      file: relFromCwd,
+      pattern: 'non-directory-root',
+      message: `Expected directory at "${relFromCwd}" in production build output, but found a non-directory entry.`,
     });
   }
 
@@ -736,17 +917,32 @@ function assertContainedRouteDir(cwd: string, routeDir: string): {
   return { absCwd, realCwd, absRouteDir, canonicalRel: rel };
 }
 
-function getStashEntryPaths(absCwd: string, canonicalRel: string): {
+interface StashEntryPaths {
   stashRoot: string;
   entryDir: string;
   dataDir: string;
   metaFile: string;
-} {
+}
+
+function getStashEntryPaths(absCwd: string, canonicalRel: string): StashEntryPaths {
   const stashRoot = path.join(absCwd, STASH_CONTAINER_DIR);
   // Bounded fixed-length digest prevents ENAMETOOLONG on deep nested routeDirs;
   // full canonicalRel is persisted and verified inside meta.json.
   const digest = crypto.createHash('sha256').update(canonicalRel, 'utf8').digest('hex').slice(0, 32);
   const entryDir = path.join(stashRoot, digest);
+  return {
+    stashRoot,
+    entryDir,
+    dataDir: path.join(entryDir, 'route'),
+    metaFile: path.join(entryDir, 'meta.json'),
+  };
+}
+
+function getLegacyStashEntryPaths(absCwd: string, canonicalRel: string): StashEntryPaths | null {
+  const encoded = Buffer.from(canonicalRel, 'utf8').toString('base64url');
+  if (!encoded || encoded.length > 200) return null;
+  const stashRoot = path.join(absCwd, STASH_CONTAINER_DIR);
+  const entryDir = path.join(stashRoot, encoded);
   return {
     stashRoot,
     entryDir,
@@ -804,14 +1000,16 @@ export function withTruecanvasIsolation<T extends Record<string, unknown>>(
     options.cwd ?? process.cwd(),
     options.routeDir ?? 'app/truecanvas',
   );
-  const { stashRoot, entryDir, dataDir, metaFile } = getStashEntryPaths(absCwd, canonicalRel);
+  const primaryPaths = getStashEntryPaths(absCwd, canonicalRel);
+  const legacyPaths = getLegacyStashEntryPaths(absCwd, canonicalRel);
+  const { stashRoot, entryDir, dataDir, metaFile } = primaryPaths;
 
-  const assertStashPathsSafe = () => {
-    assertNoSymlinkPathComponents(absCwd, stashRoot, 'stashRoot');
-    assertNoSymlinkPathComponents(absCwd, entryDir, 'stash entryDir');
-    assertNoSymlinkPathComponents(absCwd, dataDir, 'stash dataDir');
-    assertNoSymlinkPathComponents(absCwd, metaFile, 'stash metaFile');
-    for (const p of [stashRoot, entryDir, dataDir, metaFile]) {
+  const assertStashPathsSafe = (paths: StashEntryPaths = primaryPaths) => {
+    assertNoSymlinkPathComponents(absCwd, paths.stashRoot, 'stashRoot');
+    assertNoSymlinkPathComponents(absCwd, paths.entryDir, 'stash entryDir');
+    assertNoSymlinkPathComponents(absCwd, paths.dataDir, 'stash dataDir');
+    assertNoSymlinkPathComponents(absCwd, paths.metaFile, 'stash metaFile');
+    for (const p of [paths.stashRoot, paths.entryDir, paths.dataDir, paths.metaFile]) {
       const resolved = realpathOfDeepestExisting(p);
       if (!isStrictlyInside(realCwd, resolved)) {
         throw new Error(`withTruecanvasIsolation refused stash path "${p}": escapes "${realCwd}".`);
@@ -819,32 +1017,61 @@ export function withTruecanvasIsolation<T extends Record<string, unknown>>(
     }
   };
 
-  return (phase: string): T => {
-    assertStashPathsSafe();
+  const recoverOrphanedStash = (paths: StashEntryPaths): boolean => {
+    if (!fs.existsSync(paths.dataDir) || fs.existsSync(absRouteDir)) return false;
+    assertStashPathsSafe(paths);
+    const meta = readStashMeta(paths.metaFile);
+    if (!meta || meta.canonicalRel !== canonicalRel || isProcessAlive(meta.pid)) {
+      return false;
+    }
+    assertContainedRouteDir(absCwd, canonicalRel);
+    fs.mkdirSync(path.dirname(absRouteDir), { recursive: true });
+    fs.renameSync(paths.dataDir, absRouteDir);
+    try {
+      fs.rmSync(paths.metaFile, { force: true });
+    } catch {}
+    tryCleanupEmptyDir(paths.entryDir);
+    tryCleanupEmptyDir(paths.stashRoot);
+    return true;
+  };
 
-    // Recover orphaned stash ONLY when verified to belong to this canonicalRel and owning PID is dead
-    if (phase !== 'phase-production-build' && fs.existsSync(dataDir) && !fs.existsSync(absRouteDir)) {
-      const meta = readStashMeta(metaFile);
-      if (meta && meta.canonicalRel === canonicalRel && !isProcessAlive(meta.pid)) {
-        assertContainedRouteDir(absCwd, canonicalRel);
-        fs.mkdirSync(path.dirname(absRouteDir), { recursive: true });
-        fs.renameSync(dataDir, absRouteDir);
-        try {
-          fs.rmSync(metaFile, { force: true });
-        } catch {}
-        tryCleanupEmptyDir(entryDir);
-        tryCleanupEmptyDir(stashRoot);
+  return (phase: string): T => {
+    assertStashPathsSafe(primaryPaths);
+    if (legacyPaths && fs.existsSync(legacyPaths.entryDir)) {
+      assertStashPathsSafe(legacyPaths);
+    }
+
+    // Recover orphaned stash (including legacy base64url stash entries) when verified to belong
+    // to this canonicalRel and owning PID is dead
+    if (phase !== 'phase-production-build' && !fs.existsSync(absRouteDir)) {
+      if (!recoverOrphanedStash(primaryPaths) && legacyPaths) {
+        recoverOrphanedStash(legacyPaths);
       }
     }
 
     if (phase === 'phase-production-build') {
       assertContainedRouteDir(absCwd, canonicalRel);
 
-      // Reject overlapping production builds before taking the missing-routeDir shortcut
-      const existingMeta = readStashMeta(metaFile);
-      if (existingMeta && existingMeta.canonicalRel === canonicalRel && existingMeta.pid !== process.pid && isProcessAlive(existingMeta.pid)) {
+      // Reject overlapping production builds (across primary or legacy stash entries) before shortcutting
+      const candidateEntries = legacyPaths ? [primaryPaths, legacyPaths] : [primaryPaths];
+      for (const candidate of candidateEntries) {
+        const existingMeta = readStashMeta(candidate.metaFile);
+        if (
+          existingMeta &&
+          existingMeta.canonicalRel === canonicalRel &&
+          existingMeta.pid !== process.pid &&
+          isProcessAlive(existingMeta.pid)
+        ) {
+          throw new Error(
+            `withTruecanvasIsolation detected an active production build (pid ${existingMeta.pid}) already stashing "${canonicalRel}". Wait for it to finish before starting another build.`,
+          );
+        }
+      }
+
+      // Report stranded legacy stash if it still holds the route directory
+      if (legacyPaths && fs.existsSync(legacyPaths.dataDir)) {
         throw new Error(
-          `withTruecanvasIsolation detected an active production build (pid ${existingMeta.pid}) already stashing "${canonicalRel}". Wait for it to finish before starting another build.`,
+          `withTruecanvasIsolation found an unrecovered legacy stash at "${legacyPaths.entryDir}" for "${canonicalRel}". Start the dev server once or move "${legacyPaths.dataDir}" back to "${canonicalRel}" before building.`,
         );
       }
 
@@ -860,25 +1087,35 @@ export function withTruecanvasIsolation<T extends Record<string, unknown>>(
           );
         }
         fs.mkdirSync(entryDir, { recursive: true });
-        assertStashPathsSafe();
+        assertStashPathsSafe(primaryPaths);
         const meta: StashMeta = {
           pid: process.pid,
           canonicalRel,
           createdAt: new Date().toISOString(),
         };
-        // Exclusive creation prevents clobbering or following a symlink race
-        fs.writeFileSync(metaFile, JSON.stringify(meta, null, 2) + '\n', {
-          encoding: 'utf8',
-          flag: 'wx',
-        });
+        // Exclusive open tracks creation before writing so partial write failures roll back cleanly
+        let fd: number | null = null;
+        let metaCreated = false;
         try {
+          fd = fs.openSync(metaFile, 'wx');
+          metaCreated = true;
+          fs.writeFileSync(fd, JSON.stringify(meta, null, 2) + '\n', 'utf8');
+          fs.closeSync(fd);
+          fd = null;
           fs.renameSync(absRouteDir, dataDir);
         } catch (err) {
-          try {
-            fs.rmSync(metaFile, { force: true });
+          if (fd !== null) {
+            try {
+              fs.closeSync(fd);
+            } catch {}
+          }
+          if (metaCreated) {
+            try {
+              fs.rmSync(metaFile, { force: true });
+            } catch {}
             tryCleanupEmptyDir(entryDir);
             tryCleanupEmptyDir(stashRoot);
-          } catch {}
+          }
           throw err;
         }
 
@@ -892,7 +1129,7 @@ export function withTruecanvasIsolation<T extends Record<string, unknown>>(
           }
           try {
             // Revalidate both stash and destination containment right before restoring
-            assertStashPathsSafe();
+            assertStashPathsSafe(primaryPaths);
             assertContainedRouteDir(absCwd, canonicalRel);
             fs.mkdirSync(path.dirname(absRouteDir), { recursive: true });
             fs.renameSync(dataDir, absRouteDir);

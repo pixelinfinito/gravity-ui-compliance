@@ -221,19 +221,19 @@ export default defineConfig(({ command }) => ({
 
 ### Next.js (`next.config.mjs` / `next.config.ts`)
 
-Dynamically load `withTruecanvasIsolation` only during `phase-production-build` so `next build` stashes any locally generated `app/truecanvas` directory to a same-filesystem project-local stash before Next.js scans routes and restores it on exit, while production servers (`next start` in `phase-production-server`) with pruned `devDependencies` never import the dev-only companion package. Also exclude `canvas` and `app/truecanvas` from your Next.js `tsconfig.json`:
+Dynamically load `withTruecanvasIsolation` during `phase-production-build` and `phase-development-server` so `next build` stashes any locally generated `app/truecanvas` directory to a same-filesystem project-local stash before Next.js scans routes and restores it on exit (and `next dev` recovers any orphaned stash after an interrupted build), while production servers (`next start` in `phase-production-server`) with pruned `devDependencies` never import the dev-only companion package. Also exclude `canvas` and `app/truecanvas` from your Next.js `tsconfig.json`:
 
 ```js
 const nextConfig = {
   reactStrictMode: true,
 };
 
-export default async function createNextConfig(phase, ctx) {
-  if (phase === 'phase-production-build') {
+export default async function createNextConfig(phase) {
+  if (phase === 'phase-production-build' || phase === 'phase-development-server') {
     const { withTruecanvasIsolation } = await import(
       '@pixelinfinito/gravity-ui-compliance-truecanvas/audit'
     );
-    return withTruecanvasIsolation(nextConfig, { routeDir: 'app/truecanvas' })(phase, ctx);
+    return withTruecanvasIsolation(nextConfig, { routeDir: 'app/truecanvas' })(phase);
   }
   return nextConfig;
 }

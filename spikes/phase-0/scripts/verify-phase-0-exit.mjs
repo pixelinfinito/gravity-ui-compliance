@@ -61,12 +61,35 @@ check('Track A: peer-compatibility-23-kits.json flags v7-only and React 18-cappe
   const d = readJson('spikes/phase-0/outputs/peer-compatibility-23-kits.json');
   assert.equal(d.schemaVersion, '1.0.0');
   assert.equal(d.summary.totalKits, 23);
-  const v7Names = d.summary.v7OnlyKits.map((k) => k.name);
-  for (const expected of ['@gravity-ui/markdown-editor', '@gravity-ui/chartkit', '@gravity-ui/blog-constructor', '@gravity-ui/timeline']) {
-    assert.ok(v7Names.includes(expected), `Missing v7-only kit: ${expected}`);
-  }
-  const r18Names = d.summary.react18CappedKits.map((k) => k.name);
-  assert.ok(r18Names.includes('@gravity-ui/graph'), 'Missing React 18-capped kit: @gravity-ui/graph');
+  assert.equal(d.kits.length, 23);
+  const expectedV7Only = d.kits
+    .filter((k) => !k.uikitV8Compatible)
+    .map((k) => k.name)
+    .sort();
+  const actualV7Only = d.summary.v7OnlyKits.map((k) => k.name).sort();
+  assert.deepEqual(actualV7Only, expectedV7Only, 'v7OnlyKits summary diverged from kit classifications');
+  const expectedR18 = d.kits
+    .filter((k) => !k.react19Compatible)
+    .map((k) => k.name)
+    .sort();
+  const actualR18 = d.summary.react18CappedKits.map((k) => k.name).sort();
+  assert.deepEqual(actualR18, expectedR18, 'react18CappedKits summary diverged from kit classifications');
+  const expectedReady = d.kits
+    .filter((k) => k.truecanvasEligible)
+    .map((k) => k.name)
+    .sort();
+  const actualReady = [...d.summary.v8AndReact19Ready].sort();
+  assert.deepEqual(actualReady, expectedReady, 'v8AndReact19Ready summary diverged from kit classifications');
+  const expectedNoExports = d.kits
+    .filter((k) => !k.hasExportsField)
+    .map((k) => k.name)
+    .sort();
+  const actualNoExports = [...d.summary.missingExportsFieldKits].sort();
+  assert.deepEqual(
+    actualNoExports,
+    expectedNoExports,
+    'missingExportsFieldKits summary diverged from kit classifications',
+  );
 });
 
 check('Track A: css-vars classification (v7 & v8) separates public, private, --_*, and component/kit vars', () => {

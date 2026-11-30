@@ -109,6 +109,12 @@ export function checkTruecanvasVersion(options: {
 
   const nameField = (parsed as { name?: unknown }).name;
   if (nameField !== 'truecanvas') {
+    let formattedName: string;
+    try {
+      formattedName = JSON.stringify(nameField) ?? typeof nameField;
+    } catch {
+      formattedName = `[${typeof nameField}]`;
+    }
     return {
       ok: false,
       status: 'mismatch',
@@ -116,7 +122,7 @@ export function checkTruecanvasVersion(options: {
       installedVersion: null,
       packageJsonPath,
       message:
-        `Truecanvas version check failed: resolved "${packageJsonPath}" declares package name "${String(nameField ?? '')}" instead of "truecanvas". ` +
+        `Truecanvas version check failed: resolved "${packageJsonPath}" declares package name ${formattedName} instead of "truecanvas". ` +
         `@pixelinfinito/gravity-ui-compliance-truecanvas requires the genuine "truecanvas@${expectedVersion}" package.`,
     };
   }

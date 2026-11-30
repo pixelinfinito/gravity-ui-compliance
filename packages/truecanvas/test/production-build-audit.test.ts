@@ -274,14 +274,15 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
         ),
       ).toBe(true);
 
-      // Restore valid manifest, then check missing local <script src> and single finding on index.html
+      // Restore valid manifest, then check missing local <script src> (including unquoted src),
+      // while ignoring data-src and commented-out scripts, and single finding on index.html
       fs.writeFileSync(
         path.join(viteRoot, 'dist', '.vite', 'manifest.json'),
         JSON.stringify({ 'index.html': { file: 'assets/index-abc123.js', isEntry: true } }),
       );
       fs.writeFileSync(
         path.join(viteRoot, 'dist', 'index.html'),
-        `<!doctype html><html><body><div ${OVERLAY_DOM_MARKER}="true"></div><script type="module" src="/assets/missing-chunk.js"></script></body></html>\n`,
+        `<!doctype html><html><body><!-- <script src="/assets/commented-out.js"></script> --><div ${OVERLAY_DOM_MARKER}="true"></div><script data-src="/assets/deferred-only.js" src=/assets/missing-unquoted.js></script></body></html>\n`,
       );
       const htmlRes = auditProductionBuild({
         cwd: viteRoot,
@@ -291,21 +292,35 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
       expect(htmlRes.ok).toBe(false);
       expect(
         htmlRes.findings.some(
-          (f) => f.category === 'missing-bundles' && f.pattern === '/assets/missing-chunk.js',
+          (f) => f.category === 'missing-bundles' && f.pattern === '/assets/missing-unquoted.js',
         ),
       ).toBe(true);
+      expect(htmlRes.findings.some((f) => f.pattern === '/assets/commented-out.js')).toBe(false);
+      expect(htmlRes.findings.some((f) => f.pattern === '/assets/deferred-only.js')).toBe(false);
       const overlayHtmlFindings = htmlRes.findings.filter(
         (f) => f.file === 'dist/index.html' && f.pattern === OVERLAY_DOM_MARKER,
       );
       expect(overlayHtmlFindings).toHaveLength(1);
 
-      // 2. Framework auto-detection honors explicit buildDir even when .next exists alongside it
+      // Non-root Vite base URL (e.g. base: '/docs/') maps /docs/assets/index-abc123.js -> dist/assets/index-abc123.js
+      fs.writeFileSync(
+        path.join(viteRoot, 'dist', 'index.html'),
+        '<!doctype html><html><body><script type="module" src="/docs/assets/index-abc123.js"></script></body></html>\n',
+      );
+      const prefixedBaseRes = auditProductionBuild({
+        cwd: viteRoot,
+        framework: 'vite',
+        routeDir: '.truecanvas',
+      });
+      expect(prefixedBaseRes.ok).toBe(true);
+
+      // 2. Framework auto-detection honors explicit buildDir (including legacy root manifest.json)
       const dualRoot = createCleanNextFixture();
       try {
         fs.mkdirSync(path.join(dualRoot, 'custom-vite-out', 'assets'), { recursive: true });
         fs.writeFileSync(
-          path.join(dualRoot, 'custom-vite-out', 'index.html'),
-          '<!doctype html><html><body><script type="module" src="/assets/app.js"></script></body></html>\n',
+          path.join(dualRoot, 'custom-vite-out', 'manifest.json'),
+          JSON.stringify({ 'src/main.tsx': { file: 'assets/app.js', isEntry: true } }),
         );
         fs.writeFileSync(
           path.join(dualRoot, 'custom-vite-out', 'assets', 'app.js'),
@@ -322,11 +337,26 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
         fs.rmSync(dualRoot, { recursive: true, force: true });
       }
 
-      // 3. Symlinked .next/static walk root fails closed
+      // 3. Regular file in place of .next/static fails closed (non-directory-root)
+      fs.rmSync(path.join(nextRoot, '.next', 'static'), { recursive: true, force: true });
+      fs.writeFileSync(path.join(nextRoot, '.next', 'static'), 'not-a-dir');
+      const nonDirRootRes = auditProductionBuild({
+        cwd: nextRoot,
+        framework: 'next',
+        routeDir: 'app/truecanvas',
+      });
+      expect(nonDirRootRes.ok).toBe(false);
+      expect(
+        nonDirRootRes.findings.some(
+          (f) => f.category === 'emitted-path' && f.pattern === 'non-directory-root' && f.file === '.next/static',
+        ),
+      ).toBe(true);
+      fs.unlinkSync(path.join(nextRoot, '.next', 'static'));
+
+      // 4. Symlinked .next/static walk root fails closed
       const externalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guc-audit-ext-static-'));
       try {
         fs.writeFileSync(path.join(externalDir, 'chunk.js'), 'console.log("ok");\n');
-        fs.rmSync(path.join(nextRoot, '.next', 'static'), { recursive: true, force: true });
         fs.symlinkSync(externalDir, path.join(nextRoot, '.next', 'static'));
         const symlinkRootRes = auditProductionBuild({
           cwd: nextRoot,
@@ -452,15 +482,8 @@ describe('Phase 1b Task 2.4: production-build isolation audit (Next.js and Vite)
         'export default function P() { return null; }\n',
       );
 
-      // Concurrent active-PID build detection refuses to proceed while another active stash exists
-      const activeStashHash = (() => {
-        const fn = withTruecanvasIsolation({}, { cwd: root, routeDir: 'app/truecanvas' });
-        expect(typeof fn).toBe('function');
-        return true;
-      })();
-      expect(activeStashHash).toBe(true);
-
-      // Execute inside a child process so process.once('exit') restores before cleanup
+      // Execute inside a child process so process.once('exit') restores before cleanup,
+      // and verify a second concurrent build process is rejected while stashed
       const auditModuleUrl = pathToFileURL(
         path.join(REPO_ROOT, 'packages', 'truecanvas', 'dist', 'audit', 'index.js'),
       ).href;
