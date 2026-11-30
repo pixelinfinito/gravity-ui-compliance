@@ -94,10 +94,34 @@ export function checkTruecanvasVersion(options: {
     };
   }
 
-  const versionField =
-    parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as { version?: unknown }).version
-      : undefined;
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      status: 'unreadable',
+      expectedVersion,
+      installedVersion: null,
+      packageJsonPath,
+      message:
+        `Truecanvas version check failed: "${packageJsonPath}" did not contain a valid JSON object. ` +
+        `Expected exact peer "truecanvas@${expectedVersion}".`,
+    };
+  }
+
+  const nameField = (parsed as { name?: unknown }).name;
+  if (nameField !== 'truecanvas') {
+    return {
+      ok: false,
+      status: 'mismatch',
+      expectedVersion,
+      installedVersion: null,
+      packageJsonPath,
+      message:
+        `Truecanvas version check failed: resolved "${packageJsonPath}" declares package name "${String(nameField ?? '')}" instead of "truecanvas". ` +
+        `@pixelinfinito/gravity-ui-compliance-truecanvas requires the genuine "truecanvas@${expectedVersion}" package.`,
+    };
+  }
+
+  const versionField = (parsed as { version?: unknown }).version;
 
   if (typeof versionField !== 'string' || versionField.trim().length === 0) {
     return {

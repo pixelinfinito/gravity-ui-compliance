@@ -36,14 +36,15 @@ export interface ComplianceOverlayProps {
 }
 
 /**
- * Checks production mode using `process.env.NODE_ENV === 'production'` directly (without guarding
- * on `typeof process !== 'undefined'`), so browser bundlers can statically replace
- * `process.env.NODE_ENV`. Fails closed (returns `true`) when the environment cannot be determined
- * so an unpolyfilled production browser never activates the dev overlay.
+ * Checks production mode using a statically replaceable `process.env.NODE_ENV` access without
+ * guarding on `typeof process !== 'undefined'`. Fails closed (returns `true`) whenever `NODE_ENV`
+ * is `"production"`, unset, or unreadable so an unknown browser environment never activates the
+ * dev overlay.
  */
 export function isProductionEnvironment(): boolean {
   try {
-    return process.env.NODE_ENV === 'production';
+    const env = process.env.NODE_ENV;
+    return env !== 'development' && env !== 'test';
   } catch {
     return true;
   }
@@ -127,7 +128,13 @@ export function ComplianceOverlay({
       return undefined;
     }
 
-    const source = new EventSource(endpoint);
+    let source: EventSource;
+    try {
+      source = new EventSource(endpoint);
+    } catch {
+      // Ignore malformed endpoint URLs so dev overlay configuration never crashes the canvas
+      return undefined;
+    }
     const onMessage = (event: MessageEvent) => {
       try {
         const parsed = JSON.parse(String(event.data)) as OverlayDiagnosticsPayload;

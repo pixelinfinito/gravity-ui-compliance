@@ -217,13 +217,20 @@ describe('Phase 1b Task 2.3: GravityCanvasProvider and neutral starter bundle', 
       /design-system wrapper package/i,
     );
 
-    // Safe quoting of policyPath with spaces; reject shell metacharacters
+    // Safe quoting of policyPath with spaces and leading-hyphen paths; reject shell metacharacters
     const spacedBundle = createStarterBundle({
       designSystemPackage: '@example/ui',
       policyPath: 'config files/policy.json',
     });
     expect(spacedBundle.packageScripts.canvas).toBe(
-      'gravity-ui-lint watch --with-truecanvas --policy "config files/policy.json"',
+      'gravity-ui-lint watch --with-truecanvas --policy="config files/policy.json"',
+    );
+    const hyphenBundle = createStarterBundle({
+      designSystemPackage: '@example/ui',
+      policyPath: '-local.json',
+    });
+    expect(hyphenBundle.packageScripts.canvas).toBe(
+      'gravity-ui-lint watch --with-truecanvas --policy=-local.json',
     );
     expect(() =>
       createStarterBundle({
@@ -240,6 +247,17 @@ describe('Phase 1b Task 2.3: GravityCanvasProvider and neutral starter bundle', 
     expect(() =>
       createStarterBundle({ designSystemPackage: "@example/ui';alert(1)" }),
     ).toThrow(/invalid design-system package/i);
+    expect(() =>
+      createStarterBundle({ designSystemPackage: '@example/ui/../other' }),
+    ).toThrow(/invalid design-system package/i);
+    expect(() =>
+      createStarterBundle({ designSystemPackage: '@example/ui', routeDir: '.truecanvas\n!secret' }),
+    ).toThrow(/newlines/i);
+    for (const badPort of [Number.NaN, 0, -1, 65536, 4817.5]) {
+      expect(() =>
+        createStarterBundle({ designSystemPackage: '@example/ui', port: badPort }),
+      ).toThrow(/invalid port/i);
+    }
     expect(() =>
       createStarterBundle({ designSystemPackage: '@example/ui', routeDir: 'canvas', canvasDir: 'canvas' }),
     ).toThrow(/must not equal or overlap/i);
@@ -258,6 +276,42 @@ describe('Phase 1b Task 2.3: GravityCanvasProvider and neutral starter bundle', 
       };
       expect(() => writeStarterBundle(traversalRoot, tampered)).toThrow(/escapes target directory/i);
       expect(fs.existsSync(path.join(traversalRoot, 'truecanvas.config.json'))).toBe(false);
+
+      // New targetDir under a symlinked parent succeeds
+      const realParent = path.join(outerSandbox, 'real-parent');
+      const linkParent = path.join(outerSandbox, 'link-parent');
+      fs.mkdirSync(realParent, { recursive: true });
+      fs.symlinkSync(realParent, linkParent);
+      const newProjectUnderLink = path.join(linkParent, 'new-project');
+      const writtenNew = writeStarterBundle(newProjectUnderLink, spacedBundle);
+      expect(writtenNew).toContain('truecanvas.config.json');
+      expect(fs.existsSync(path.join(realParent, 'new-project', 'truecanvas.config.json'))).toBe(true);
+
+      // Dangling symlink destination is rejected before writing any files
+      const danglingRoot = path.join(outerSandbox, 'dangling-project');
+      fs.mkdirSync(danglingRoot, { recursive: true });
+      fs.symlinkSync(
+        path.join(outerSandbox, 'nonexistent-outside.json'),
+        path.join(danglingRoot, 'truecanvas.config.json'),
+      );
+      expect(() => writeStarterBundle(danglingRoot, spacedBundle)).toThrow(/dangling symlink/i);
+      expect(fs.existsSync(path.join(danglingRoot, 'canvas', 'starter.canvas.tsx'))).toBe(false);
+
+      // .gitignore as directory fails preflight before writing any other starter file
+      const dirGitignoreRoot = path.join(outerSandbox, 'dir-gitignore');
+      fs.mkdirSync(path.join(dirGitignoreRoot, '.gitignore'), { recursive: true });
+      expect(() => writeStarterBundle(dirGitignoreRoot, spacedBundle)).toThrow(/is a directory/i);
+      expect(fs.existsSync(path.join(dirGitignoreRoot, 'truecanvas.config.json'))).toBe(false);
+      expect(fs.existsSync(path.join(dirGitignoreRoot, 'canvas', 'starter.canvas.tsx'))).toBe(false);
+
+      // Negated .gitignore rule (!/.truecanvas/) causes /.truecanvas/ to be re-appended
+      const negatedRoot = path.join(outerSandbox, 'negated-gitignore');
+      fs.mkdirSync(negatedRoot, { recursive: true });
+      fs.writeFileSync(path.join(negatedRoot, '.gitignore'), '/.truecanvas/\n!/.truecanvas/\n');
+      const writtenNegated = writeStarterBundle(negatedRoot, spacedBundle);
+      expect(writtenNegated).toContain('.gitignore');
+      const updatedGitignore = fs.readFileSync(path.join(negatedRoot, '.gitignore'), 'utf8');
+      expect(updatedGitignore.trimEnd().endsWith('/.truecanvas/')).toBe(true);
     } finally {
       fs.rmSync(outerSandbox, { recursive: true, force: true });
     }

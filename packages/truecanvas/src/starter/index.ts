@@ -73,6 +73,11 @@ function formatSafeNpmScriptArg(value: string, label: string): string {
 }
 
 function assertRelativeSubpath(relPath: string, label: string): string {
+  if (/[\r\n\0]/.test(relPath)) {
+    throw new Error(
+      `Invalid ${label} "${relPath}": must not contain newlines or null bytes.`,
+    );
+  }
   const normalized = relPath.replace(/\\/g, '/').replace(/\/+$/, '');
   if (!normalized || path.isAbsolute(normalized) || path.posix.isAbsolute(normalized)) {
     throw new Error(`Invalid ${label} "${relPath}": must be a non-empty relative path.`);
@@ -102,9 +107,12 @@ export function assertValidDesignSystemPackage(pkg: string): string {
       'Starter bundle requires a non-empty "designSystemPackage" (from policy.designSystem.package).',
     );
   }
-  if (!VALID_PACKAGE_SPECIFIER_RE.test(trimmed)) {
+  if (
+    !VALID_PACKAGE_SPECIFIER_RE.test(trimmed) ||
+    trimmed.split('/').some((seg) => seg === '.' || seg === '..')
+  ) {
     throw new Error(
-      `Invalid design-system package specifier "${pkg}": must be a valid npm package specifier without whitespace or quotes.`,
+      `Invalid design-system package specifier "${pkg}": must be a valid npm package specifier without whitespace, quotes, or dot path segments.`,
     );
   }
   if (trimmed === '@gravity-ui' || trimmed.startsWith('@gravity-ui/')) {
@@ -145,6 +153,13 @@ export function createStarterBundle(options: StarterBundleOptions): StarterBundl
 
   const appUrl =
     options.appUrl ?? (framework === 'next' ? 'http://localhost:3000' : 'http://localhost:5173');
+  if (options.port !== undefined) {
+    if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65535) {
+      throw new Error(
+        `Invalid port "${String(options.port)}": must be an integer between 1 and 65535.`,
+      );
+    }
+  }
   const port = options.port ?? 4817;
   const components =
     options.components ?? (framework === 'next' ? ['components/**/*.tsx'] : ['src/**/*.tsx']);
@@ -231,7 +246,7 @@ export default function StarterCanvas() {
 `;
 
   const policyArg = options.policyPath
-    ? ` --policy ${formatSafeNpmScriptArg(options.policyPath, 'policyPath')}`
+    ? ` --policy=${formatSafeNpmScriptArg(options.policyPath, 'policyPath')}`
     : '';
   const gitignorePattern = escapeGitignoreDirectory(routeDir);
 
@@ -312,20 +327,37 @@ function resolveContainedDestination(
     );
   }
 
-  // Enforce realpath containment against symlinked directories or symlinked target files
-  const realParent = realpathOfDeepestExisting(path.dirname(absDest));
-  const relParent = path.relative(realRoot, realParent).replace(/\\/g, '/');
-  if (relParent === '..' || relParent.startsWith('../') || path.isAbsolute(relParent)) {
-    throw new Error(
-      `writeStarterBundle refused destination "${relPath}" for ${label}: symlinked ancestor resolves outside "${realRoot}".`,
-    );
-  }
-  if (fs.existsSync(absDest)) {
-    const stat = fs.lstatSync(absDest);
+  // Walk every path component inside absRoot using lstatSync so dangling or escaping symlinks fail closed
+  const segments = rel.split('/');
+  let cursor = absRoot;
+  for (let i = 0; i < segments.length; i += 1) {
+    cursor = path.join(cursor, segments[i]!);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(cursor);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        break;
+      }
+      throw err;
+    }
     if (stat.isSymbolicLink()) {
-      const realDest = fs.realpathSync(absDest);
-      const relReal = path.relative(realRoot, realDest).replace(/\\/g, '/');
-      if (!relReal || relReal === '.' || relReal === '..' || relReal.startsWith('../') || path.isAbsolute(relReal)) {
+      let realCursor: string;
+      try {
+        realCursor = fs.realpathSync(cursor);
+      } catch {
+        throw new Error(
+          `writeStarterBundle refused dangling symlink "${relPath}" for ${label}.`,
+        );
+      }
+      const relReal = path.relative(realRoot, realCursor).replace(/\\/g, '/');
+      const isFinal = i === segments.length - 1;
+      if (
+        (isFinal && (!relReal || relReal === '.')) ||
+        relReal === '..' ||
+        relReal.startsWith('../') ||
+        path.isAbsolute(relReal)
+      ) {
         throw new Error(
           `writeStarterBundle refused symlinked destination "${relPath}" for ${label}: target resolves outside "${realRoot}".`,
         );
@@ -333,7 +365,47 @@ function resolveContainedDestination(
     }
   }
 
+  // Enforce realpath containment for the deepest existing parent directory
+  const realParent = realpathOfDeepestExisting(path.dirname(absDest));
+  const relParent = path.relative(realRoot, realParent).replace(/\\/g, '/');
+  if (relParent === '..' || relParent.startsWith('../') || path.isAbsolute(relParent)) {
+    throw new Error(
+      `writeStarterBundle refused destination "${relPath}" for ${label}: symlinked ancestor resolves outside "${realRoot}".`,
+    );
+  }
+
   return absDest;
+}
+
+function readExistingRegularFile(absPath: string, label: string): string | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(absPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+  if (stat.isDirectory()) {
+    throw new Error(
+      `writeStarterBundle refused destination "${label}": existing path is a directory.`,
+    );
+  }
+  return fs.readFileSync(absPath, 'utf8');
+}
+
+function isPatternActiveInGitignore(content: string, pattern: string): boolean {
+  const negated = `!${pattern}`;
+  let active = false;
+  for (const line of content.split(/\r?\n/)) {
+    if (line === pattern) {
+      active = true;
+    } else if (line === negated) {
+      active = false;
+    }
+  }
+  return active;
 }
 
 export function writeStarterBundle(
@@ -342,9 +414,9 @@ export function writeStarterBundle(
   options: WriteStarterBundleOptions = {},
 ): string[] {
   const absRoot = path.resolve(targetDir);
-  const realRoot = fs.existsSync(absRoot) ? fs.realpathSync(absRoot) : absRoot;
+  const realRoot = realpathOfDeepestExisting(absRoot);
 
-  // Validate all destination paths (including realpath symlink checks) BEFORE any writes
+  // Validate all destination paths (including realpath & dangling symlink checks) BEFORE any writes
   const configAbs = resolveContainedDestination(
     absRoot,
     realRoot,
@@ -364,23 +436,21 @@ export function writeStarterBundle(
     'gitignorePath',
   );
 
-  // Preflight overwrite protection before modifying any file
+  // Preflight all existing target files (including .gitignore) BEFORE modifying any file
+  const existingConfig = readExistingRegularFile(configAbs, bundle.truecanvasConfigPath);
+  const existingCanvas = readExistingRegularFile(canvasAbs, bundle.starterCanvasPath);
+  const existingGitignore = readExistingRegularFile(gitignoreAbs, bundle.gitignorePath) ?? '';
+
   if (!options.overwrite) {
-    if (fs.existsSync(configAbs)) {
-      const current = fs.readFileSync(configAbs, 'utf8');
-      if (current !== bundle.truecanvasConfigJson) {
-        throw new Error(
-          `Refusing to overwrite existing "${bundle.truecanvasConfigPath}" with different content. Pass { overwrite: true } to replace it.`,
-        );
-      }
+    if (existingConfig !== null && existingConfig !== bundle.truecanvasConfigJson) {
+      throw new Error(
+        `Refusing to overwrite existing "${bundle.truecanvasConfigPath}" with different content. Pass { overwrite: true } to replace it.`,
+      );
     }
-    if (fs.existsSync(canvasAbs)) {
-      const current = fs.readFileSync(canvasAbs, 'utf8');
-      if (current !== bundle.starterCanvasContent) {
-        throw new Error(
-          `Refusing to overwrite existing "${bundle.starterCanvasPath}" with different content. Pass { overwrite: true } to replace it.`,
-        );
-      }
+    if (existingCanvas !== null && existingCanvas !== bundle.starterCanvasContent) {
+      throw new Error(
+        `Refusing to overwrite existing "${bundle.starterCanvasPath}" with different content. Pass { overwrite: true } to replace it.`,
+      );
     }
   }
 
@@ -394,10 +464,11 @@ export function writeStarterBundle(
   fs.writeFileSync(canvasAbs, bundle.starterCanvasContent, 'utf8');
   written.push(bundle.starterCanvasPath);
 
-  const existing = fs.existsSync(gitignoreAbs) ? fs.readFileSync(gitignoreAbs, 'utf8') : '';
-  if (!existing.split(/\r?\n/).includes(bundle.gitignorePattern)) {
-    const prefix = existing.length > 0 && !existing.endsWith('\n') ? '\n' : '';
-    fs.writeFileSync(gitignoreAbs, `${existing}${prefix}${bundle.gitignoreEntry}`, 'utf8');
+  if (!isPatternActiveInGitignore(existingGitignore, bundle.gitignorePattern)) {
+    const prefix =
+      existingGitignore.length > 0 && !existingGitignore.endsWith('\n') ? '\n' : '';
+    fs.mkdirSync(path.dirname(gitignoreAbs), { recursive: true });
+    fs.writeFileSync(gitignoreAbs, `${existingGitignore}${prefix}${bundle.gitignoreEntry}`, 'utf8');
     written.push(bundle.gitignorePath);
   }
 

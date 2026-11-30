@@ -108,14 +108,36 @@ function sortViolations(violations: ComplianceViolation[]): ComplianceViolation[
   );
 }
 
+function cloneWatchFileResult(result: WatchFileResult): WatchFileResult {
+  return {
+    ...result,
+    violations: result.violations.map((v) => ({
+      ...v,
+      replacement: v.replacement ? { ...v.replacement } : null,
+    })),
+  };
+}
+
+function getFileStatSignature(absPath: string): string | null {
+  try {
+    const st = fs.statSync(absPath);
+    if (!st.isFile()) return null;
+    return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+  } catch {
+    return null;
+  }
+}
+
 function withCanvasIncludes(policy: NormalizedPolicy): {
   watchPolicy: NormalizedPolicy;
   includeGlobs: string[];
   excludeGlobs: string[];
   canvasGlobs: string[];
 } {
-  const canvasGlobs =
-    policy.truecanvas?.enabled && policy.truecanvas.canvasGlobs.length > 0
+  const truecanvasDisabled = policy.truecanvas?.enabled === false;
+  const canvasGlobs = truecanvasDisabled
+    ? []
+    : policy.truecanvas?.enabled && policy.truecanvas.canvasGlobs.length > 0
       ? policy.truecanvas.canvasGlobs
       : ['canvas/**/*.canvas.tsx'];
   const includeGlobs = [...new Set([...policy.sources.include, ...canvasGlobs])];
@@ -141,12 +163,23 @@ function withCanvasIncludes(policy: NormalizedPolicy): {
   return { watchPolicy, includeGlobs, excludeGlobs, canvasGlobs };
 }
 
-function deriveWarmupFilePath(absCwd: string, canvasGlobs: string[]): string {
+function deriveWarmupFilePath(
+  absCwd: string,
+  canvasGlobs: string[],
+  includeGlobs: string[] = [],
+): string {
   for (const glob of canvasGlobs) {
     const normalized = glob.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
     const m = /^([^*?[\]{}]+?)\/(?:\*\*\/)?\*\.canvas\.tsx$/.exec(normalized);
     if (m?.[1]) {
       return path.join(absCwd, m[1], '__warmup__.canvas.tsx');
+    }
+  }
+  for (const glob of includeGlobs) {
+    const normalized = glob.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+    const m = /^([^*?[\]{}]+?)\//.exec(normalized);
+    if (m?.[1]) {
+      return path.join(absCwd, m[1], '__warmup__.tsx');
     }
   }
   return path.join(absCwd, 'canvas', '__warmup__.canvas.tsx');
@@ -323,11 +356,21 @@ function resolveTruecanvasLaunchSpec(
     );
   }
 
+  if (pkgRaw === null || typeof pkgRaw !== 'object' || Array.isArray(pkgRaw)) {
+    throw new Error(
+      `Cannot launch Truecanvas: "${pkgJsonPath}" did not contain a valid package.json object.`,
+    );
+  }
+  const pkgName = (pkgRaw as { name?: unknown }).name;
+  if (pkgName !== 'truecanvas') {
+    throw new Error(
+      `Cannot launch Truecanvas: "${pkgJsonPath}" has unexpected package name ${JSON.stringify(pkgName)} (expected "truecanvas").`,
+    );
+  }
+
   const pkgDir = path.dirname(pkgJsonPath);
-  const binField =
-    pkgRaw !== null && typeof pkgRaw === 'object' && !Array.isArray(pkgRaw)
-      ? (pkgRaw as { bin?: unknown }).bin
-      : undefined;
+  const realPkgDir = fs.realpathSync(pkgDir);
+  const binField = (pkgRaw as { bin?: unknown }).bin;
 
   let relBin: string | undefined;
   if (typeof binField === 'string' && binField.trim().length > 0) {
@@ -342,12 +385,41 @@ function resolveTruecanvasLaunchSpec(
   if (relBin) {
     const absBin = path.resolve(pkgDir, relBin);
     const relFromPkg = path.relative(pkgDir, absBin).replace(/\\/g, '/');
-    if (relFromPkg.startsWith('../') || relFromPkg === '..' || !fs.existsSync(absBin)) {
+    if (
+      !relFromPkg ||
+      relFromPkg === '.' ||
+      relFromPkg === '..' ||
+      relFromPkg.startsWith('../') ||
+      path.isAbsolute(relFromPkg)
+    ) {
       throw new Error(
-        `Cannot launch Truecanvas: resolved bin "${absBin}" from "${pkgJsonPath}" does not exist inside the package.`,
+        `Cannot launch Truecanvas: resolved bin "${absBin}" from "${pkgJsonPath}" escapes package directory.`,
       );
     }
-    return { command: process.execPath, prefixArgs: [absBin] };
+    let realBin: string;
+    try {
+      realBin = fs.realpathSync(absBin);
+      if (!fs.statSync(realBin).isFile()) {
+        throw new Error('target is not a regular file');
+      }
+    } catch (err) {
+      throw new Error(
+        `Cannot launch Truecanvas: resolved bin "${absBin}" from "${pkgJsonPath}" does not exist as a regular file (${err instanceof Error ? err.message : String(err)}).`,
+      );
+    }
+    const relReal = path.relative(realPkgDir, realBin).replace(/\\/g, '/');
+    if (
+      !relReal ||
+      relReal === '.' ||
+      relReal === '..' ||
+      relReal.startsWith('../') ||
+      path.isAbsolute(relReal)
+    ) {
+      throw new Error(
+        `Cannot launch Truecanvas: resolved bin "${realBin}" escapes package directory "${realPkgDir}".`,
+      );
+    }
+    return { command: process.execPath, prefixArgs: [realBin] };
   }
 
   throw new Error(
@@ -418,7 +490,7 @@ export async function startComplianceWatcher(
 
   const resolvedPolicy = resolvePolicyPath(absCwd, options.policyPath);
   const { policy } = loadPolicyFile(resolvedPolicy);
-  const { canvasGlobs } = withCanvasIncludes(policy);
+  const { canvasGlobs, includeGlobs } = withCanvasIncludes(policy);
   const linter = createFastAstLinter({ cwd: absCwd, policy });
 
   if (options.diagnosticsFile) {
@@ -431,7 +503,9 @@ export async function startComplianceWatcher(
   }
 
   const latestFiles: Record<string, WatchFileResult> = {};
-  const fileGenerations = new Map<string, number>();
+  let nextCheckToken = 0;
+  const activeTokens = new Map<string, number>();
+  const lastFileStat = new Map<string, string>();
   const sseClients = new Set<SseClientState>();
   const timers = new Map<string, NodeJS.Timeout>();
   const watchers: fs.FSWatcher[] = [];
@@ -439,6 +513,7 @@ export async function startComplianceWatcher(
   let overlayUrl: string | null = null;
   let truecanvasProc: ChildProcess | null = null;
   let closed = false;
+  let closePromise: Promise<void> | null = null;
 
   let resolveClosed!: (reason: WatcherCloseReason) => void;
   let closedResolved = false;
@@ -450,20 +525,29 @@ export async function startComplianceWatcher(
     };
   });
 
-  const bumpGeneration = (rel: string): number => {
-    const next = (fileGenerations.get(rel) ?? 0) + 1;
-    fileGenerations.set(rel, next);
-    return next;
+  const allocateToken = (rel: string): number => {
+    const token = ++nextCheckToken;
+    activeTokens.set(rel, token);
+    return token;
   };
 
   const buildSnapshot = (): WatchDiagnosticsSnapshot => {
+    const files: Record<string, WatchFileResult> = {};
+    for (const [rel, entry] of Object.entries(latestFiles)) {
+      files[rel] = cloneWatchFileResult(entry);
+    }
     const violations = sortViolations(
-      Object.values(latestFiles).flatMap((entry) => entry.violations),
+      Object.values(latestFiles).flatMap((entry) =>
+        entry.violations.map((v) => ({
+          ...v,
+          replacement: v.replacement ? { ...v.replacement } : null,
+        })),
+      ),
     );
     return {
       schemaVersion: '1.0.0',
       updatedAt: new Date().toISOString(),
-      files: { ...latestFiles },
+      files,
       violations,
     };
   };
@@ -520,66 +604,72 @@ export async function startComplianceWatcher(
     }
   };
 
-  const closeWithReason = async (closeReason: WatcherCloseReason): Promise<void> => {
-    if (closed) {
-      resolveClosed(closeReason);
+  const terminateChildProcess = async (proc: ChildProcess): Promise<void> => {
+    if (proc.exitCode !== null || proc.signalCode !== null || proc.killed) {
       return;
     }
-    closed = true;
-    for (const rel of fileGenerations.keys()) {
-      bumpGeneration(rel);
-    }
-    for (const timer of timers.values()) clearTimeout(timer);
-    timers.clear();
-    for (const watcher of watchers) {
-      try {
-        watcher.close();
-      } catch {
-        // Ignore close errors
-      }
-    }
-    watchers.length = 0;
-
-    for (const client of sseClients) {
-      try {
-        client.res.end();
-      } catch {
-        // Ignore
-      }
-    }
-    sseClients.clear();
-
-    if (overlayServer) {
-      const srv = overlayServer;
-      overlayServer = null;
-      await new Promise<void>((resolve) => srv.close(() => resolve()));
-    }
-
-    if (truecanvasProc && truecanvasProc.exitCode === null && !truecanvasProc.killed) {
-      const proc = truecanvasProc;
-      await new Promise<void>((resolve) => {
-        const killTimer = setTimeout(() => {
-          try {
-            proc.kill('SIGKILL');
-          } catch {
-            // Ignore
-          }
-          resolve();
-        }, 1500);
-        proc.once('exit', () => {
-          clearTimeout(killTimer);
-          resolve();
-        });
+    await new Promise<void>((resolve) => {
+      const killTimer = setTimeout(() => {
         try {
-          proc.kill('SIGTERM');
+          proc.kill('SIGKILL');
         } catch {
-          clearTimeout(killTimer);
-          resolve();
+          // Ignore
         }
+        resolve();
+      }, 1500);
+      proc.once('exit', () => {
+        clearTimeout(killTimer);
+        resolve();
       });
-    }
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        clearTimeout(killTimer);
+        resolve();
+      }
+    });
+  };
 
-    resolveClosed(closeReason);
+  const closeWithReason = (closeReason: WatcherCloseReason): Promise<void> => {
+    if (closePromise) {
+      return closePromise;
+    }
+    closed = true;
+    closePromise = (async () => {
+      activeTokens.clear();
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      for (const watcher of watchers) {
+        try {
+          watcher.close();
+        } catch {
+          // Ignore close errors
+        }
+      }
+      watchers.length = 0;
+
+      for (const client of sseClients) {
+        try {
+          client.res.end();
+        } catch {
+          // Ignore
+        }
+      }
+      sseClients.clear();
+
+      if (overlayServer) {
+        const srv = overlayServer;
+        overlayServer = null;
+        await new Promise<void>((resolve) => srv.close(() => resolve()));
+      }
+
+      if (closeReason.reason !== 'child-exit' && truecanvasProc) {
+        await terminateChildProcess(truecanvasProc);
+      }
+
+      resolveClosed(closeReason);
+    })();
+    return closePromise;
   };
 
   const close = (): Promise<void> => closeWithReason({ reason: 'manual' });
@@ -587,22 +677,29 @@ export async function startComplianceWatcher(
   const checkAndReport = async (
     filePath: string,
     codeOverride?: string,
-    opts: { publish?: boolean; expectedGen?: number } = {},
+    opts: { publish?: boolean; expectedToken?: number } = {},
   ): Promise<WatchFileResult> => {
     const abs = path.resolve(absCwd, filePath);
     const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
-    const gen = opts.expectedGen ?? bumpGeneration(rel);
-    const result = await linter.checkFile(abs, codeOverride);
-    if (closed || fileGenerations.get(rel) !== gen) {
-      return result;
+    const token = opts.expectedToken ?? allocateToken(rel);
+    if (codeOverride === undefined) {
+      const sig = getFileStatSignature(abs);
+      if (sig !== null) {
+        lastFileStat.set(rel, sig);
+      }
     }
-    latestFiles[result.file] = result;
+    const result = await linter.checkFile(abs, codeOverride);
+    if (closed || activeTokens.get(rel) !== token) {
+      return cloneWatchFileResult(result);
+    }
+    activeTokens.delete(rel);
+    latestFiles[result.file] = cloneWatchFileResult(result);
     stdout.write(formatWatchResult(result, format));
     if (opts.publish !== false) {
       broadcastSnapshot();
     }
-    options.onResult?.(result);
-    return result;
+    options.onResult?.(cloneWatchFileResult(result));
+    return cloneWatchFileResult(result);
   };
 
   let scanningInitial = false;
@@ -612,20 +709,25 @@ export async function startComplianceWatcher(
     if (closed || !linter.isWatchedPath(absFile)) return;
     const rel = path.relative(absCwd, absFile).replace(/\\/g, '/');
     // Immediately invalidate any in-flight check as soon as a newer event arrives
-    const gen = bumpGeneration(rel);
+    const token = allocateToken(rel);
 
     const prev = timers.get(absFile);
     if (prev) clearTimeout(prev);
     const timer = setTimeout(() => {
       timers.delete(absFile);
-      if (closed || fileGenerations.get(rel) !== gen) return;
+      if (closed || activeTokens.get(rel) !== token) return;
       if (!fs.existsSync(absFile)) {
-        delete latestFiles[rel];
-        broadcastSnapshot();
+        activeTokens.delete(rel);
+        lastFileStat.delete(rel);
+        if (rel in latestFiles) {
+          delete latestFiles[rel];
+          broadcastSnapshot();
+        }
         return;
       }
-      checkAndReport(absFile, undefined, { expectedGen: gen }).catch((err) => {
-        if (closed || fileGenerations.get(rel) !== gen) return;
+      checkAndReport(absFile, undefined, { expectedToken: token }).catch((err) => {
+        if (closed || activeTokens.get(rel) !== token) return;
+        activeTokens.delete(rel);
         const message = err instanceof Error ? err.message : String(err);
         stderr.write(`[watch] error checking ${rel}: ${message}\n`);
         // Replace stale clean entry with an explicit error result so consumers don't see stale OK
@@ -649,8 +751,9 @@ export async function startComplianceWatcher(
           ],
         };
         latestFiles[rel] = errResult;
+        stdout.write(formatWatchResult(errResult, format));
         broadcastSnapshot();
-        options.onResult?.(errResult);
+        options.onResult?.(cloneWatchFileResult(errResult));
       });
     }, debounceMs);
     timers.set(absFile, timer);
@@ -658,28 +761,66 @@ export async function startComplianceWatcher(
 
   /**
    * Reconciles a directory subtree (or entire workspace when filename is omitted) so directory
-   * renames remove vanished paths from `latestFiles` and schedule checks for newly appearing files.
+   * renames remove vanished paths (including in-flight/debounced checks) and schedule checks for newly appearing files.
    */
-  const reconcileSubtree = (absDir: string): void => {
+  const reconcileSubtree = (
+    absDir: string,
+    opts: { onlyChanged?: boolean } = {},
+  ): void => {
     if (closed) return;
     const relDir = path.relative(absCwd, absDir).replace(/\\/g, '/');
     const prefix = relDir && relDir !== '.' ? `${relDir}/` : '';
+    const trackedKeys = new Set<string>([
+      ...Object.keys(latestFiles),
+      ...activeTokens.keys(),
+    ]);
+    for (const timerAbs of timers.keys()) {
+      trackedKeys.add(path.relative(absCwd, timerAbs).replace(/\\/g, '/'));
+    }
+
     let removedAny = false;
-    for (const trackedRel of Object.keys(latestFiles)) {
+    for (const trackedRel of trackedKeys) {
       if (prefix && trackedRel !== relDir && !trackedRel.startsWith(prefix)) continue;
       const absTracked = path.resolve(absCwd, trackedRel);
-      if (!fs.existsSync(absTracked)) {
-        bumpGeneration(trackedRel);
-        delete latestFiles[trackedRel];
-        removedAny = true;
+      let isFile = false;
+      try {
+        isFile = fs.existsSync(absTracked) && fs.statSync(absTracked).isFile();
+      } catch {
+        isFile = false;
+      }
+      if (!isFile) {
+        const pendingTimer = timers.get(absTracked);
+        if (pendingTimer) {
+          clearTimeout(pendingTimer);
+          timers.delete(absTracked);
+        }
+        activeTokens.delete(trackedRel);
+        lastFileStat.delete(trackedRel);
+        if (trackedRel in latestFiles) {
+          delete latestFiles[trackedRel];
+          removedAny = true;
+        }
       }
     }
     if (removedAny) {
       broadcastSnapshot();
     }
-    if (fs.existsSync(absDir)) {
+    let dirExists = false;
+    try {
+      dirExists = fs.existsSync(absDir) && fs.statSync(absDir).isDirectory();
+    } catch {
+      dirExists = false;
+    }
+    if (dirExists) {
       const files = collectWatchedFilesInTree(absDir, linter.isWatchedPath);
       for (const f of files) {
+        if (opts.onlyChanged) {
+          const rel = path.relative(absCwd, f).replace(/\\/g, '/');
+          const sig = getFileStatSignature(f);
+          if (sig !== null && lastFileStat.get(rel) === sig) {
+            continue;
+          }
+        }
         scheduleFileCheck(f);
       }
     }
@@ -692,35 +833,50 @@ export async function startComplianceWatcher(
       return;
     }
     if (!filename) {
-      reconcileSubtree(absCwd);
+      reconcileSubtree(absCwd, { onlyChanged: true });
       return;
     }
     const absPath = path.resolve(absCwd, filename);
+    const relPath = path.relative(absCwd, absPath).replace(/\\/g, '/');
+    if (
+      !relPath ||
+      relPath === '..' ||
+      relPath.startsWith('../') ||
+      path.isAbsolute(relPath)
+    ) {
+      return;
+    }
+    const segments = relPath.split('/');
+    if (segments.some((seg) => seg === 'node_modules' || seg === '.git')) {
+      return;
+    }
+
+    let isDir = false;
+    try {
+      isDir = fs.existsSync(absPath) && fs.statSync(absPath).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    const hasTrackedDescendants =
+      Object.keys(latestFiles).some((k) => k.startsWith(`${relPath}/`)) ||
+      [...activeTokens.keys()].some((k) => k.startsWith(`${relPath}/`)) ||
+      [...timers.keys()].some((k) => {
+        const r = path.relative(absCwd, k).replace(/\\/g, '/');
+        return r.startsWith(`${relPath}/`);
+      });
+
+    if (isDir || hasTrackedDescendants) {
+      reconcileSubtree(absPath);
+      return;
+    }
     if (linter.isWatchedPath(absPath)) {
       scheduleFileCheck(absPath);
       return;
     }
-    // Handle directory create/rename/delete events (e.g. renaming a populated canvas subdirectory)
-    const relPath = path.relative(absCwd, absPath).replace(/\\/g, '/');
-    if (
-      relPath &&
-      !relPath.startsWith('../') &&
-      relPath !== '..' &&
-      !relPath.startsWith('node_modules') &&
-      !relPath.startsWith('.git')
-    ) {
-      let isDir = false;
-      try {
-        isDir = fs.existsSync(absPath) && fs.statSync(absPath).isDirectory();
-      } catch {
-        isDir = false;
-      }
-      const hadTrackedUnderDir = Object.keys(latestFiles).some(
-        (k) => k === relPath || k.startsWith(`${relPath}/`),
-      );
-      if (isDir || hadTrackedUnderDir) {
-        reconcileSubtree(absPath);
-      }
+    const hasExactTracked =
+      relPath in latestFiles || activeTokens.has(relPath) || timers.has(absPath);
+    if (hasExactTracked) {
+      reconcileSubtree(absPath);
     }
   };
 
@@ -769,9 +925,9 @@ export async function startComplianceWatcher(
       });
     }
 
-    // 2. Warm up ESLint parser on a policy-matching canvas path
+    // 2. Warm up ESLint parser on a policy-matching path
     await linter.checkFile(
-      deriveWarmupFilePath(absCwd, canvasGlobs),
+      deriveWarmupFilePath(absCwd, canvasGlobs, includeGlobs),
       'export const __warmup__ = 0;\n',
     );
 
@@ -803,6 +959,24 @@ export async function startComplianceWatcher(
         handleWatchEvent(pending);
       }
       bufferedInitialEvents.clear();
+    } else {
+      // Seed file stat baselines so filename-less fs.watch fallback events only lint changed files,
+      // and initialize diagnosticsFile immediately so consumers never read stale diagnostics.
+      const existingFiles = collectWatchedFilesInTree(absCwd, linter.isWatchedPath);
+      for (const absFile of existingFiles) {
+        const rel = path.relative(absCwd, absFile).replace(/\\/g, '/');
+        const sig = getFileStatSignature(absFile);
+        if (sig !== null) {
+          lastFileStat.set(rel, sig);
+        }
+      }
+      if (options.diagnosticsFile) {
+        broadcastSnapshot();
+      }
+    }
+
+    if (closed) {
+      throw new Error('Compliance watcher closed during startup.');
     }
 
     // 5. Optional Truecanvas child dev server (resolved from verified package & monitored for exit)
@@ -839,6 +1013,11 @@ export async function startComplianceWatcher(
         proc.once('error', onError);
       });
 
+      if (closed) {
+        await terminateChildProcess(proc);
+        throw new Error('Compliance watcher closed while starting Truecanvas.');
+      }
+
       // Monitor unexpected child termination after spawn and close the watcher session
       proc.on('exit', (code, signal) => {
         if (!closed) {
@@ -850,6 +1029,10 @@ export async function startComplianceWatcher(
           });
         }
       });
+    }
+
+    if (closed) {
+      throw new Error('Compliance watcher closed before becoming ready.');
     }
 
     if (format === 'json') {
