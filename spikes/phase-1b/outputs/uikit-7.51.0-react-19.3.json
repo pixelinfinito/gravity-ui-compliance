@@ -1,0 +1,95 @@
+{
+  "schemaVersion": "1.0.0",
+  "task": "phase-1b-task-1.1-uikit-7.51.0-react-19.3-truecanvas-0.7.2",
+  "verifiedAt": "2026-11-30T11:21:20.622Z",
+  "nodeVersion": "v26.13.0",
+  "installedVersions": {
+    "react": "19.3.0",
+    "reactDom": "19.3.0",
+    "uikit": "7.51.0",
+    "truecanvas": "0.7.2",
+    "vite": "6.4.6"
+  },
+  "designSystemPackage": "@example/ui",
+  "verdict": "PASS",
+  "error": null,
+  "catalogCount": 6,
+  "catalogSampleNames": [
+    "App",
+    "GravityCanvasProvider",
+    "Button",
+    "Card",
+    "Text",
+    "ThemeProvider"
+  ],
+  "dsLibraryComponents": [
+    "Button",
+    "Card",
+    "Text",
+    "ThemeProvider"
+  ],
+  "frames": {
+    "light": {
+      "url": "http://localhost:5187/truecanvas/main?frame=Light%20Frame&theme=light",
+      "pageErrors": [],
+      "consoleErrors": [],
+      "htmlDataTheme": "light",
+      "hasGRoot": true,
+      "gRootClasses": [
+        "g-root",
+        "g-root_theme_light"
+      ],
+      "buttonFound": true,
+      "buttonText": "Wrapped Action",
+      "buttonClasses": [
+        "g-button",
+        "g-button_view_action",
+        "g-button_size_m",
+        "g-button_pin_round-round"
+      ],
+      "buttonBeforeBgColor": "rgb(255, 190, 92)",
+      "buttonColor": "rgba(0, 0, 0, 0.85)",
+      "cssVarBaseBrand": "rgb(255, 190, 92)",
+      "cssVarBaseBackground": "rgb(255, 255, 255)"
+    },
+    "dark": {
+      "url": "http://localhost:5187/truecanvas/main?frame=Dark%20Frame&theme=dark",
+      "pageErrors": [],
+      "consoleErrors": [],
+      "htmlDataTheme": "dark",
+      "hasGRoot": true,
+      "gRootClasses": [
+        "g-root",
+        "g-root_theme_dark"
+      ],
+      "buttonFound": true,
+      "buttonText": "Wrapped Action",
+      "buttonClasses": [
+        "g-button",
+        "g-button_view_action",
+        "g-button_size_m",
+        "g-button_pin_round-round"
+      ],
+      "buttonBeforeBgColor": "rgb(255, 190, 92)",
+      "buttonColor": "rgba(0, 0, 0, 0.9)",
+      "cssVarBaseBrand": "rgb(255, 190, 92)",
+      "cssVarBaseBackground": "rgb(34, 29, 34)"
+    }
+  },
+  "logTails": {
+    "vite": [
+      "VITE v6.4.6  ready in 347 ms",
+      "",
+      "  ➜  Local:   http://localhost:5187/",
+      "  ➜  Network: use --host to expose"
+    ],
+    "truecanvas": [
+      "  Editor   http://localhost:4827",
+      "  MCP      http://localhost:4827/mcp",
+      "  App      http://localhost:5187 (already running)",
+      "  Canvases main",
+      "",
+      "  Connect your agent: npx truecanvas connect (writes .mcp.json; commit it for your team)"
+    ]
+  }
+}

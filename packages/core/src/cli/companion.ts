@@ -6,6 +6,7 @@ import type { ComplianceRegistry } from '../registry/index.js';
 export interface CompanionCommandContext {
   cwd: string;
   policyPath: string;
+  format?: 'human' | 'json';
   policy?: NormalizedPolicy;
   registry?: ComplianceRegistry;
   stdout: NodeJS.WritableStream;

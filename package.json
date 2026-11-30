@@ -7,15 +7,20 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm --workspace @pixelinfinito/gravity-ui-compliance run build",
-    "typecheck": "npm --workspace @pixelinfinito/gravity-ui-compliance run typecheck",
+    "build": "npm --workspace @pixelinfinito/gravity-ui-compliance run build && npm --workspace @pixelinfinito/gravity-ui-compliance-truecanvas run build",
+    "typecheck": "npm --workspace @pixelinfinito/gravity-ui-compliance run build && npm --workspace @pixelinfinito/gravity-ui-compliance-truecanvas run typecheck",
+    "pretest": "npm run build",
     "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
     "eslint": "^9.24.0",
     "postcss": "^8.5.3",
     "prettier": "^3.5.3",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
     "stylelint": "^16.18.0",
     "typescript": "5.8.3",
     "vitest": "^3.1.0"

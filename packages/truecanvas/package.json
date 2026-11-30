@@ -1,0 +1,68 @@
+{
+  "name": "@pixelinfinito/gravity-ui-compliance-truecanvas",
+  "version": "0.1.0",
+  "description": "Slim Truecanvas prototyping companion for Gravity UI compliance (live watch, attribute-synced Gravity provider, starter bundle, and production-build isolation audit).",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./audit": {
+      "types": "./dist/audit/index.d.ts",
+      "import": "./dist/audit/index.js"
+    },
+    "./cli": {
+      "types": "./dist/cli/index.d.ts",
+      "import": "./dist/cli/index.js"
+    },
+    "./provider": {
+      "types": "./dist/provider/index.d.ts",
+      "import": "./dist/provider/index.js"
+    },
+    "./overlay": {
+      "types": "./dist/overlay/index.d.ts",
+      "import": "./dist/overlay/index.js"
+    },
+    "./starter": {
+      "types": "./dist/starter/index.d.ts",
+      "import": "./dist/starter/index.js"
+    },
+    "./version": {
+      "types": "./dist/version/index.d.ts",
+      "import": "./dist/version/index.js"
+    },
+    "./watch": {
+      "types": "./dist/watch/index.d.ts",
+      "import": "./dist/watch/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "picomatch": "^4.0.2"
+  },
+  "peerDependencies": {
+    "@pixelinfinito/gravity-ui-compliance": "^0.1.0",
+    "eslint": "^9.0.0",
+    "react": ">=19.0.0",
+    "stylelint": "^16.18.0",
+    "truecanvas": "0.7.2"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  }
+}

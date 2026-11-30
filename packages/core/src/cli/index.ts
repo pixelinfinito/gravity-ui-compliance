@@ -123,7 +123,10 @@ function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
 
   for (; idx < argv.length; idx++) {
     const arg = argv[idx]!;
-    if (arg === '-h' || arg === '--help') {
+    if (arg === '--') {
+      restArgs.push(...argv.slice(idx));
+      break;
+    } else if (arg === '-h' || arg === '--help') {
       help = true;
     } else if (arg === '-v' || arg === '--version') {
       version = true;
@@ -289,6 +292,13 @@ export async function runCli(
   }
 
   if (parsed.help) {
+    if (!BUILTIN_COMMANDS.has(parsed.command)) {
+      const companion = getCompanionCommand(parsed.command);
+      if (companion) {
+        io.stdout.write(companion.usage ?? formatHelp());
+        return 0;
+      }
+    }
     io.stdout.write(formatHelp());
     return 0;
   }
@@ -492,26 +502,44 @@ export async function runCli(
       return await companion.run(parsed.restArgs, {
         cwd: parsed.cwd,
         policyPath: resolvedPolicy,
+        format: parsed.format,
         stdout: io.stdout,
         stderr: io.stderr,
       });
     } catch (err) {
       const message = describeError(err);
+      const violation: ComplianceViolation = {
+        ruleId: 'gravity-compliance/companion-error',
+        file: policyDisplay,
+        line: 1,
+        column: 1,
+        message,
+        severity: 'error',
+        replacement: null,
+      };
+      if (parsed.format === 'json') {
+        io.stdout.write(
+          JSON.stringify(
+            {
+              schemaVersion: '1.0.0',
+              command: parsed.command,
+              ok: false,
+              errorCount: 1,
+              warningCount: 0,
+              violations: [violation],
+            },
+            null,
+            2,
+          ) + '\n',
+        );
+      }
       io.stderr.write(`${message}\n`);
       io.stderr.write(
         formatThreeLineFooter({
           errorCount: 1,
           warningCount: 0,
           checkedFileCount: 0,
-          primaryViolation: {
-            ruleId: 'gravity-compliance/companion-error',
-            file: policyDisplay,
-            line: 1,
-            column: 1,
-            message,
-            severity: 'error',
-            replacement: null,
-          },
+          primaryViolation: violation,
           commandHint: fullCmdHint,
         }),
       );
