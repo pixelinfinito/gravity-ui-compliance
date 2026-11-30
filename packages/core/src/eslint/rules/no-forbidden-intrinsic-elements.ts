@@ -6,7 +6,9 @@ import {
 import {
   createReactFactoryTracker,
   extractStaticStringExpression,
+  isUnshadowedUndefined,
   resolveConstStringBinding,
+  resolveObjectPropertyKey,
 } from '../ast-helpers.js';
 import {
   buildMessageWithGuidance,
@@ -19,7 +21,10 @@ import {
 
 type AnyNode = Record<string, any>;
 
-function extractStaticJsxAttrValue(attrNode: AnyNode): StaticAttributeLookup {
+function extractStaticJsxAttrValue(
+  context: Rule.RuleContext,
+  attrNode: AnyNode,
+): StaticAttributeLookup {
   if (!attrNode.value) {
     return { status: 'present-static', value: true, mayBeOverriddenBySpread: false };
   }
@@ -31,10 +36,10 @@ function extractStaticJsxAttrValue(attrNode: AnyNode): StaticAttributeLookup {
     if (expr.type === 'Literal') {
       return { status: 'present-static', value: expr.value, mayBeOverriddenBySpread: false };
     }
-    if (expr.type === 'Identifier' && expr.name === 'undefined') {
+    if (isUnshadowedUndefined(context, expr)) {
       return { status: 'present-static', value: undefined, mayBeOverriddenBySpread: false };
     }
-    const str = extractStaticStringExpression(expr);
+    const str = extractStaticStringExpression(expr, context);
     if (str !== null) {
       return { status: 'present-static', value: str, mayBeOverriddenBySpread: false };
     }
@@ -43,16 +48,19 @@ function extractStaticJsxAttrValue(attrNode: AnyNode): StaticAttributeLookup {
   return { status: 'unanalysable' };
 }
 
-function extractStaticObjectPropValue(propNode: AnyNode): StaticAttributeLookup {
+function extractStaticObjectPropValue(
+  context: Rule.RuleContext,
+  propNode: AnyNode,
+): StaticAttributeLookup {
   const val = propNode.value;
   if (!val) return { status: 'unanalysable' };
   if (val.type === 'Literal') {
     return { status: 'present-static', value: val.value, mayBeOverriddenBySpread: false };
   }
-  if (val.type === 'Identifier' && val.name === 'undefined') {
+  if (isUnshadowedUndefined(context, val)) {
     return { status: 'present-static', value: undefined, mayBeOverriddenBySpread: false };
   }
-  const str = extractStaticStringExpression(val);
+  const str = extractStaticStringExpression(val, context);
   if (str !== null) {
     return { status: 'present-static', value: str, mayBeOverriddenBySpread: false };
   }
@@ -159,7 +167,7 @@ export const noForbiddenIntrinsicElementsRule: Rule.RuleModule = {
               }
             }
           } else if (attr.type === 'JSXAttribute' && attr.name?.type === 'JSXIdentifier') {
-            attrs.set(attr.name.name as string, extractStaticJsxAttrValue(attr));
+            attrs.set(attr.name.name as string, extractStaticJsxAttrValue(context, attr));
           }
         }
 
@@ -222,29 +230,31 @@ export const noForbiddenIntrinsicElementsRule: Rule.RuleModule = {
 
         if (propsArg && propsArg.type === 'ObjectExpression') {
           for (const prop of propsArg.properties ?? []) {
-            if (prop.type === 'SpreadElement' || (prop.type === 'Property' && prop.computed)) {
+            if (prop.type === 'SpreadElement') {
               seenSpread = true;
               for (const [k, existing] of attrs.entries()) {
                 if (existing.status === 'present-static') {
                   attrs.set(k, { ...existing, mayBeOverriddenBySpread: true });
                 }
               }
-            } else if (prop.type === 'Property' && !prop.computed) {
-              const keyName =
-                prop.key?.type === 'Identifier'
-                  ? (prop.key.name as string)
-                  : prop.key?.type === 'Literal'
-                    ? String(prop.key.value)
-                    : null;
+            } else if (prop.type === 'Property') {
+              const keyName = resolveObjectPropertyKey(context, prop);
               if (keyName) {
-                attrs.set(keyName, extractStaticObjectPropValue(prop));
+                attrs.set(keyName, extractStaticObjectPropValue(context, prop));
+              } else {
+                seenSpread = true;
+                for (const [k, existing] of attrs.entries()) {
+                  if (existing.status === 'present-static') {
+                    attrs.set(k, { ...existing, mayBeOverriddenBySpread: true });
+                  }
+                }
               }
             }
           }
         } else if (
           propsArg &&
           !(propsArg.type === 'Literal' && propsArg.value === null) &&
-          !(propsArg.type === 'Identifier' && propsArg.name === 'undefined')
+          !isUnshadowedUndefined(context, propsArg)
         ) {
           seenSpread = true;
         }

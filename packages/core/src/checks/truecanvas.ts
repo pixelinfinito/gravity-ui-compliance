@@ -24,12 +24,14 @@ export function checkUntrackedRouteDir(
   const absRoot = path.resolve(workspaceRoot);
   const routeDir = policy.truecanvas.routeDir.replace(/\\/g, '/').replace(/\/+$/, '');
 
-  // Confirm whether absRoot is inside a Git working tree, distinguishing non-repo from git errors
+  // Confirm whether absRoot is inside a Git working tree, pinning LC_ALL=C so localized
+  // git stderr never misclassifies a non-repository as an inspection failure.
   try {
     execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
       cwd: absRoot,
       encoding: 'utf8',
       maxBuffer: GIT_MAX_BUFFER,
+      env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (err) {

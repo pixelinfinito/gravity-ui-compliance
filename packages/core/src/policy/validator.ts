@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import picomatch from 'picomatch';
 import { parseIntrinsicSelector } from './selector.js';
 import {
   COLOR_LITERAL_KINDS,
@@ -77,13 +76,14 @@ function isSafeRelativePath(input: string): boolean {
   ) {
     return false;
   }
-  const normalized = path.posix.normalize(slashNormalized);
+  const finalStored = normalizePosixRelativePath(input);
   if (
-    !normalized ||
-    normalized === '.' ||
-    normalized === '..' ||
-    normalized.startsWith('../') ||
-    normalized.startsWith('/')
+    !finalStored ||
+    finalStored === '.' ||
+    finalStored === '..' ||
+    finalStored.startsWith('../') ||
+    finalStored.startsWith('/') ||
+    /^[A-Za-z]:/.test(finalStored)
   ) {
     return false;
   }
@@ -169,34 +169,46 @@ function staticDirPrefix(glob: string): string {
   return prefix.join('/');
 }
 
+const MAX_BRACE_EXPANSIONS = 64;
+
 /**
- * Expands top-level brace alternations like `*.{ts,tsx}` into simple globs for containment checks.
+ * Expands comma-separated brace alternations like `*.{ts,tsx}` with a bounded budget.
+ * Leaves non-alternation braces (such as `{canvas}`, which picomatch treats literally) intact,
+ * and returns `null` if expansion exceeds `MAX_BRACE_EXPANSIONS`.
  */
-function expandSimpleBraces(glob: string): string[] {
-  const match = /\{([^{}]+)\}/.exec(glob);
+function expandSupportedBraces(glob: string, budget = MAX_BRACE_EXPANSIONS): string[] | null {
+  const match = /\{([^{}]+,[^{}]+)\}/.exec(glob);
   if (!match || !match[1]) return [glob];
   const before = glob.slice(0, match.index);
   const after = glob.slice(match.index + match[0].length);
   const items = match[1].split(',');
   const results: string[] = [];
   for (const item of items) {
-    for (const expanded of expandSimpleBraces(`${before}${item}${after}`)) {
-      results.push(expanded);
-    }
+    const remaining = budget - results.length;
+    if (remaining <= 0) return null;
+    const sub = expandSupportedBraces(`${before}${item}${after}`, remaining);
+    if (sub === null) return null;
+    results.push(...sub);
+    if (results.length > budget) return null;
   }
   return results;
 }
 
+const GLOB_META_RE = /[*?[\]{}()!+@]/;
+
 /**
- * Extracts a deterministic trailing extension suffix (e.g. `.canvas.tsx`, `.tsx`, `.test.ts`) if fixed.
+ * Extracts a deterministic literal trailing suffix (e.g. `.canvas.tsx`, `.tsx`, `.test.ts`)
+ * ONLY when no glob metacharacters appear in that suffix.
  */
 function fixedTrailingSuffix(glob: string): string | null {
   const base = glob.split('/').pop() ?? '';
   if (!base || base === '**' || base === '*') return null;
   const lastStar = base.lastIndexOf('*');
-  if (lastStar === -1) return base;
+  if (lastStar === -1) {
+    return GLOB_META_RE.test(base) ? null : base;
+  }
   const suffix = base.slice(lastStar + 1);
-  if (!suffix || /[*?[\]{}()!+@]/.test(suffix)) return null;
+  if (!suffix || GLOB_META_RE.test(suffix)) return null;
   return suffix;
 }
 
@@ -212,50 +224,58 @@ function dirsAreDisjoint(dirA: string, dirB: string): boolean {
 }
 
 /**
- * Fail-closed check proving that at least one pattern in `includeGlobs` mathematically covers
- * every path matched by `canvasGlob` (for supported glob forms).
+ * Fail-closed symbolic containment check proving that at least one pattern in `includeGlobs`
+ * structurally covers EVERY path matched by `canvasGlob` (never trusting synthetic sample probes).
  */
 function isCanvasGlobCoveredByIncludes(canvasGlob: string, includeGlobs: string[]): boolean {
   const normCanvas = canvasGlob.replace(/\\/g, '/').replace(/^\.\//, '');
   const canvasPrefix = staticDirPrefix(normCanvas);
   const canvasSuffix = fixedTrailingSuffix(normCanvas);
-
-  const probes = [
-    normCanvas
-      .replace(/\*\*\//g, '')
-      .replace(/\*\*/g, 'a')
-      .replace(/\*/g, 'main'),
-    normCanvas
-      .replace(/\*\*\//g, 'nested/deep/')
-      .replace(/\*\*/g, 'nested/deep')
-      .replace(/\*/g, 'screen'),
-  ];
+  const canvasHasDeepWildcard = normCanvas.includes('**');
 
   for (const rawInc of includeGlobs) {
-    for (const inc of expandSimpleBraces(rawInc.replace(/\\/g, '/').replace(/^\.\//, ''))) {
+    const cleaned = rawInc.replace(/\\/g, '/').replace(/^\.\//, '');
+    if (cleaned.startsWith('!')) continue;
+    const expanded = expandSupportedBraces(cleaned);
+    if (expanded === null) continue;
+
+    for (const inc of expanded) {
       if (inc === normCanvas) return true;
-      if (inc.startsWith('!')) continue;
-      if (/[?[\]()+@]/.test(inc)) continue;
+      // Reject any remaining non-wildcard glob operators (including literal braces `{canvas}`, `?`, `[...]`)
+      if (/[?[\]{}()!+@]/.test(inc)) continue;
 
       const incPrefix = staticDirPrefix(inc);
       if (!isDirPrefixOf(incPrefix, canvasPrefix)) continue;
 
       const incRemainder = incPrefix ? inc.slice(incPrefix.length + 1) : inc;
-      const coversRecursive =
-        incRemainder === '**' ||
-        incRemainder === '**/*' ||
-        incRemainder.startsWith('**/') ||
-        !normCanvas.includes('**');
-      if (!coversRecursive) continue;
 
-      const incSuffix = fixedTrailingSuffix(inc);
-      if (incSuffix !== null) {
-        if (!canvasSuffix || !canvasSuffix.endsWith(incSuffix)) continue;
+      // Exact recursive catch-all forms: `**` or `**/*`
+      if (incRemainder === '**' || incRemainder === '**/*') {
+        return true;
       }
 
-      const matcher = picomatch(inc, { dot: true });
-      if (probes.every((p) => matcher(p))) {
-        return true;
+      // Recursive suffix form: `**/*<literalSuffix>` (single `*` after `**/`, no other `*`)
+      if (incRemainder.startsWith('**/*')) {
+        const litSuffix = incRemainder.slice(4);
+        if (!litSuffix.includes('*') && !litSuffix.includes('/') && !GLOB_META_RE.test(litSuffix)) {
+          if (canvasSuffix !== null && canvasSuffix.endsWith(litSuffix)) {
+            return true;
+          }
+        }
+        continue;
+      }
+
+      // Single-level form (only covers a single-level canvas glob in the exact same directory)
+      if (!canvasHasDeepWildcard && incPrefix === canvasPrefix) {
+        if (incRemainder === '*') return true;
+        if (incRemainder.startsWith('*')) {
+          const litSuffix = incRemainder.slice(1);
+          if (!litSuffix.includes('*') && !litSuffix.includes('/') && !GLOB_META_RE.test(litSuffix)) {
+            if (canvasSuffix !== null && canvasSuffix.endsWith(litSuffix)) {
+              return true;
+            }
+          }
+        }
       }
     }
   }
@@ -264,7 +284,8 @@ function isCanvasGlobCoveredByIncludes(canvasGlob: string, includeGlobs: string[
 
 /**
  * Fail-closed check proving whether an exclude pattern can intersect non-routeDir files
- * matched by `canvasGlob`. Returns true (rejects) whenever intersection cannot be ruled out.
+ * matched by `canvasGlob`. Returns true (rejects) whenever intersection cannot be ruled out
+ * (including negated excludes `!foo` and unexpandable brace explosions).
  */
 function excludeCanIntersectCanvasGlob(
   excludeGlob: string,
@@ -276,20 +297,29 @@ function excludeCanIntersectCanvasGlob(
   const canvasSuffix = fixedTrailingSuffix(normCanvas);
   const normRouteDir = routeDir.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
 
-  for (const ex of expandSimpleBraces(excludeGlob.replace(/\\/g, '/').replace(/^\.\//, ''))) {
-    if (ex.startsWith('!')) continue;
+  const cleaned = excludeGlob.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (cleaned.startsWith('!')) {
+    // Negated excludes match everything outside their target — fail closed
+    return true;
+  }
+
+  const expanded = expandSupportedBraces(cleaned);
+  if (expanded === null) {
+    // Unprovable expansion budget — fail closed
+    return true;
+  }
+
+  for (const ex of expanded) {
+    if (ex.startsWith('!')) return true;
 
     const exPrefix = staticDirPrefix(ex);
-    // Excluded strictly inside routeDir is explicitly allowed
     if (normRouteDir && exPrefix && isDirPrefixOf(normRouteDir, exPrefix)) {
       continue;
     }
-    // Excluded strictly inside a disjoint directory root (e.g. apps/** vs canvas/**) cannot hit canvasGlob
     if (exPrefix && canvasPrefix && dirsAreDisjoint(exPrefix, canvasPrefix)) {
       continue;
     }
 
-    // If both have fixed extensions that cannot end with each other (e.g. `.test.ts` vs `.canvas.tsx`), disjoint!
     const exSuffix = fixedTrailingSuffix(ex);
     if (
       exSuffix &&
@@ -300,7 +330,6 @@ function excludeCanIntersectCanvasGlob(
       continue;
     }
 
-    // Otherwise, this exclusion could omit non-routeDir canvas files -> fail closed!
     return true;
   }
   return false;
@@ -850,6 +879,11 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
 
         if (enabled && includeGlobs.length > 0 && canvasGlobs.length > 0) {
           for (const canvasGlob of canvasGlobs) {
+            const canvasPrefix = staticDirPrefix(canvasGlob);
+            // Skip inclusion/exclusion check for canvas globs wholly inside generated routeDir
+            if (routeDir && canvasPrefix && isDirPrefixOf(routeDir, canvasPrefix)) {
+              continue;
+            }
             if (!isCanvasGlobCoveredByIncludes(canvasGlob, includeGlobs)) {
               issues.push({
                 path: 'sources.include',

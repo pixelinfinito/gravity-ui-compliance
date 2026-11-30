@@ -1,7 +1,9 @@
 import type { Rule } from 'eslint';
 import {
   createReactFactoryTracker,
-  extractStaticStringExpression,
+  isUnshadowedUndefined,
+  resolveImportBinding,
+  resolveObjectPropertyKey,
 } from '../ast-helpers.js';
 import { getRelativeFilePath, getRuleSettings, isInsideDesignSystem } from '../context.js';
 
@@ -32,21 +34,33 @@ export const noRestyleRule: Rule.RuleModule = {
     }
 
     const forbiddenProps = new Set(policy.noRestyle.forbiddenProps);
-    const dsLocalComponents = new Map<string, string>();
-    const dsNamespaces = new Set<string>();
     const reactTracker = createReactFactoryTracker();
 
-    function resolveDsComponentName(jsxName: AnyNode): string | null {
-      if (jsxName?.type === 'JSXIdentifier') {
-        return dsLocalComponents.get(jsxName.name as string) ?? null;
+    /** Resolves a reference through its lexical binding to a design-system import. */
+    function resolveDsBinding(ident: AnyNode) {
+      const binding = resolveImportBinding(context, ident);
+      if (!binding || !matchesDesignSystemSpecifier(binding.source, policy.designSystem.package)) {
+        return null;
       }
-      if (
-        jsxName?.type === 'JSXMemberExpression' &&
-        jsxName.object?.type === 'JSXIdentifier' &&
-        dsNamespaces.has(jsxName.object.name as string) &&
-        jsxName.property?.type === 'JSXIdentifier'
-      ) {
-        return jsxName.property.name as string;
+      return binding;
+    }
+
+    function resolveDsComponentName(nameNode: AnyNode): string | null {
+      if (nameNode?.type === 'JSXIdentifier' || nameNode?.type === 'Identifier') {
+        const binding = resolveDsBinding(nameNode);
+        if (!binding || binding.kind === 'namespace') return null;
+        return binding.kind === 'default' ? binding.localName : binding.importedName;
+      }
+      const isMember =
+        (nameNode?.type === 'JSXMemberExpression' &&
+          nameNode.object?.type === 'JSXIdentifier' &&
+          nameNode.property?.type === 'JSXIdentifier') ||
+        (nameNode?.type === 'MemberExpression' &&
+          !nameNode.computed &&
+          nameNode.object?.type === 'Identifier' &&
+          nameNode.property?.type === 'Identifier');
+      if (isMember && resolveDsBinding(nameNode.object)?.kind === 'namespace') {
+        return nameNode.property.name as string;
       }
       return null;
     }
@@ -54,19 +68,6 @@ export const noRestyleRule: Rule.RuleModule = {
     return {
       ImportDeclaration(node: AnyNode) {
         reactTracker.onImportDeclaration(node);
-
-        if (typeof node.source?.value !== 'string') return;
-        if (!matchesDesignSystemSpecifier(node.source.value, policy.designSystem.package)) return;
-
-        for (const spec of node.specifiers ?? []) {
-          if (spec.type === 'ImportSpecifier' && spec.local?.name && spec.imported?.name) {
-            dsLocalComponents.set(spec.local.name as string, spec.imported.name as string);
-          } else if (spec.type === 'ImportDefaultSpecifier' && spec.local?.name) {
-            dsLocalComponents.set(spec.local.name as string, spec.local.name as string);
-          } else if (spec.type === 'ImportNamespaceSpecifier' && spec.local?.name) {
-            dsNamespaces.add(spec.local.name as string);
-          }
-        }
       },
 
       VariableDeclarator(node: AnyNode) {
@@ -99,25 +100,13 @@ export const noRestyleRule: Rule.RuleModule = {
 
       CallExpression(node: AnyNode) {
         if (!reactTracker.isReactCreateElementCall(node, context)) return;
-        const compArg = node.arguments?.[0];
-        let compName: string | null = null;
-        if (compArg?.type === 'Identifier') {
-          compName = dsLocalComponents.get(compArg.name as string) ?? null;
-        } else if (
-          compArg?.type === 'MemberExpression' &&
-          !compArg.computed &&
-          compArg.object?.type === 'Identifier' &&
-          dsNamespaces.has(compArg.object.name as string) &&
-          compArg.property?.type === 'Identifier'
-        ) {
-          compName = compArg.property.name as string;
-        }
+        const compName = resolveDsComponentName(node.arguments?.[0]);
         if (!compName) return;
 
         const propsArg = node.arguments?.[1];
         if (!propsArg) return;
         if (propsArg.type === 'Literal' && propsArg.value === null) return;
-        if (propsArg.type === 'Identifier' && propsArg.name === 'undefined') return;
+        if (isUnshadowedUndefined(context, propsArg)) return;
 
         if (propsArg.type !== 'ObjectExpression') {
           context.report({
@@ -135,34 +124,18 @@ export const noRestyleRule: Rule.RuleModule = {
             });
             continue;
           }
-          if (prop.type === 'Property' && prop.computed) {
-            const staticKey = extractStaticStringExpression(prop.key);
-            if (staticKey === null) {
-              context.report({
-                node: prop as any,
-                message: `Unanalysable computed property key on design-system component <${compName}> bypasses no-restyle enforcement.`,
-              });
-            } else if (forbiddenProps.has(staticKey)) {
-              context.report({
-                node: prop as any,
-                message: `Restyling design-system component <${compName}> via "${staticKey}" is forbidden. Expose a supported variant or prop in "${policy.designSystem.package}" instead.`,
-              });
-            }
-            continue;
-          }
-          if (prop.type === 'Property' && !prop.computed) {
-            const propName =
-              prop.key?.type === 'Identifier'
-                ? (prop.key.name as string)
-                : prop.key?.type === 'Literal'
-                  ? String(prop.key.value)
-                  : null;
-            if (propName && forbiddenProps.has(propName)) {
-              context.report({
-                node: prop as any,
-                message: `Restyling design-system component <${compName}> via "${propName}" is forbidden. Expose a supported variant or prop in "${policy.designSystem.package}" instead.`,
-              });
-            }
+          if (prop.type !== 'Property') continue;
+          const propName = resolveObjectPropertyKey(context, prop);
+          if (propName === null) {
+            context.report({
+              node: prop as any,
+              message: `Unanalysable computed property key on design-system component <${compName}> bypasses no-restyle enforcement.`,
+            });
+          } else if (forbiddenProps.has(propName)) {
+            context.report({
+              node: prop as any,
+              message: `Restyling design-system component <${compName}> via "${propName}" is forbidden. Expose a supported variant or prop in "${policy.designSystem.package}" instead.`,
+            });
           }
         }
       },

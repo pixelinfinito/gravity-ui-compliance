@@ -87,7 +87,7 @@ export function computeDesignSystemHash(workspaceRoot: string, dsRelativePath: s
     if (fullPath.includes(`${path.sep}__tests__${path.sep}`)) return false;
     return (
       name === 'package.json' ||
-      /\.(ts|tsx|d\.ts|d\.mts|d\.cts|mts|cts|js|mjs|cjs)$/.test(name)
+      /\.(ts|tsx|jsx|d\.ts|d\.mts|d\.cts|mts|cts|js|mjs|cjs)$/.test(name)
     );
   });
 
@@ -119,7 +119,8 @@ export function computeInstalledStateHash(
       hash.update('missing');
     } else {
       const pkgJsonPath = path.join(pkgDir, 'package.json');
-      hash.update(pkgDir);
+      const relPkgDir = path.relative(path.resolve(workspaceRoot), pkgDir).replace(/\\/g, '/');
+      hash.update(relPkgDir);
       hash.update('\0');
       hash.update(fs.readFileSync(pkgJsonPath));
     }

@@ -93,17 +93,37 @@ function readStagedBlobStrict(gitRoot: string, gitRelPath: string): string {
   }
 }
 
-function tryReadStagedBlob(gitRoot: string, gitRelPath: string): string | null {
-  try {
-    return execFileSync('git', ['show', `:${gitRelPath}`], {
-      cwd: gitRoot,
-      encoding: 'utf8',
-      maxBuffer: GIT_MAX_BUFFER,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  } catch {
-    return null;
+/**
+ * Reads the stage-0 index entry for a path. Throws when the path is absent from the index
+ * (untracked or staged for deletion) or only has conflict stages (unresolved merge), so a
+ * staged check is never silently evaluated against a working-tree file outside the snapshot.
+ */
+function readIndexedFileStrict(gitRoot: string, gitRelPath: string, label: string): string {
+  const entries = runGitNullListStrict(gitRoot, [
+    '--literal-pathspecs',
+    'ls-files',
+    '--stage',
+    '-z',
+    '--',
+    gitRelPath,
+  ]);
+  // Format: "<mode> <object> <stage>\t<path>"
+  const stages = entries
+    .map((entry) => /^\d+ [0-9a-f]+ (\d)\t(.*)$/s.exec(entry))
+    .filter((m): m is RegExpExecArray => m !== null && m[2] === gitRelPath)
+    .map((m) => m[1]);
+  if (stages.length === 0) {
+    throw new Error(
+      `${label} "${gitRelPath}" is not in the Git index (untracked or staged for deletion). ` +
+        'Stage it before running --staged, or pass --policy pointing outside the repository.',
+    );
   }
+  if (!stages.includes('0')) {
+    throw new Error(
+      `${label} "${gitRelPath}" has unresolved merge conflicts in the Git index. Resolve and stage it before running --staged.`,
+    );
+  }
+  return readStagedBlobStrict(gitRoot, gitRelPath);
 }
 
 function resolveGitRootStrict(cwd: string): string {
@@ -122,6 +142,19 @@ function resolveGitRootStrict(cwd: string): string {
   }
 }
 
+/** Realpath of the deepest existing ancestor, with the non-existent remainder re-appended. */
+function realpathOfExistingPrefix(p: string): string {
+  let current = path.resolve(p);
+  const rest: string[] = [];
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) return path.resolve(p);
+    rest.unshift(path.basename(current));
+    current = parent;
+  }
+  return path.join(fs.realpathSync(current), ...rest);
+}
+
 function loadPolicyForMode(
   absCwd: string,
   resolvedPolicyPath: string,
@@ -129,16 +162,22 @@ function loadPolicyForMode(
 ): { policy: NormalizedPolicy; gitRoot: string | null } {
   if (mode === 'staged') {
     const gitRoot = resolveGitRootStrict(absCwd);
-    const relFromGitRoot = path.relative(gitRoot, resolvedPolicyPath).replace(/\\/g, '/');
-    if (!relFromGitRoot.startsWith('../') && relFromGitRoot !== '..') {
-      const stagedPolicyText = tryReadStagedBlob(gitRoot, relFromGitRoot);
-      if (stagedPolicyText !== null) {
-        return {
-          policy: loadPolicyFromString(stagedPolicyText, `:${relFromGitRoot}`).policy,
-          gitRoot,
-        };
-      }
+    // `git rev-parse --show-toplevel` returns a realpath; compare like with like (e.g. macOS /tmp).
+    const policyForCompare = realpathOfExistingPrefix(resolvedPolicyPath);
+    const relFromGitRoot = path
+      .relative(realpathOfExistingPrefix(gitRoot), policyForCompare)
+      .replace(/\\/g, '/');
+    const outsideRepo =
+      relFromGitRoot === '..' || relFromGitRoot.startsWith('../') || path.isAbsolute(relFromGitRoot);
+    if (!outsideRepo) {
+      // In-repository policy: the staged snapshot's policy is authoritative.
+      const stagedPolicyText = readIndexedFileStrict(gitRoot, relFromGitRoot, 'Policy file');
+      return {
+        policy: loadPolicyFromString(stagedPolicyText, `:${relFromGitRoot}`).policy,
+        gitRoot,
+      };
     }
+    // Explicit external policy (outside the repository) is not part of any Git snapshot.
     return { policy: loadPolicyFile(resolvedPolicyPath).policy, gitRoot };
   }
 
@@ -270,7 +309,19 @@ function getTsProjectFileSet(absCwd: string): Set<string> | null {
   if (parsed.errors.some((e) => e.category === ts.DiagnosticCategory.Error)) {
     return null;
   }
-  return new Set(parsed.fileNames.map((f) => path.resolve(f)));
+  // Membership is the resolved program (root files plus everything they import), not just
+  // the root file list, so imported sources outside `include` also get type-aware rules.
+  const program = ts.createProgram({
+    rootNames: parsed.fileNames,
+    options: { ...parsed.options, noEmit: true },
+  });
+  const members = new Set<string>();
+  for (const sf of program.getSourceFiles()) {
+    if (sf.isDeclarationFile) continue;
+    if (program.isSourceFileFromExternalLibrary(sf)) continue;
+    members.add(path.resolve(sf.fileName));
+  }
+  return members;
 }
 
 function sortAndDedupeViolations(violations: ComplianceViolation[]): ComplianceViolation[] {

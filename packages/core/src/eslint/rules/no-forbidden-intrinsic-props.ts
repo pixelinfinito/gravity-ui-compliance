@@ -2,7 +2,9 @@ import type { Rule } from 'eslint';
 import {
   createReactFactoryTracker,
   extractStaticStringExpression,
+  isUnshadowedUndefined,
   resolveConstStringBinding,
+  resolveObjectPropertyKey,
 } from '../ast-helpers.js';
 import {
   getRelativeFilePath,
@@ -55,6 +57,52 @@ export const noForbiddenIntrinsicPropsRule: Rule.RuleModule = {
       return matchesPropPattern(propName, allowedExceptionProps);
     }
 
+    function reportForbidden(node: AnyNode, propName: string, tagName: string): void {
+      context.report({
+        node: node as any,
+        message: `Forbidden intrinsic prop "${propName}" on <${tagName}>. Interactive and accessible primitives must come from "${policy.designSystem.package}".`,
+      });
+    }
+
+    /** The exception exempts everything only when it lists no prop subset. */
+    function exceptionExemptsAll(): boolean {
+      return inA11yException && allowedExceptionProps.length === 0;
+    }
+
+    /**
+     * Checks an object's statically known keys; opaque members (non-static computed keys,
+     * nested spreads, non-object values) are reported unless the exception exempts every prop.
+     */
+    function checkPropsObject(
+      objNode: AnyNode,
+      tagName: string,
+      opaqueMessage: string,
+    ): void {
+      if (objNode?.type !== 'ObjectExpression') {
+        if (!exceptionExemptsAll()) {
+          context.report({ node: objNode as any, message: opaqueMessage });
+        }
+        return;
+      }
+      for (const prop of objNode.properties ?? []) {
+        if (prop.type === 'SpreadElement') {
+          checkPropsObject(prop.argument, tagName, opaqueMessage);
+          continue;
+        }
+        if (prop.type !== 'Property') continue;
+        const propName = resolveObjectPropertyKey(context, prop);
+        if (propName === null) {
+          if (!exceptionExemptsAll()) {
+            context.report({ node: prop as any, message: opaqueMessage });
+          }
+          continue;
+        }
+        if (matchesPropPattern(propName, policy.forbiddenIntrinsicProps) && !isExempted(propName)) {
+          reportForbidden(prop, propName, tagName);
+        }
+      }
+    }
+
     return {
       ImportDeclaration(node: AnyNode) {
         reactTracker.onImportDeclaration(node);
@@ -74,22 +122,18 @@ export const noForbiddenIntrinsicPropsRule: Rule.RuleModule = {
 
         for (const attr of node.attributes ?? []) {
           if (attr.type === 'JSXSpreadAttribute') {
-            if (!inA11yException) {
-              context.report({
-                node: attr as any,
-                message: `Unanalysable spread props on intrinsic <${tagName}> bypass forbidden intrinsic prop checks (${policy.forbiddenIntrinsicProps.join(', ')}). Use a component from "${policy.designSystem.package}" instead.`,
-              });
-            }
+            checkPropsObject(
+              attr.argument,
+              tagName,
+              `Unanalysable spread props on intrinsic <${tagName}> bypass forbidden intrinsic prop checks (${policy.forbiddenIntrinsicProps.join(', ')}). Use a component from "${policy.designSystem.package}" instead.`,
+            );
             continue;
           }
 
           if (attr.type === 'JSXAttribute' && attr.name?.type === 'JSXIdentifier') {
             const propName = attr.name.name as string;
             if (matchesPropPattern(propName, policy.forbiddenIntrinsicProps) && !isExempted(propName)) {
-              context.report({
-                node: attr as any,
-                message: `Forbidden intrinsic prop "${propName}" on <${tagName}>. Interactive and accessible primitives must come from "${policy.designSystem.package}".`,
-              });
+              reportForbidden(attr, propName, tagName);
             }
           }
         }
@@ -99,7 +143,7 @@ export const noForbiddenIntrinsicPropsRule: Rule.RuleModule = {
         if (!reactTracker.isReactCreateElementCall(node, context)) return;
         const tagArg = node.arguments?.[0];
         if (!tagArg) return;
-        let tagName = extractStaticStringExpression(tagArg);
+        let tagName = extractStaticStringExpression(tagArg, context);
         if (tagName === null && tagArg.type === 'Identifier') {
           tagName = resolveConstStringBinding(context, tagArg, tagArg.name as string);
         }
@@ -108,67 +152,13 @@ export const noForbiddenIntrinsicPropsRule: Rule.RuleModule = {
         const propsArg = node.arguments?.[1];
         if (!propsArg) return;
         if (propsArg.type === 'Literal' && propsArg.value === null) return;
-        if (propsArg.type === 'Identifier' && propsArg.name === 'undefined') return;
+        if (isUnshadowedUndefined(context, propsArg)) return;
 
-        if (propsArg.type !== 'ObjectExpression') {
-          if (!inA11yException) {
-            context.report({
-              node: propsArg as any,
-              message: `Unanalysable props object on createElement("${tagName}") bypasses forbidden intrinsic prop checks. Use a component from "${policy.designSystem.package}" instead.`,
-            });
-          }
-          return;
-        }
-
-        for (const prop of propsArg.properties ?? []) {
-          if (prop.type === 'SpreadElement') {
-            if (!inA11yException) {
-              context.report({
-                node: prop as any,
-                message: `Unanalysable spread props on createElement("${tagName}") bypass forbidden intrinsic prop checks.`,
-              });
-            }
-            continue;
-          }
-          if (prop.type === 'Property' && prop.computed) {
-            const staticKey = extractStaticStringExpression(prop.key);
-            if (staticKey === null) {
-              if (!inA11yException) {
-                context.report({
-                  node: prop as any,
-                  message: `Unanalysable computed property key on createElement("${tagName}") bypasses forbidden intrinsic prop checks.`,
-                });
-              }
-            } else if (
-              matchesPropPattern(staticKey, policy.forbiddenIntrinsicProps) &&
-              !isExempted(staticKey)
-            ) {
-              context.report({
-                node: prop as any,
-                message: `Forbidden intrinsic prop "${staticKey}" on <${tagName}>. Interactive and accessible primitives must come from "${policy.designSystem.package}".`,
-              });
-            }
-            continue;
-          }
-          if (prop.type === 'Property' && !prop.computed) {
-            const propName =
-              prop.key?.type === 'Identifier'
-                ? (prop.key.name as string)
-                : prop.key?.type === 'Literal'
-                  ? String(prop.key.value)
-                  : null;
-            if (
-              propName &&
-              matchesPropPattern(propName, policy.forbiddenIntrinsicProps) &&
-              !isExempted(propName)
-            ) {
-              context.report({
-                node: prop as any,
-                message: `Forbidden intrinsic prop "${propName}" on <${tagName}>. Interactive and accessible primitives must come from "${policy.designSystem.package}".`,
-              });
-            }
-          }
-        }
+        checkPropsObject(
+          propsArg,
+          tagName,
+          `Unanalysable props on createElement("${tagName}") bypass forbidden intrinsic prop checks. Use a component from "${policy.designSystem.package}" instead.`,
+        );
       },
     };
   },

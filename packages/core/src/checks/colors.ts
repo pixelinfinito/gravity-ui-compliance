@@ -1,4 +1,4 @@
-import valueParser from 'postcss-value-parser';
+import valueParser, { Node as ValueNode } from 'postcss-value-parser';
 import type { ColorLiteralKind } from '../policy/index.js';
 
 export const CSS_NAMED_COLORS = new Set<string>([
@@ -48,9 +48,26 @@ const COLOR_FN_KINDS = new Set<ColorLiteralKind>([
   'oklch',
 ]);
 
+/**
+ * CSS functions whose arguments can contain color stops / color values regardless of the
+ * enclosing property name (e.g. `border-image-source: linear-gradient(red, blue)`).
+ */
+const COLOR_BEARING_FUNCTIONS = new Set<string>([
+  'linear-gradient',
+  'radial-gradient',
+  'conic-gradient',
+  'repeating-linear-gradient',
+  'repeating-radial-gradient',
+  'repeating-conic-gradient',
+  'color-mix',
+  'light-dark',
+  'drop-shadow',
+]);
+
 function normalizeCssPropertyName(prop: string): string {
   if (prop.startsWith('--')) return prop.toLowerCase();
-  return prop.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`).toLowerCase();
+  // Insert hyphen only at camelCase boundaries so `COLOR` -> `color` and `backgroundColor` -> `background-color`
+  return prop.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 }
 
 const NON_COLOR_PROPERTIES = new Set<string>([
@@ -126,32 +143,51 @@ export function detectForbiddenColorLiterals(
 ): DetectedColorLiteral[] {
   if (!cssValue || forbiddenKinds.length === 0) return [];
   const enabled = new Set<ColorLiteralKind>(forbiddenKinds);
-  const checkNamed = enabled.has('named') && propertyAcceptsNamedColor(propertyName);
+  const propAllowsNamed = enabled.has('named') && propertyAcceptsNamedColor(propertyName);
   const parsed = valueParser(cssValue);
   const found: DetectedColorLiteral[] = [];
 
-  parsed.walk((node) => {
-    if (node.type === 'function') {
-      const rawFn = node.value.toLowerCase();
-      if (rawFn === 'url' || rawFn === 'var') return false;
-      const fnName = rawFn as ColorLiteralKind;
-      if (COLOR_FN_KINDS.has(fnName) && enabled.has(fnName)) {
-        found.push({
-          kind: fnName,
-          value: valueParser.stringify(node),
-        });
-        return false;
-      }
-    } else if (node.type === 'word') {
-      if (enabled.has('hex') && HEX_COLOR_RE.test(node.value)) {
-        found.push({ kind: 'hex', value: node.value });
-      } else if (checkNamed && CSS_NAMED_COLORS.has(node.value.toLowerCase())) {
-        found.push({ kind: 'named', value: node.value });
+  function inspectNodes(nodes: ValueNode[], inColorContext: boolean): void {
+    for (const node of nodes) {
+      if (node.type === 'function') {
+        const rawFn = node.value.toLowerCase();
+        if (rawFn === 'url') continue;
+
+        if (rawFn === 'var') {
+          // Skip the custom-property identifier before the first comma, but inspect fallback nodes after it
+          const commaIdx = node.nodes.findIndex((n) => n.type === 'div' && n.value === ',');
+          if (commaIdx !== -1) {
+            inspectNodes(node.nodes.slice(commaIdx + 1), inColorContext);
+          }
+          continue;
+        }
+
+        const fnName = rawFn as ColorLiteralKind;
+        if (COLOR_FN_KINDS.has(fnName) && enabled.has(fnName)) {
+          found.push({
+            kind: fnName,
+            value: valueParser.stringify(node),
+          });
+          continue;
+        }
+
+        const childColorContext = inColorContext || COLOR_BEARING_FUNCTIONS.has(rawFn);
+        inspectNodes(node.nodes, childColorContext);
+      } else if (node.type === 'word') {
+        if (enabled.has('hex') && HEX_COLOR_RE.test(node.value)) {
+          found.push({ kind: 'hex', value: node.value });
+        } else if (
+          enabled.has('named') &&
+          inColorContext &&
+          CSS_NAMED_COLORS.has(node.value.toLowerCase())
+        ) {
+          found.push({ kind: 'named', value: node.value });
+        }
       }
     }
-    return undefined;
-  });
+  }
 
+  inspectNodes(parsed.nodes, propAllowsNamed);
   return found;
 }
 

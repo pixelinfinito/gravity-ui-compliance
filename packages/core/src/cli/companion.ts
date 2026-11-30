@@ -52,23 +52,44 @@ export function getCompanionCommand(name: string): CompanionCommand | undefined 
   return registeredCompanions.get(name);
 }
 
+const COMPANION_PACKAGE_NAME = '@pixelinfinito/gravity-ui-compliance-truecanvas';
+
 const OPTIONAL_COMPANION_PACKAGES = [
-  '@pixelinfinito/gravity-ui-compliance-truecanvas/cli',
-  '@pixelinfinito/gravity-ui-compliance-truecanvas',
+  `${COMPANION_PACKAGE_NAME}/cli`,
+  COMPANION_PACKAGE_NAME,
 ];
 
-function isMissingOptionalModuleError(err: unknown, specifier: string): boolean {
+/**
+ * Returns true only when the probed companion package/subpath itself is absent. Errors raised
+ * while loading an installed companion (e.g. one of its own imports is missing) are NOT treated
+ * as "not installed", even though Node mentions the companion's path in the message.
+ */
+export function isMissingCompanionModuleError(err: unknown, specifier: string): boolean {
   if (!err || typeof err !== 'object') return false;
   const code = (err as { code?: unknown }).code;
   const message = String((err as { message?: unknown }).message ?? '');
-  if (
-    code === 'ERR_MODULE_NOT_FOUND' ||
-    code === 'MODULE_NOT_FOUND' ||
-    code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
-  ) {
-    // Only ignore when the missing package/subpath is the probed companion specifier itself,
-    // NOT a broken internal import inside an installed companion package.
-    return message.includes(specifier) || message.includes('@pixelinfinito/gravity-ui-compliance-truecanvas');
+
+  if (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') {
+    // Node: "Cannot find package '<name>' imported from <importer>"
+    //   or  "Cannot find module '<name>' imported from <importer>"
+    const m = /Cannot find (?:package|module) '([^']+)'/.exec(message);
+    if (!m) return false;
+    const missing = m[1]!;
+    return missing === specifier || missing === COMPANION_PACKAGE_NAME;
+  }
+
+  if (code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') {
+    // Node: "Package subpath './cli' is not defined by \"exports\" in <dir>/package.json imported from <importer>"
+    const m = /Package subpath '([^']+)' is not defined by "exports" in (.+?package\.json)/.exec(
+      message,
+    );
+    if (!m) return false;
+    const subpath = m[1]!;
+    const pkgJson = m[2]!.replace(/\\/g, '/');
+    if (!pkgJson.endsWith(`/node_modules/${COMPANION_PACKAGE_NAME}/package.json`)) return false;
+    const expectedSubpath =
+      specifier === COMPANION_PACKAGE_NAME ? '.' : `.${specifier.slice(COMPANION_PACKAGE_NAME.length)}`;
+    return subpath === expectedSubpath;
   }
   return false;
 }
@@ -76,13 +97,13 @@ function isMissingOptionalModuleError(err: unknown, specifier: string): boolean 
 export async function discoverCompanionCommands(): Promise<CompanionCommand[]> {
   for (const specifier of OPTIONAL_COMPANION_PACKAGES) {
     let mod: {
-      registerCommands?: (register: typeof registerCompanionCommand) => void;
+      registerCommands?: (register: typeof registerCompanionCommand) => void | Promise<void>;
       companionCommands?: CompanionCommand[];
     };
     try {
       mod = (await import(specifier)) as typeof mod;
     } catch (err) {
-      if (isMissingOptionalModuleError(err, specifier)) {
+      if (isMissingCompanionModuleError(err, specifier)) {
         continue;
       }
       throw new Error(
@@ -98,7 +119,8 @@ export async function discoverCompanionCommands(): Promise<CompanionCommand[]> {
     };
 
     if (typeof mod.registerCommands === 'function') {
-      mod.registerCommands(stageRegister);
+      // Await async hooks so registration completes (or rejects) before staged commands commit.
+      await mod.registerCommands(stageRegister);
     } else if (Array.isArray(mod.companionCommands)) {
       for (const cmd of mod.companionCommands) {
         stageRegister(cmd);

@@ -1,4 +1,5 @@
 import type { Rule } from 'eslint';
+import { resolveImportBinding, resolveObjectPropertyKey } from '../ast-helpers.js';
 import { getRuleSettings } from '../context.js';
 
 type AnyNode = Record<string, any>;
@@ -12,6 +13,10 @@ const STANDARD_HTML_BUTTON_ANCHOR_PROPS = new Set<string>([
   'enterKeyHint', 'hidden', 'id', 'inert', 'inputMode', 'is', 'itemID', 'itemProp', 'itemRef',
   'itemScope', 'itemType', 'lang', 'nonce', 'part', 'popover', 'popoverTarget',
   'popoverTargetAction', 'role', 'slot', 'spellCheck', 'style', 'tabIndex', 'title', 'translate',
+  'contextMenu', 'defaultChecked', 'defaultValue', 'radioGroup',
+  // RDFa and non-standard attributes declared on React's HTMLAttributes
+  'about', 'content', 'datatype', 'inlist', 'prefix', 'property', 'resource', 'rev', 'typeof',
+  'vocab', 'autoCorrect', 'autoSave', 'color', 'results', 'security', 'unselectable',
   // Button attributes
   'disabled', 'form', 'formAction', 'formEncType', 'formMethod', 'formNoValidate', 'formTarget',
   'name', 'type', 'value',
@@ -44,8 +49,15 @@ const STANDARD_REACT_EVENT_BASES = [
   'onToggle', 'onBeforeToggle',
 ];
 
+/** React declares no capture-phase variant for these non-bubbling enter/leave events. */
+const EVENTS_WITHOUT_CAPTURE = new Set<string>([
+  'onMouseEnter', 'onMouseLeave', 'onPointerEnter', 'onPointerLeave',
+]);
+
 const STANDARD_REACT_EVENTS = new Set<string>(
-  STANDARD_REACT_EVENT_BASES.flatMap((ev) => [ev, `${ev}Capture`]),
+  STANDARD_REACT_EVENT_BASES.flatMap((ev) =>
+    EVENTS_WITHOUT_CAPTURE.has(ev) ? [ev] : [ev, `${ev}Capture`],
+  ),
 );
 
 function isStandardHtmlOrAriaProp(propName: string): boolean {
@@ -97,26 +109,35 @@ export const validComponentPropsRule: Rule.RuleModule = {
     if (!settings) return {};
     const { policy, registry } = settings;
 
-    const trackedLocals = new Map<string, TrackedComponent>();
-    const trackedNamespaces = new Map<string, { source: 'gravity' | 'design-system'; pkg: string }>();
+    function classifySource(
+      spec: string,
+    ): { source: 'gravity' | 'design-system'; pkg: string } | null {
+      const isDs =
+        spec === policy.designSystem.package || spec.startsWith(`${policy.designSystem.package}/`);
+      if (isDs) return { source: 'design-system', pkg: policy.designSystem.package };
+      if (spec.startsWith('@gravity-ui/')) {
+        return { source: 'gravity', pkg: spec.split('/').slice(0, 2).join('/') };
+      }
+      return null;
+    }
 
+    /** Resolves the JSX name through its lexical import binding (never by spelling alone). */
     function resolveTracked(jsxName: AnyNode): TrackedComponent | null {
       if (jsxName?.type === 'JSXIdentifier') {
-        return trackedLocals.get(jsxName.name as string) ?? null;
+        const binding = resolveImportBinding(context, jsxName);
+        if (!binding || binding.kind !== 'named') return null;
+        const cls = classifySource(binding.source);
+        return cls ? { ...cls, importedName: binding.importedName } : null;
       }
       if (
         jsxName?.type === 'JSXMemberExpression' &&
         jsxName.object?.type === 'JSXIdentifier' &&
         jsxName.property?.type === 'JSXIdentifier'
       ) {
-        const ns = trackedNamespaces.get(jsxName.object.name as string);
-        if (ns) {
-          return {
-            source: ns.source,
-            pkg: ns.pkg,
-            importedName: jsxName.property.name as string,
-          };
-        }
+        const binding = resolveImportBinding(context, jsxName.object);
+        if (!binding || binding.kind !== 'namespace') return null;
+        const cls = classifySource(binding.source);
+        return cls ? { ...cls, importedName: jsxName.property.name as string } : null;
       }
       return null;
     }
@@ -194,33 +215,6 @@ export const validComponentPropsRule: Rule.RuleModule = {
     }
 
     return {
-      ImportDeclaration(node: AnyNode) {
-        if (typeof node.source?.value !== 'string') return;
-        const spec = node.source.value as string;
-        const isDs =
-          spec === policy.designSystem.package ||
-          spec.startsWith(`${policy.designSystem.package}/`);
-        const isGravity = spec.startsWith('@gravity-ui/');
-        if (!isDs && !isGravity) return;
-
-        const source: 'gravity' | 'design-system' = isDs ? 'design-system' : 'gravity';
-        const pkg = isGravity
-          ? spec.split('/').slice(0, 2).join('/')
-          : policy.designSystem.package;
-
-        for (const s of node.specifiers ?? []) {
-          if (s.type === 'ImportSpecifier' && s.local?.name && s.imported?.name) {
-            trackedLocals.set(s.local.name as string, {
-              source,
-              pkg,
-              importedName: s.imported.name as string,
-            });
-          } else if (s.type === 'ImportNamespaceSpecifier' && s.local?.name) {
-            trackedNamespaces.set(s.local.name as string, { source, pkg });
-          }
-        }
-      },
-
       JSXOpeningElement(node: AnyNode) {
         const tracked = resolveTracked(node.name);
         if (!tracked) return;
@@ -269,13 +263,8 @@ export const validComponentPropsRule: Rule.RuleModule = {
             while (arg?.type === 'ParenthesizedExpression') arg = arg.expression;
             if (arg?.type === 'ObjectExpression') {
               for (const prop of arg.properties ?? []) {
-                if (prop.type === 'Property' && !prop.computed) {
-                  const propName =
-                    prop.key?.type === 'Identifier'
-                      ? (prop.key.name as string)
-                      : prop.key?.type === 'Literal'
-                        ? String(prop.key.value)
-                        : null;
+                if (prop.type === 'Property') {
+                  const propName = resolveObjectPropertyKey(context, prop);
                   if (propName) {
                     checkPropName(prop, propName, tracked, contract);
                   }

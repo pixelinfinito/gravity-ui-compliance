@@ -9,6 +9,24 @@ const TAG_NOT_HAS_ATTR_RE =
 const TAG_NOT_ATTR_EQUALS_RE =
   /^([a-z][a-z0-9-]*):not\(\[([a-zA-Z_:][a-zA-Z0-9_.:-]*)=(?:"([^"]*)"|'([^']*)'|([^\s\]"'=<>`]+))\]\)$/;
 
+/**
+ * Attributes where React serializes boolean `false` as the literal string `"false"`
+ * rather than omitting the DOM attribute.
+ */
+const SERIALIZED_FALSE_ATTRS = new Set<string>([
+  'contenteditable',
+  'draggable',
+  'spellcheck',
+  'value',
+  'autocorrect',
+  'translate',
+]);
+
+function serializesFalseAsAttribute(attrName: string): boolean {
+  const lower = attrName.toLowerCase();
+  return lower.startsWith('aria-') || lower.startsWith('data-') || SERIALIZED_FALSE_ATTRS.has(lower);
+}
+
 export function parseIntrinsicSelector(raw: string): ParsedIntrinsicSelector | null {
   const trimmed = raw.trim();
   if (!trimmed || trimmed !== raw) {
@@ -82,8 +100,7 @@ export type SelectorEvalResult =
 /**
  * Evaluates a parsed intrinsic selector against a static JSX/createElement attribute table.
  * Honors attribute/spread source order (`mayBeOverriddenBySpread` / `mayBeSuppliedBySpread`)
- * and fails closed (`unanalysable: true`) whenever dynamic expressions or later spreads
- * prevent proving a conditional selector does NOT match.
+ * and React DOM serialization rules for `false` on `aria-*`, `data-*`, and enumerated attributes.
  */
 export function evaluateIntrinsicSelector(
   selector: ParsedIntrinsicSelector,
@@ -110,11 +127,11 @@ export function evaluateIntrinsicSelector(
     };
   }
 
-  const isPresentNonNullish =
+  const isRenderedAttr =
     attrLookup.status === 'present-static' &&
     attrLookup.value !== null &&
     attrLookup.value !== undefined &&
-    attrLookup.value !== false;
+    (attrLookup.value !== false || serializesFalseAsAttribute(cond.attr));
 
   const mayBeOverridden =
     attrLookup.status === 'present-static'
@@ -122,7 +139,7 @@ export function evaluateIntrinsicSelector(
       : (attrLookup.mayBeSuppliedBySpread ?? hasOpaqueSpread);
 
   if (cond.kind === 'has-attr') {
-    if (isPresentNonNullish) {
+    if (isRenderedAttr) {
       return { matched: true, unanalysable: false };
     }
     if (mayBeOverridden) {
@@ -136,7 +153,7 @@ export function evaluateIntrinsicSelector(
   }
 
   if (cond.kind === 'attr-equals') {
-    if (isPresentNonNullish) {
+    if (isRenderedAttr) {
       const staticStr = String(attrLookup.value);
       if (staticStr === cond.value) {
         return { matched: true, unanalysable: false };
@@ -161,7 +178,7 @@ export function evaluateIntrinsicSelector(
   }
 
   if (cond.kind === 'not-has-attr') {
-    if (isPresentNonNullish) {
+    if (isRenderedAttr) {
       if (mayBeOverridden) {
         return {
           matched: false,
@@ -182,7 +199,7 @@ export function evaluateIntrinsicSelector(
   }
 
   // cond.kind === 'not-attr-equals'
-  if (isPresentNonNullish) {
+  if (isRenderedAttr) {
     const staticStr = String(attrLookup.value);
     if (staticStr === cond.value) {
       if (mayBeOverridden) {

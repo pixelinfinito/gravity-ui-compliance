@@ -24,6 +24,7 @@ export function walkFilesSorted(
   const maxFiles = opts.maxFiles ?? Number.POSITIVE_INFINITY;
   const throwOnLimit = opts.throwOnLimit ?? false;
 
+  if (!throwOnLimit && results.length >= maxFiles) return results;
   if (!fs.existsSync(dir)) return results;
 
   let entries: fs.Dirent[];
@@ -34,10 +35,12 @@ export function walkFilesSorted(
   }
 
   for (const ent of entries) {
+    if (!throwOnLimit && results.length >= maxFiles) return results;
     if (ent.name === 'node_modules' || ent.name === '.git') continue;
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) {
       walkFilesSorted(full, predicate, opts, results);
+      if (!throwOnLimit && results.length >= maxFiles) return results;
     } else if (ent.isFile() && predicate(full, ent.name)) {
       if (results.length >= maxFiles) {
         if (throwOnLimit) {
@@ -88,6 +91,17 @@ function stripCssCommentsAndStrings(input: string, isScss: boolean): string {
   while (i < n) {
     const ch = input[i]!;
     const next = input[i + 1];
+    if (ch === '\\') {
+      // Preserve CSS escapes outside strings (e.g. `.a\"b`) so escaped quotes do not start string literals
+      out += ch;
+      if (i + 1 < n) {
+        out += input[i + 1]!;
+        i += 2;
+      } else {
+        i++;
+      }
+      continue;
+    }
     if (ch === '/' && next === '*') {
       const end = input.indexOf('*/', i + 2);
       if (end === -1) break;
@@ -100,6 +114,27 @@ function stripCssCommentsAndStrings(input: string, isScss: boolean): string {
       if (end === -1) break;
       i = end;
       continue;
+    }
+    if (
+      (ch === 'u' || ch === 'U') &&
+      (i === 0 || !/[a-zA-Z0-9_-]/.test(input[i - 1]!)) &&
+      input.slice(i, i + 4).toLowerCase() === 'url('
+    ) {
+      let j = i + 4;
+      while (j < n && /\s/.test(input[j]!)) j++;
+      if (j < n && input[j] !== '"' && input[j] !== "'") {
+        // Consume unquoted CSS url(...) token so `//` in `url(https://...)` is not treated as an SCSS comment
+        while (j < n && input[j] !== ')') {
+          if (input[j] === '\\') {
+            j += 2;
+            continue;
+          }
+          j++;
+        }
+        i = j < n ? j + 1 : n;
+        out += 'url()';
+        continue;
+      }
     }
     if (ch === '"' || ch === "'") {
       const quote = ch;

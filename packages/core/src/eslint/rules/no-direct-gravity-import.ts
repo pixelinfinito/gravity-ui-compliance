@@ -1,7 +1,9 @@
 import type { Rule } from 'eslint';
 import {
   collectStaticStringFragments,
+  extractKnownLeadingStringPrefix,
   extractStaticStringExpression,
+  isUnshadowedGlobal,
 } from '../ast-helpers.js';
 import {
   buildMessageWithGuidance,
@@ -88,15 +90,22 @@ export const noDirectGravityImportRule: Rule.RuleModule = {
     }
 
     function checkDynamicOrStaticExpression(reportNode: AnyNode, exprNode: AnyNode): void {
-      const staticSpec = extractStaticStringExpression(exprNode);
+      const staticSpec = extractStaticStringExpression(exprNode, context);
       if (staticSpec !== null) {
         checkSpecifier(reportNode, staticSpec);
         return;
       }
 
-      const fragments = collectStaticStringFragments(exprNode);
-      const joined = fragments.join('');
-      if (joined.includes('@gravity-ui/')) {
+      const leading = extractKnownLeadingStringPrefix(exprNode, context);
+      const leadingText = leading.text;
+
+      // Dynamic `@gravity-ui/*` check: compare the known leading package prefix, or fail closed
+      // when the prefix itself is completely dynamic (`''`) and a static fragment mentions `@gravity-ui/`
+      if (
+        leadingText.startsWith('@gravity-ui/') ||
+        (leadingText.length === 0 &&
+          collectStaticStringFragments(exprNode, context).join('').includes('@gravity-ui/'))
+      ) {
         context.report({
           node: exprNode as any,
           message:
@@ -105,8 +114,11 @@ export const noDirectGravityImportRule: Rule.RuleModule = {
         return;
       }
 
+      // Dynamic denylist check: compare the folded known leading package portion so
+      // `import('./stories/' + theme + '/antd')` is NOT falsely flagged while
+      // `import('an' + 'td/' + theme)` IS caught.
       for (const deniedPkg of deniedMap.keys()) {
-        if (fragments.some((f) => f === deniedPkg || f.startsWith(`${deniedPkg}/`))) {
+        if (leadingText === deniedPkg || leadingText.startsWith(`${deniedPkg}/`)) {
           context.report({
             node: exprNode as any,
             message: `Unanalysable dynamic import/require referencing blocked package "${deniedPkg}". Use "${policy.designSystem.package}" instead.`,
@@ -161,6 +173,7 @@ export const noDirectGravityImportRule: Rule.RuleModule = {
 
       CallExpression(node: AnyNode) {
         if (node.callee?.type !== 'Identifier' || node.callee.name !== 'require') return;
+        if (!isUnshadowedGlobal(context, node.callee, 'require')) return;
         const arg = node.arguments?.[0];
         if (!arg) return;
         checkDynamicOrStaticExpression(node, arg);

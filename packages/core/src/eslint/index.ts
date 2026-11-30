@@ -51,16 +51,69 @@ export interface CreateEslintConfigOptions {
   extendGravityConfig?: boolean;
 }
 
-function toJsTsGlobs(includeGlobs: string[]): string[] {
-  const out: string[] = [];
-  for (const glob of includeGlobs) {
-    if (
-      /\.(css|scss|less|sass)\}?$/.test(glob) &&
-      !/\b(ts|tsx|js|jsx|mts|cts|mjs|cjs)\b/.test(glob)
-    ) {
+const STYLESHEET_EXT_RE = /\.(css|scss|less|sass)$/i;
+const JS_TS_FILES_GLOB = '**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}';
+
+function expandCommaBracesBounded(pattern: string, maxExpansions = 64): string[] {
+  const results: string[] = [];
+  const queue: string[] = [pattern];
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    let start = -1;
+    let end = -1;
+    for (let i = 0; i < cur.length; i++) {
+      if (cur[i] === '{') {
+        start = i;
+      } else if (cur[i] === '}' && start !== -1) {
+        const inner = cur.slice(start + 1, i);
+        if (inner.includes(',')) {
+          end = i;
+          break;
+        }
+        start = -1;
+      }
+    }
+    if (start === -1 || end === -1) {
+      results.push(cur);
       continue;
     }
-    out.push(glob);
+    const prefix = cur.slice(0, start);
+    const suffix = cur.slice(end + 1);
+    const parts = cur.slice(start + 1, end).split(',');
+    if (results.length + queue.length + parts.length > maxExpansions) {
+      return [pattern];
+    }
+    for (const part of parts) {
+      queue.push(`${prefix}${part}${suffix}`);
+    }
+  }
+  return results;
+}
+
+/**
+ * Narrows policy include globs to JS/TS sources. Each emitted entry is an ESLint AND-pattern
+ * (`[glob, JS_TS_FILES_GLOB]`), so the compliance config can never apply to a stylesheet whatever
+ * the glob's spelling; globs that are provably stylesheet-only are dropped entirely.
+ */
+function toJsTsGlobs(includeGlobs: string[]): string[][] {
+  return toCandidateJsTsGlobs(includeGlobs).map((glob) => [glob, JS_TS_FILES_GLOB]);
+}
+
+function toCandidateJsTsGlobs(includeGlobs: string[]): string[] {
+  const out: string[] = [];
+  for (const glob of includeGlobs) {
+    const expanded = expandCommaBracesBounded(glob);
+    const nonStylesheet = expanded.filter((g) => !STYLESHEET_EXT_RE.test(g));
+    if (nonStylesheet.length === 0) {
+      continue;
+    }
+    // Preserve original glob if nothing was filtered out; otherwise emit the filtered JS/TS branches
+    if (nonStylesheet.length === expanded.length) {
+      out.push(glob);
+    } else {
+      out.push(...nonStylesheet);
+    }
   }
   return out;
 }

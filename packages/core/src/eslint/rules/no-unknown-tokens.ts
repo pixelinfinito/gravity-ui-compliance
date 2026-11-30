@@ -3,6 +3,7 @@ import { extractVarReferences } from '../../checks/colors.js';
 import {
   createReactFactoryTracker,
   extractStaticStringExpression,
+  resolveObjectPropertyKey,
 } from '../ast-helpers.js';
 import { getRuleSettings } from '../context.js';
 
@@ -50,7 +51,7 @@ export const noUnknownTokensEslintRule: Rule.RuleModule = {
       if (objNode?.type !== 'ObjectExpression') return;
       for (const prop of objNode.properties ?? []) {
         if (prop.type !== 'Property') continue;
-        const strVal = extractStaticStringExpression(prop.value);
+        const strVal = extractStaticStringExpression(prop.value, context);
         if (strVal) checkValue(prop.value, strVal);
       }
     }
@@ -75,14 +76,8 @@ export const noUnknownTokensEslintRule: Rule.RuleModule = {
         const propsArg = node.arguments?.[1];
         if (!propsArg || propsArg.type !== 'ObjectExpression') return;
         for (const prop of propsArg.properties ?? []) {
-          if (prop.type !== 'Property' || prop.computed) continue;
-          const keyName =
-            prop.key?.type === 'Identifier'
-              ? (prop.key.name as string)
-              : prop.key?.type === 'Literal'
-                ? String(prop.key.value)
-                : null;
-          if (keyName === 'style') {
+          if (prop.type !== 'Property') continue;
+          if (resolveObjectPropertyKey(context, prop) === 'style') {
             checkStyleObject(prop.value);
           }
         }

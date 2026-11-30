@@ -202,13 +202,23 @@ function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
   };
 }
 
+const BUILTIN_COMMANDS = new Set(['check', 'sync-registry']);
+
+/** Builds a command that re-runs the operation that was actually invoked, with its gate flags. */
 function buildReproduceCommandHint(parsed: ParsedArgs): string {
-  const parts = ['npx', 'gravity-ui-lint', 'check'];
+  const parts = ['npx', 'gravity-ui-lint', shellQuote(parsed.command)];
   const policyDisplay = parsed.policyPath ?? DEFAULT_POLICY_FILENAME;
   parts.push('--policy', shellQuote(policyDisplay));
-  if (parsed.mode === 'staged') parts.push('--staged');
-  if (parsed.mode === 'changed') parts.push('--changed');
+  if (parsed.command === 'check') {
+    if (parsed.mode === 'staged') parts.push('--staged');
+    if (parsed.mode === 'changed') parts.push('--changed');
+    if (parsed.typecheck === true) parts.push('--typecheck');
+    if (parsed.typecheck === false) parts.push('--no-typecheck');
+  }
   if (parsed.cwdExplicit) parts.push('--cwd', shellQuote(parsed.cwdExplicit));
+  if (!BUILTIN_COMMANDS.has(parsed.command)) {
+    for (const arg of parsed.restArgs) parts.push(shellQuote(arg));
+  }
   return parts.join(' ');
 }
 
@@ -219,34 +229,52 @@ export async function runCli(
   const io: CliIo = options.io ?? { stdout: process.stdout, stderr: process.stderr };
   const defaultCwd = path.resolve(options.cwd ?? process.cwd());
 
+  // Parse first so discovery failures can still honour --format json.
+  const parsed = parseCliArgs(argv, defaultCwd);
+
   if (!options.skipCompanionDiscovery) {
     try {
       await discoverCompanionCommands();
     } catch (err) {
       const message = (err as Error).message;
+      const violation: ComplianceViolation = {
+        ruleId: 'gravity-compliance/companion-error',
+        file: '<cli>',
+        line: 1,
+        column: 1,
+        message,
+        severity: 'error',
+        replacement: null,
+      };
+      if (parsed.format === 'json') {
+        io.stdout.write(
+          JSON.stringify(
+            {
+              schemaVersion: '1.0.0',
+              command: parsed.command,
+              ok: false,
+              errorCount: 1,
+              warningCount: 0,
+              violations: [violation],
+            },
+            null,
+            2,
+          ) + '\n',
+        );
+      }
       io.stderr.write(`${message}\n`);
       io.stderr.write(
         formatThreeLineFooter({
           errorCount: 1,
           warningCount: 0,
           checkedFileCount: 0,
-          primaryViolation: {
-            ruleId: 'gravity-compliance/companion-error',
-            file: '<cli>',
-            line: 1,
-            column: 1,
-            message,
-            severity: 'error',
-            replacement: null,
-          },
+          primaryViolation: violation,
           commandHint: 'npx gravity-ui-lint --help',
         }),
       );
       return 2;
     }
   }
-
-  const parsed = parseCliArgs(argv, defaultCwd);
 
   if (parsed.help) {
     io.stdout.write(formatHelp());
@@ -300,7 +328,7 @@ export async function runCli(
   }
 
   // Reject unrecognized flags/positional arguments on built-in commands
-  if ((parsed.command === 'check' || parsed.command === 'sync-registry') && parsed.restArgs.length > 0) {
+  if (BUILTIN_COMMANDS.has(parsed.command) && parsed.restArgs.length > 0) {
     const msg = `Unrecognized argument(s) for "${parsed.command}": ${parsed.restArgs.join(' ')}. Run "gravity-ui-lint --help" for valid options.`;
     const violation: ComplianceViolation = {
       ruleId: 'gravity-compliance/invalid-cli-args',
