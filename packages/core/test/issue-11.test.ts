@@ -512,20 +512,38 @@ describe('Issue #11: eight adoption gaps', () => {
       ]);
       expect(badDs?.messages[0]?.message).toContain('@gravity-ui/markdown-editor');
 
-      // Non-Gravity heavy package allowed in its conventional entry file, blocked elsewhere
-      const [okChart] = await eslint.lintText(
-        `import * as echarts from 'echarts';\nexport { echarts };\n`,
-        { filePath: path.join(root, 'packages/ui/src/charts.ts') },
-      );
-      expect(okChart?.messages).toHaveLength(0);
+      // Non-Gravity heavy package allowed in its mapped entry file, blocked elsewhere
+      const noExportsRoot = createFixtureProject(policyObj, {
+        'packages/ui/package.json': JSON.stringify({ name: '@example/ui', version: '0.1.0' }),
+      }).root;
+      try {
+        const { registry: regNoExports } = loadRegistry(noExportsRoot, policy);
+        const eslintNoExports = new ESLint({
+          cwd: noExportsRoot,
+          overrideConfigFile: true,
+          overrideConfig: createEslintConfig({
+            policy,
+            registry: regNoExports,
+            cwd: noExportsRoot,
+            extendGravityConfig: false,
+          }),
+        });
+        const [okChart] = await eslintNoExports.lintText(
+          `import * as echarts from 'echarts';\nexport { echarts };\n`,
+          { filePath: path.join(noExportsRoot, 'packages/ui/src/charts.ts') },
+        );
+        expect(okChart?.messages).toHaveLength(0);
 
-      const [badChartApp] = await eslint.lintText(
-        `import * as echarts from 'echarts';\nexport { echarts };\n`,
-        { filePath: path.join(root, 'apps/web/src/Chart.tsx') },
-      );
-      expect(badChartApp?.messages.map((m) => m.ruleId)).toEqual([
-        'gravity-compliance/restricted-entry-points',
-      ]);
+        const [badChartApp] = await eslintNoExports.lintText(
+          `import * as echarts from 'echarts';\nexport { echarts };\n`,
+          { filePath: path.join(noExportsRoot, 'apps/web/src/Chart.tsx') },
+        );
+        expect(badChartApp?.messages.map((m) => m.ruleId)).toEqual([
+          'gravity-compliance/restricted-entry-points',
+        ]);
+      } finally {
+        fs.rmSync(noExportsRoot, { recursive: true, force: true });
+      }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -677,7 +695,7 @@ describe('Issue #11: eight adoption gaps', () => {
     }
   });
 
-  it('8. admits ESLint 10, Stylelint 17+, and TypeScript 7 in peerDependencies', () => {
+  it('8. admits ESLint 10, Stylelint 17+, and TypeScript 5/6 in peerDependencies (aligned with parser)', () => {
     const corePkg = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, 'packages/core/package.json'), 'utf8'),
     ) as { peerDependencies: Record<string, string> };
@@ -693,23 +711,28 @@ describe('Issue #11: eight adoption gaps', () => {
     expect(semver.satisfies('18.1.0', corePkg.peerDependencies.stylelint!)).toBe(true);
 
     expect(semver.satisfies('5.9.3', corePkg.peerDependencies.typescript!)).toBe(true);
-    expect(semver.satisfies('6.0.0', corePkg.peerDependencies.typescript!)).toBe(true);
-    expect(semver.satisfies('7.0.2', corePkg.peerDependencies.typescript!)).toBe(true);
+    expect(semver.satisfies('6.0.3', corePkg.peerDependencies.typescript!)).toBe(true);
 
     expect(semver.satisfies('10.16.0', tcPkg.peerDependencies.eslint!)).toBe(true);
     expect(semver.satisfies('18.1.0', tcPkg.peerDependencies.stylelint!)).toBe(true);
   });
 
-  it('Rio round-1 regressions: TSImportType, ASCII class whitespace, spreads & TS casts, --boundary-only command scoping, scoped underscore pkgs', async () => {
-    // Finding 17: valid scoped packages starting with `_`
+  it('Rio round-1 & round-2 regressions: TSImportType, ASCII class whitespace, spreads/precedence/inner TS casts, --boundary-only command scoping, scoped pkg names', async () => {
+    // Scoped packages starting with `_` or `.` in scope are valid; leading `.` in package portion or path traversal `.`/`..` is rejected
     expect(
       validatePolicy(
         makePolicy({
-          deniedLibraries: ['@scope/_internal', '@_org/foo'],
+          deniedLibraries: ['@scope/_internal', '@_org/foo', '@.org/foo'],
           restrictedEntryPoints: [{ entryPoint: '@example/ui/mod', package: '@scope/_pkg' }],
         }),
       ).deniedLibraries,
-    ).toEqual([{ package: '@scope/_internal' }, { package: '@_org/foo' }]);
+    ).toEqual([{ package: '@scope/_internal' }, { package: '@_org/foo' }, { package: '@.org/foo' }]);
+
+    for (const invalidPkg of ['@scope/.foo', '@./foo', '@../foo', '.foo', '_foo']) {
+      expect(() => validatePolicy(makePolicy({ deniedLibraries: [invalidPkg] }))).toThrowError(
+        PolicyValidationError,
+      );
+    }
 
     const policyObj = makePolicy({
       deniedImportSpecifiers: ['@gravity-ui/uikit/legacy'],
@@ -726,7 +749,7 @@ describe('Issue #11: eight adoption gaps', () => {
         overrideConfig: createEslintConfig({ policy, registry, cwd: root, extendGravityConfig: false }),
       });
 
-      // Finding 5: TSImportType inline import() type reference
+      // TSImportType inline import() type reference
       const [tsImportTypeRes] = await eslint.lintText(
         `export type P = import('@gravity-ui/uikit/legacy').Props;\nexport type Ok = import('./other').Ok;\n`,
         { filePath: path.join(root, 'apps/web/src/Types.ts') },
@@ -735,17 +758,24 @@ describe('Issue #11: eight adoption gaps', () => {
         'gravity-compliance/no-denied-import-specifiers',
       ]);
 
-      // Finding 6, 7, 16: NBSP is not HTML whitespace; inline JSX spread, nested createElement spread, and `as const` ARE caught
+      // NBSP is not HTML whitespace; inline spreads, inner TS casts (`const` & concat), and last-write-wins precedence
       const [clsRes] = await eslint.lintText(
         [
           `import React from 'react';`,
-          `export const V = () => (`,
+          `const boundCast = 'g-bound' as const;`,
+          `export const V = ({ rest }: { rest: Record<string, unknown> }) => (`,
           `  <div>`,
           `    <span className={'app\\u00a0g-button'} />`,
           `    <span className={'g-cast' as const} />`,
+          `    <span className={boundCast} />`,
+          `    <span className={('g-' as const) + 'concat'} />`,
           `    <div {...{ className: 'g-spread' }} />`,
           `    <div {...({ ...{ className: 'g-nested' } } as const)} />`,
+          `    <div {...{ ...{ className: 'g-overwritten' }, className: 'app' }} />`,
+          `    <div {...{ className: 'g-overwritten2' }} className="app" />`,
+          `    <div className="g-before-opaque" {...rest} />`,
           `    {React.createElement('div', { ...{ className: 'g-ce-spread' } })}`,
+          `    {React.createElement('div', { ...{ className: 'g-ce-overwritten' }, className: 'app' })}`,
           `  </div>`,
           `);`,
         ].join('\n'),
@@ -754,10 +784,20 @@ describe('Issue #11: eight adoption gaps', () => {
       const unsafeMsgs = (clsRes?.messages ?? []).filter(
         (m) => m.ruleId === 'gravity-compliance/no-unsafe-overrides',
       );
-      expect(unsafeMsgs).toHaveLength(4);
-      expect(unsafeMsgs.map((m) => m.message).join('\n')).not.toContain('g-button');
+      const joined = unsafeMsgs.map((m) => m.message).join('\n');
+      expect(unsafeMsgs).toHaveLength(7);
+      expect(joined).toContain('g-cast');
+      expect(joined).toContain('g-bound');
+      expect(joined).toContain('g-concat');
+      expect(joined).toContain('g-spread');
+      expect(joined).toContain('g-nested');
+      expect(joined).toContain('g-before-opaque');
+      expect(joined).toContain('g-ce-spread');
+      expect(joined).not.toContain('g-button');
+      expect(joined).not.toContain('g-overwritten');
+      expect(joined).not.toContain('g-ce-overwritten');
 
-      // Finding 4: sync-registry rejects --boundary-only
+      // sync-registry rejects --boundary-only
       const ioSync = createBufferIo();
       const syncCode = await runCli(
         ['sync-registry', '--boundary-only', '--policy', policyPath, '--format', 'json'],
@@ -772,7 +812,7 @@ describe('Issue #11: eight adoption gaps', () => {
     }
   });
 
-  it('Rio round-1 regressions: restricted-entry-points (inline type imports, app relative paths, wildcard precedence, null exports, staged manifests, incomplete prefix, no duplicates, type-only import=require)', async () => {
+  it('Rio round-1 & round-2 regressions: restricted-entry-points (inline type imports, TSImportType, app relative paths, wildcard precedence & non-empty *, null/omitted exports, top-level null exports + unified staged root fallback, nonconventional staged target)', async () => {
     const policyObj = makePolicy({
       gravityAllowlist: {
         '@gravity-ui/uikit': '7.51.1',
@@ -794,8 +834,16 @@ describe('Issue #11: eight adoption gaps', () => {
           package: 'blocked-pkg',
         },
         {
+          entryPoint: '@example/ui/omitted',
+          package: 'omitted-pkg',
+        },
+        {
           entryPoint: '@example/ui/features/special',
           package: 'special-pkg',
+        },
+        {
+          entryPoint: '@example/ui/foo',
+          package: 'foo-exact-pkg',
         },
       ],
     });
@@ -809,13 +857,14 @@ describe('Issue #11: eight adoption gaps', () => {
           version: '0.1.0',
           exports: {
             '.': './src/index.ts',
-            './editor': './src/editor.ts',
+            './editor': './src/indexed-editor.ts',
             './blocked-null': null,
+            './foo*': './src/foo-prefix/*.ts',
             './*': './src/generic/*.ts',
             './features/*': './src/features/*.ts',
           },
         }),
-        'packages/ui/src/editor.ts': `export { Editor } from '@gravity-ui/markdown-editor';\n`,
+        'packages/ui/src/indexed-editor.ts': `export { Editor } from '@gravity-ui/markdown-editor';\n`,
       },
       { initGit: true },
     );
@@ -828,7 +877,7 @@ describe('Issue #11: eight adoption gaps', () => {
         overrideConfig: createEslintConfig({ policy, registry, cwd: root, extendGravityConfig: false }),
       });
 
-      // Findings 1 & 14: inline `{ type ... }` import and re-export are NOT exempted under loading: "route"
+      // Inline `{ type ... }` import and re-export are NOT exempted under loading: "route"
       const [inlineImp] = await eslint.lintText(
         `import { type EditorProps } from '@example/ui/editor';\nexport type P = EditorProps;\n`,
         { filePath: path.join(root, 'apps/web/src/InlineType.ts') },
@@ -838,30 +887,48 @@ describe('Issue #11: eight adoption gaps', () => {
       ]);
 
       const [inlineReexp] = await eslint.lintText(
-        `export { type EditorProps } from './editor';\n`,
+        `export { type EditorProps } from './indexed-editor';\n`,
         { filePath: path.join(root, 'packages/ui/src/index.ts') },
       );
       expect(inlineReexp?.messages.map((m) => m.ruleId)).toEqual([
         'gravity-compliance/restricted-entry-points',
       ]);
 
-      // Finding 12: declaration-level `import type X = require(...)` IS exempted from loading: "route"
+      // Declaration-level `import type X = require(...)` and `TSImportType` ARE exempted from loading: "route" in allowed app,
+      // while `TSImportType` STILL enforces deniedApps & package ownership
       const [typeReq] = await eslint.lintText(
-        `import type Ed = require('@example/ui/editor');\nexport type E = Ed;\n`,
+        `import type Ed = require('@example/ui/editor');\nexport type E = Ed;\nexport type P = import('@example/ui/editor').Props;\n`,
         { filePath: path.join(root, 'apps/web/src/TypeReq.ts') },
       );
       expect(typeReq?.messages).toHaveLength(0);
 
-      // Finding 3: app file importing route-only entry via relative path is caught
+      const [deniedTsImport] = await eslint.lintText(
+        `export type P = import('@example/ui/editor').Props;\n`,
+        { filePath: path.join(root, 'apps/blocked/src/DeniedType.ts') },
+      );
+      expect(deniedTsImport?.messages.map((m) => m.ruleId)).toEqual([
+        'gravity-compliance/restricted-entry-points',
+        'gravity-compliance/restricted-entry-points',
+      ]);
+
+      const [ownedTsImport] = await eslint.lintText(
+        `export type M = import('@gravity-ui/markdown-editor').MarkdownEditor;\n`,
+        { filePath: path.join(root, 'packages/ui/src/index.ts') },
+      );
+      expect(ownedTsImport?.messages.map((m) => m.ruleId)).toEqual([
+        'gravity-compliance/restricted-entry-points',
+      ]);
+
+      // App file importing route-only entry via relative path is caught
       const [appRel] = await eslint.lintText(
-        `import { Editor } from '../../../packages/ui/src/editor';\nexport { Editor };\n`,
+        `import { Editor } from '../../../packages/ui/src/indexed-editor';\nexport { Editor };\n`,
         { filePath: path.join(root, 'apps/web/src/Bypass.ts') },
       );
       expect(appRel?.messages.map((m) => m.ruleId)).toEqual([
         'gravity-compliance/restricted-entry-points',
       ]);
 
-      // Finding 8: most-specific wildcard `./features/*` wins over earlier `./*`
+      // Most-specific wildcard `./features/*` wins over earlier `./*`
       const [okSpecific] = await eslint.lintText(
         `import 'special-pkg';\n`,
         { filePath: path.join(root, 'packages/ui/src/features/special.ts') },
@@ -876,7 +943,22 @@ describe('Issue #11: eight adoption gaps', () => {
         'gravity-compliance/restricted-entry-points',
       ]);
 
-      // Finding 9: explicit `"./blocked-null": null` does NOT fall through to conventional `src/blocked-null/`
+      // Wildcard `*` requires at least 1 character: `./foo` matches `./*` (generic/foo.ts), NOT `./foo*`
+      const [okStarNonEmpty] = await eslint.lintText(
+        `import 'foo-exact-pkg';\n`,
+        { filePath: path.join(root, 'packages/ui/src/generic/foo.ts') },
+      );
+      expect(okStarNonEmpty?.messages).toHaveLength(0);
+
+      const [badEmptyStar] = await eslint.lintText(
+        `import 'foo-exact-pkg';\n`,
+        { filePath: path.join(root, 'packages/ui/src/foo-prefix/.ts') },
+      );
+      expect(badEmptyStar?.messages.map((m) => m.ruleId)).toEqual([
+        'gravity-compliance/restricted-entry-points',
+      ]);
+
+      // Explicit `"./blocked-null": null` does NOT fall through to conventional `src/blocked-null/`
       const [nullBlocked] = await eslint.lintText(
         `import 'blocked-pkg';\n`,
         { filePath: path.join(root, 'packages/ui/src/blocked-null/index.ts') },
@@ -885,12 +967,11 @@ describe('Issue #11: eight adoption gaps', () => {
         'gravity-compliance/restricted-entry-points',
       ]);
 
-      // Findings 10 & 11: incomplete prefix distinguishes ambiguous reference; overlapping entries don't duplicate
+      // Incomplete prefix distinguishes ambiguous reference; overlapping entries don't duplicate
       const [ambiguous] = await eslint.lintText(
         `export const f = (suffix: string) => import('@example/ui/editor' + suffix);\n`,
         { filePath: path.join(root, 'apps/blocked/src/Amb.ts') },
       );
-      // Matches `@example/ui/` (confirmed) + `@example/ui/editor` (unanalysable), each ONCE (not 4 times)
       expect(ambiguous?.messages).toHaveLength(2);
       expect(ambiguous?.messages.some((m) => m.message.includes('Unanalysable dynamic'))).toBe(true);
 
@@ -898,12 +979,9 @@ describe('Issue #11: eight adoption gaps', () => {
         `export const f = (name: string) => import('@example/ui/editor/' + name);\n`,
         { filePath: path.join(root, 'apps/blocked/src/Overlap.ts') },
       );
-      // Exactly 2 reports (one for `@example/ui`, one for `@example/ui/editor`), NOT 4
       expect(overlap?.messages).toHaveLength(2);
 
-      // Finding 2: `check --staged` honors indexed `packages/ui/package.json`, ignoring unstaged edits
-      // Index maps `./editor` -> `./src/editor.ts`. Modify working-tree manifest to point to `./src/next-editor.ts` (unstaged!),
-      // then stage a harmless change in `packages/ui/src/editor.ts` that imports `@gravity-ui/markdown-editor`.
+      // `check --staged` honors nonconventional indexed target `./src/indexed-editor.ts` even when working tree changes exports
       fs.writeFileSync(
         path.join(root, 'packages/ui/package.json'),
         JSON.stringify({
@@ -916,10 +994,10 @@ describe('Issue #11: eight adoption gaps', () => {
         }),
       );
       fs.writeFileSync(
-        path.join(root, 'packages/ui/src/editor.ts'),
+        path.join(root, 'packages/ui/src/indexed-editor.ts'),
         `export { Editor } from '@gravity-ui/markdown-editor';\nexport const staged = true;\n`,
       );
-      execFileSync('git', ['add', 'packages/ui/src/editor.ts'], { cwd: root, stdio: 'ignore' });
+      execFileSync('git', ['add', 'packages/ui/src/indexed-editor.ts'], { cwd: root, stdio: 'ignore' });
 
       const ioStaged = createBufferIo();
       const stagedCode = await runCli(
@@ -928,6 +1006,90 @@ describe('Issue #11: eight adoption gaps', () => {
       );
       expect(stagedCode).toBe(0);
       expect(JSON.parse(ioStaged.getStdout()).violations).toHaveLength(0);
+
+      // Authoritative exports omitting root `.` blocks root ownership (does not fall back to src/index.ts)
+      const rootOmittedPolicy = validatePolicy(
+        makePolicy({
+          restrictedEntryPoints: [{ entryPoint: '@example/ui', package: 'root-only-pkg' }],
+        }),
+      );
+      const { root: omittedRoot } = createFixtureProject(
+        makePolicy({
+          restrictedEntryPoints: [{ entryPoint: '@example/ui', package: 'root-only-pkg' }],
+        }),
+        {
+          'packages/ui/package.json': JSON.stringify({
+            name: '@example/ui',
+            version: '0.1.0',
+            main: './src/index.ts',
+            exports: { './editor': './src/editor.ts' },
+          }),
+        },
+      );
+      try {
+        const { registry: regOm } = loadRegistry(omittedRoot, rootOmittedPolicy);
+        const eslintOm = new ESLint({
+          cwd: omittedRoot,
+          overrideConfigFile: true,
+          overrideConfig: createEslintConfig({
+            policy: rootOmittedPolicy,
+            registry: regOm,
+            cwd: omittedRoot,
+            extendGravityConfig: false,
+          }),
+        });
+        const [blockedRoot] = await eslintOm.lintText(
+          `import 'root-only-pkg';\n`,
+          { filePath: path.join(omittedRoot, 'packages/ui/src/index.ts') },
+        );
+        expect(blockedRoot?.messages.map((m) => m.ruleId)).toEqual([
+          'gravity-compliance/restricted-entry-points',
+        ]);
+      } finally {
+        fs.rmSync(omittedRoot, { recursive: true, force: true });
+      }
+
+      // Top-level `"exports": null` + extensionless `"main": "./src/public"` resolves `src/public.ts` in BOTH full and `--staged` modes
+      const nullTopPolicyObj = makePolicy({
+        restrictedEntryPoints: [{ entryPoint: '@example/ui', package: 'root-main-pkg' }],
+      });
+      const { root: nullTopRoot, policyPath: nullTopPolicyPath } = createFixtureProject(
+        nullTopPolicyObj,
+        {
+          'packages/ui/package.json': JSON.stringify({
+            name: '@example/ui',
+            version: '0.1.0',
+            exports: null,
+            main: './src/public',
+          }),
+          'packages/ui/src/public.ts': `import 'root-main-pkg';\nexport const ok = 1;\n`,
+        },
+        { initGit: true },
+      );
+      try {
+        const ioFullNullTop = createBufferIo();
+        expect(
+          await runCli(
+            ['check', '--boundary-only', '--policy', nullTopPolicyPath, '--format', 'json', '--no-typecheck'],
+            { cwd: nullTopRoot, io: ioFullNullTop.io, skipCompanionDiscovery: true },
+          ),
+        ).toBe(0);
+
+        fs.writeFileSync(
+          path.join(nullTopRoot, 'packages/ui/src/public.ts'),
+          `import 'root-main-pkg';\nexport const ok = 2;\n`,
+        );
+        execFileSync('git', ['add', 'packages/ui/src/public.ts'], { cwd: nullTopRoot, stdio: 'ignore' });
+        const ioStagedNullTop = createBufferIo();
+        expect(
+          await runCli(
+            ['check', '--staged', '--boundary-only', '--policy', nullTopPolicyPath, '--format', 'json', '--no-typecheck'],
+            { cwd: nullTopRoot, io: ioStagedNullTop.io, skipCompanionDiscovery: true },
+          ),
+        ).toBe(0);
+      } finally {
+        fs.rmSync(nullTopRoot, { recursive: true, force: true });
+      }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

@@ -143,48 +143,62 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
     }
 
     /**
-     * Inspects statically known `className` / `class` properties inside an inline object literal
-     * (including nested inline spread objects).
+     * Applies statically known `className` / `class` writes from an inline object literal
+     * (including nested inline spread objects) in source order so later writes replace earlier ones.
      */
-    function checkPropsObject(rawObj: AnyNode | null | undefined): void {
+    function applyPropsObjectWrites(
+      rawObj: AnyNode | null | undefined,
+      effective: Map<string, AnyNode>,
+    ): void {
       const objNode = unwrapExpression(rawObj);
       if (!objNode || objNode.type !== 'ObjectExpression') return;
       for (const prop of objNode.properties ?? []) {
         if (prop.type === 'SpreadElement') {
-          checkPropsObject(prop.argument);
+          applyPropsObjectWrites(prop.argument, effective);
           continue;
         }
         if (prop.type !== 'Property') continue;
         const propName = resolveObjectPropertyKey(context, prop);
         if (propName === 'className' || propName === 'class') {
-          checkClassExpression(prop.value, prop.value);
+          effective.set(propName, prop.value);
         }
       }
     }
 
     return {
-      JSXAttribute(node: AnyNode) {
-        if (
-          node.name?.type !== 'JSXIdentifier' ||
-          (node.name.name !== 'className' && node.name.name !== 'class')
-        ) {
-          return;
+      JSXOpeningElement(node: AnyNode) {
+        const effective = new Map<string, AnyNode>();
+        for (const attr of node.attributes ?? []) {
+          if (attr.type === 'JSXSpreadAttribute') {
+            applyPropsObjectWrites(attr.argument, effective);
+          } else if (
+            attr.type === 'JSXAttribute' &&
+            attr.name?.type === 'JSXIdentifier' &&
+            (attr.name.name === 'className' || attr.name.name === 'class')
+          ) {
+            if (!attr.value) {
+              effective.delete(attr.name.name);
+            } else if (attr.value.type === 'Literal' && typeof attr.value.value === 'string') {
+              effective.set(attr.name.name, attr.value);
+            } else if (attr.value.type === 'JSXExpressionContainer') {
+              effective.set(attr.name.name, attr.value.expression);
+            } else {
+              effective.delete(attr.name.name);
+            }
+          }
         }
-        if (!node.value) return;
-        if (node.value.type === 'Literal' && typeof node.value.value === 'string') {
-          checkClassString(node.value, node.value.value);
-        } else if (node.value.type === 'JSXExpressionContainer') {
-          checkClassExpression(node.value.expression, node.value.expression);
+        for (const expr of effective.values()) {
+          checkClassExpression(expr, expr);
         }
-      },
-
-      JSXSpreadAttribute(node: AnyNode) {
-        checkPropsObject(node.argument);
       },
 
       CallExpression(node: AnyNode) {
         if (!reactTracker.isReactCreateElementCall(node, context)) return;
-        checkPropsObject(node.arguments?.[1]);
+        const effective = new Map<string, AnyNode>();
+        applyPropsObjectWrites(node.arguments?.[1], effective);
+        for (const expr of effective.values()) {
+          checkClassExpression(expr, expr);
+        }
       },
     };
   },

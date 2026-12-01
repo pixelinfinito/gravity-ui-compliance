@@ -73,6 +73,7 @@ export interface CreateEslintConfigOptions {
   tsconfigPath?: string;
   extendGravityConfig?: boolean;
   stagedManifests?: ReadonlyMap<string, string>;
+  stagedFiles?: ReadonlySet<string>;
 }
 
 const STYLESHEET_EXT_RE = /\.(css|scss|less|sass)$/i;
@@ -172,6 +173,7 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
     registry,
     cwd,
     ...(options.stagedManifests !== undefined ? { stagedManifests: options.stagedManifests } : {}),
+    ...(options.stagedFiles !== undefined ? { stagedFiles: options.stagedFiles } : {}),
   };
 
   const files = toJsTsGlobs(policy.sources.include);

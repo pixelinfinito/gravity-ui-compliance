@@ -13,6 +13,11 @@ export interface ComplianceRuleSettings {
    * `package.json` files to their staged contents so rules never read working-tree manifests.
    */
   stagedManifests?: ReadonlyMap<string, string>;
+  /**
+   * When present (e.g. during `check --staged`), the complete set of repo-relative POSIX file
+   * paths in the Git index so rules resolve file existence strictly against the staged snapshot.
+   */
+  stagedFiles?: ReadonlySet<string>;
 }
 
 export interface ViolationReplacement {

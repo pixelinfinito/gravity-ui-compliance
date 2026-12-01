@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Rule } from 'eslint';
 import type { NormalizedPolicy, RestrictedEntryPointPolicy } from '../../policy/index.js';
-import { findDesignSystemEntryFile } from '../../registry/design-system-extractor.js';
 import {
   extractKnownLeadingStringPrefix,
   extractStaticStringExpression,
@@ -80,22 +79,26 @@ function compareExportPatternSpecificity(keyA: string, keyB: string): number {
 }
 
 /**
- * Matches `subpath` against a package.json `exports` field following Node's pattern specificity.
- * Returns:
- * - `null` when `exports` is absent or does not declare a match for `subpath` (allowing fallback),
- * - `[]` when `exports` explicitly blocks `subpath` (e.g. `"./editor": null`),
- * - `string[]` of expanded target strings when matched.
+ * Matches `subpath` against a package.json `exports` field following Node's rules:
+ * - Returns `null` when `exports` is absent or top-level `null` (Node falls back to `main`).
+ * - Otherwise `exports` is authoritative: returns expanded `string[]` targets when matched, or
+ *   `[]` when explicitly blocked (e.g. `"./editor": null`) OR omitted from the exports map.
  */
 function matchPackageExportSubpath(
   exportsField: unknown,
   subpath: string,
 ): string[] | null {
-  if (exportsField === undefined) return null;
-  if (exportsField === null) return [];
+  if (exportsField === undefined || exportsField === null) return null;
   if (typeof exportsField === 'string') {
-    return subpath === '.' ? [exportsField] : null;
+    return subpath === '.' ? [exportsField] : [];
   }
-  if (typeof exportsField !== 'object' || Array.isArray(exportsField)) {
+  if (Array.isArray(exportsField)) {
+    if (subpath !== '.') return [];
+    const out: string[] = [];
+    collectExportTargetStrings(exportsField, out);
+    return out;
+  }
+  if (typeof exportsField !== 'object') {
     return null;
   }
   const record = exportsField as Record<string, unknown>;
@@ -103,7 +106,7 @@ function matchPackageExportSubpath(
   const isSubpathMap = keys.some((k) => k.startsWith('.'));
 
   if (!isSubpathMap) {
-    if (subpath !== '.') return null;
+    if (subpath !== '.') return [];
     const out: string[] = [];
     collectExportTargetStrings(record, out);
     return out;
@@ -116,7 +119,7 @@ function matchPackageExportSubpath(
   }
 
   // Wildcard subpath patterns (e.g. "./features/*": "./src/features/*/index.ts").
-  // Select the most specific matching pattern per Node's PATTERN_KEY_COMPARE.
+  // Node requires `*` to match at least one character (`>`), and ranks matches by PATTERN_KEY_COMPARE.
   let bestKey: string | null = null;
   let bestMatched = '';
   for (const key of keys) {
@@ -127,7 +130,7 @@ function matchPackageExportSubpath(
     if (
       subpath.startsWith(prefix) &&
       subpath.endsWith(suffix) &&
-      subpath.length >= prefix.length + suffix.length
+      subpath.length > prefix.length + suffix.length
     ) {
       if (bestKey === null || compareExportPatternSpecificity(key, bestKey) > 0) {
         bestKey = key;
@@ -142,7 +145,8 @@ function matchPackageExportSubpath(
     return rawTargets.map((t) => t.replace(/\*/g, bestMatched));
   }
 
-  return null;
+  // Authoritative exports map does not expose this subpath.
+  return [];
 }
 
 function expandTargetToSourceCandidates(relTarget: string, dsPath: string): string[] {
@@ -187,8 +191,99 @@ function expandTargetToSourceCandidates(relTarget: string, dsPath: string): stri
   return [...candidates];
 }
 
-function loadDesignSystemManifest(
+/**
+ * Probes an explicit manifest field (e.g. `main: "./src/public"` or `types: "./dist/index.d.ts"`)
+ * identically across working-tree and staged snapshots using `fileExists`.
+ */
+function resolveManifestFieldFile(
+  dsPath: string,
+  dsDir: string,
   cwd: string,
+  rawField: unknown,
+  fileExists: (relPath: string) => boolean,
+): string | null {
+  if (typeof rawField !== 'string' || !rawField.trim()) return null;
+  const absTarget = path.resolve(dsDir, rawField);
+  const relTarget = toPosixPath(path.relative(cwd, absTarget));
+  if (relTarget !== dsPath && !relTarget.startsWith(`${dsPath}/`)) return null;
+
+  const probeCandidates = [
+    relTarget,
+    `${relTarget}.ts`,
+    `${relTarget}.tsx`,
+    `${relTarget}.mts`,
+    `${relTarget}.cts`,
+    `${relTarget}.d.ts`,
+    `${relTarget}.d.mts`,
+    `${relTarget}.d.cts`,
+    `${relTarget}.js`,
+    `${relTarget}.jsx`,
+    `${relTarget}.mjs`,
+    `${relTarget}.cjs`,
+    `${relTarget}/index.ts`,
+    `${relTarget}/index.tsx`,
+    `${relTarget}/index.d.ts`,
+    `${relTarget}/index.js`,
+    `${relTarget}/index.jsx`,
+  ];
+
+  for (const cand of probeCandidates) {
+    if (fileExists(cand)) return cand;
+  }
+  return null;
+}
+
+/**
+ * Unified root-entry fallback shared between working-tree and `--staged` runs:
+ * resolves the first existing target from `types` -> `typings` -> `module` -> `main`,
+ * falling back to conventional `src/index.*` / `index.*` files.
+ */
+function resolveRootEntryFallback(
+  dsPath: string,
+  dsDir: string,
+  cwd: string,
+  manifest: ParsedPackageManifest | null,
+  fileExists: (relPath: string) => boolean,
+): string[] {
+  if (manifest) {
+    for (const field of [manifest.types, manifest.typings, manifest.module, manifest.main]) {
+      const resolved = resolveManifestFieldFile(dsPath, dsDir, cwd, field, fileExists);
+      if (resolved) {
+        return expandTargetToSourceCandidates(resolved, dsPath);
+      }
+    }
+  }
+
+  const conventionalOrder = [
+    `${dsPath}/src/index.ts`,
+    `${dsPath}/src/index.tsx`,
+    `${dsPath}/index.ts`,
+    `${dsPath}/index.tsx`,
+    `${dsPath}/index.d.ts`,
+    `${dsPath}/src/index.mts`,
+    `${dsPath}/src/index.cts`,
+    `${dsPath}/src/index.js`,
+    `${dsPath}/src/index.jsx`,
+    `${dsPath}/src/index.mjs`,
+    `${dsPath}/src/index.cjs`,
+    `${dsPath}/index.mts`,
+    `${dsPath}/index.cts`,
+    `${dsPath}/index.js`,
+    `${dsPath}/index.jsx`,
+    `${dsPath}/index.mjs`,
+    `${dsPath}/index.cjs`,
+  ];
+  for (const cand of conventionalOrder) {
+    if (fileExists(cand)) {
+      return expandTargetToSourceCandidates(cand, dsPath);
+    }
+  }
+
+  // Virtual lintText fallback when no files exist yet
+  return SOURCE_EXTENSIONS.flatMap((ext) => [`${dsPath}/src/index${ext}`, `${dsPath}/index${ext}`]);
+}
+
+function loadDesignSystemManifest(
   dsPath: string,
   dsDir: string,
   stagedManifests: ReadonlyMap<string, string> | undefined,
@@ -230,6 +325,7 @@ function resolveEntryPointModule(
   policy: NormalizedPolicy,
   entryPoint: string,
   stagedManifests: ReadonlyMap<string, string> | undefined,
+  stagedFiles: ReadonlySet<string> | undefined,
   manifestCache: ManifestCache,
 ): ResolvedEntryModule {
   const dsPkg = policy.designSystem.package;
@@ -244,7 +340,7 @@ function resolveEntryPointModule(
 
   const dsPath = toPosixPath(policy.designSystem.path).replace(/\/+$/, '');
   const dsDir = path.resolve(cwd, dsPath);
-  const manifest = loadDesignSystemManifest(cwd, dsPath, dsDir, stagedManifests, manifestCache);
+  const manifest = loadDesignSystemManifest(dsPath, dsDir, stagedManifests, manifestCache);
 
   const exactFiles = new Set<string>();
   const directories = new Set<string>();
@@ -269,30 +365,21 @@ function resolveEntryPointModule(
     return { exactFiles: [...exactFiles], directories: [...directories] };
   }
 
-  // Fallback when package.json does not explicitly map this subpath
-  if (subpath === '.') {
-    if (stagedManifests !== undefined) {
-      // In staged mode, resolve root entry fields purely from the indexed manifest.
-      for (const field of [manifest?.types, manifest?.typings, manifest?.module, manifest?.main]) {
-        if (typeof field === 'string' && field.trim()) {
-          const absTarget = path.resolve(dsDir, field);
-          const relTarget = toPosixPath(path.relative(cwd, absTarget));
-          if (relTarget === dsPath || relTarget.startsWith(`${dsPath}/`)) {
-            for (const cand of expandTargetToSourceCandidates(relTarget, dsPath)) {
-              exactFiles.add(cand);
-            }
-          }
-        }
-      }
-    } else {
-      const entryFile = fs.existsSync(dsDir) ? findDesignSystemEntryFile(dsDir) : null;
-      if (entryFile) {
-        exactFiles.add(toPosixPath(path.relative(cwd, entryFile)));
-      }
+  // Fallback only when package.json has no authoritative `exports` map (absent or top-level `null`)
+  const fileExists = (relPath: string): boolean => {
+    if (stagedFiles !== undefined) return stagedFiles.has(relPath);
+    if (stagedManifests !== undefined) return false;
+    const abs = path.resolve(cwd, relPath);
+    try {
+      return fs.existsSync(abs) && fs.statSync(abs).isFile();
+    } catch {
+      return false;
     }
-    for (const ext of SOURCE_EXTENSIONS) {
-      exactFiles.add(`${dsPath}/src/index${ext}`);
-      exactFiles.add(`${dsPath}/index${ext}`);
+  };
+
+  if (subpath === '.') {
+    for (const cand of resolveRootEntryFallback(dsPath, dsDir, cwd, manifest, fileExists)) {
+      exactFiles.add(cand);
     }
   } else {
     const cleanSub = subpath.slice(2);
@@ -367,7 +454,7 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
   create(context) {
     const settings = getRuleSettings(context);
     if (!settings) return {};
-    const { policy, cwd, stagedManifests } = settings;
+    const { policy, cwd, stagedManifests, stagedFiles } = settings;
     if (policy.restrictedEntryPoints.length === 0) return {};
 
     const relPath = getRelativeFilePath(context, cwd);
@@ -377,7 +464,14 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
     function getResolvedEntry(entryPoint: string): ResolvedEntryModule {
       let hit = resolvedEntryCache.get(entryPoint);
       if (!hit) {
-        hit = resolveEntryPointModule(cwd, policy, entryPoint, stagedManifests, manifestCache);
+        hit = resolveEntryPointModule(
+          cwd,
+          policy,
+          entryPoint,
+          stagedManifests,
+          stagedFiles,
+          manifestCache,
+        );
         resolvedEntryCache.set(entryPoint, hit);
       }
       return hit;
@@ -552,6 +646,23 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
           checkDynamicOrStaticExpression(node, node.moduleReference.expression, {
             isDynamicImport: false,
             isTypeOnly: isDeclarationLevelTypeImport(node),
+          });
+        }
+      },
+
+      TSImportType(node: AnyNode) {
+        const spec =
+          typeof node.source?.value === 'string'
+            ? (node.source.value as string)
+            : typeof node.argument?.literal?.value === 'string'
+              ? (node.argument.literal.value as string)
+              : typeof node.argument?.value === 'string'
+                ? (node.argument.value as string)
+                : null;
+        if (spec !== null) {
+          checkImport(node, spec, {
+            isDynamicImport: false,
+            isTypeOnly: true,
           });
         }
       },

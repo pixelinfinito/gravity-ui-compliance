@@ -219,6 +219,7 @@ function collectCandidateFiles(
   files: Array<{ rel: string; abs: string; stagedContent?: string }>;
   deniedSpecifierOnlyFiles: Array<{ rel: string; abs: string; stagedContent?: string }>;
   stagedManifests?: Map<string, string>;
+  stagedFiles?: Set<string>;
 } {
   const isIncluded = picomatch(policy.sources.include, { dot: true });
   const excludePatterns = [...policy.sources.exclude];
@@ -256,21 +257,25 @@ function collectCandidateFiles(
       }
     }
 
-    // Enumerate ALL indexed package.json manifests strictly from the Git index (never working tree)
+    // Enumerate ALL indexed files & package.json manifests strictly from the Git index (never working tree)
     const stagedManifests = new Map<string, string>();
+    const stagedFiles = new Set<string>();
     const allIndexedPaths = runGitNullListStrict(resolvedGitRoot, ['ls-files', '-z']);
     for (const gitRel of allIndexedPaths) {
-      if (path.posix.basename(gitRel) !== 'package.json') continue;
       const abs = path.resolve(resolvedGitRoot, gitRel);
       const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
       if (rel.startsWith('../') || rel === '..') continue;
-      stagedManifests.set(rel, readStagedBlobStrict(resolvedGitRoot, gitRel));
+      stagedFiles.add(rel);
+      if (path.posix.basename(gitRel) === 'package.json') {
+        stagedManifests.set(rel, readStagedBlobStrict(resolvedGitRoot, gitRel));
+      }
     }
 
     return {
       files: files.sort((a, b) => a.rel.localeCompare(b.rel)),
       deniedSpecifierOnlyFiles: deniedSpecifierOnlyFiles.sort((a, b) => a.rel.localeCompare(b.rel)),
       stagedManifests,
+      stagedFiles,
     };
   }
 
@@ -371,7 +376,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
   const { policy, gitRoot } = loadPolicyForMode(absCwd, resolvedPolicyPath, mode);
   const { registry } = loadRegistry(absCwd, policy);
 
-  const { files, deniedSpecifierOnlyFiles, stagedManifests } = collectCandidateFiles(
+  const { files, deniedSpecifierOnlyFiles, stagedManifests, stagedFiles } = collectCandidateFiles(
     absCwd,
     policy,
     mode,
@@ -416,6 +421,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
         typeChecked,
         extendGravityConfig,
         stagedManifests,
+        stagedFiles,
       });
       const eslint = new ESLint({
         cwd: absCwd,
