@@ -8,6 +8,16 @@ export interface ComplianceRuleSettings {
   policy: NormalizedPolicy;
   registry: ComplianceRegistry;
   cwd: string;
+  /**
+   * When present (e.g. during `check --staged`), maps repo-relative POSIX paths of Git-indexed
+   * `package.json` files to their staged contents so rules never read working-tree manifests.
+   */
+  stagedManifests?: ReadonlyMap<string, string>;
+  /**
+   * When present (e.g. during `check --staged`), the complete set of repo-relative POSIX file
+   * paths in the Git index so rules resolve file existence strictly against the staged snapshot.
+   */
+  stagedFiles?: ReadonlySet<string>;
 }
 
 export interface ViolationReplacement {
@@ -59,7 +69,9 @@ export function isInsideDesignSystem(relPath: string, policy: NormalizedPolicy):
 
 export function isAccessibilityExceptionFile(relPath: string, policy: NormalizedPolicy): boolean {
   if (!policy.accessibilityException) return false;
-  return toPosixPath(relPath) === toPosixPath(policy.accessibilityException.path);
+  const normRel = toPosixPath(relPath);
+  const normEx = toPosixPath(policy.accessibilityException.path).replace(/\/+$/, '');
+  return normRel === normEx || normRel.startsWith(`${normEx}/`);
 }
 
 export function matchesAppPatterns(relPath: string, patterns: string[]): boolean {

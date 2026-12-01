@@ -46,6 +46,7 @@ const COLOR_FN_KINDS = new Set<ColorLiteralKind>([
   'lch',
   'oklab',
   'oklch',
+  'color',
 ]);
 
 /**

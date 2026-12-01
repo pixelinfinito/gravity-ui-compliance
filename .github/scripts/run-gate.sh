@@ -16,6 +16,11 @@ case "$TYPECHECK" in
   false) typecheck_flag=--no-typecheck ;;
   *) echo '::error::typecheck must be true or false.'; exit 1 ;;
 esac
+case "${BOUNDARY_ONLY:-false}" in
+  true) boundary_args=(--boundary-only) ;;
+  false) boundary_args=() ;;
+  *) echo '::error::boundary-only must be true or false.'; exit 1 ;;
+esac
 case "$AUDIT_BUILD" in
   true | false) ;;
   *) echo '::error::audit-build must be true or false.'; exit 1 ;;
@@ -24,7 +29,7 @@ esac
 report_dir=$(mktemp -d)
 trap 'rm -rf -- "$report_dir"' EXIT
 check_status=0
-npx --no-install gravity-ui-lint check --policy="$POLICY" --format json "$typecheck_flag" \
+npx --no-install gravity-ui-lint check --policy="$POLICY" --format json "$typecheck_flag" "${boundary_args[@]}" \
   > "$report_dir/check.json" 2> "$report_dir/check.stderr" || check_status=$?
 
 reports=(check "$check_status")

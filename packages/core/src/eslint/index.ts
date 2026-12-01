@@ -3,6 +3,7 @@ import path from 'node:path';
 import gravityBaseConfig from '@gravity-ui/eslint-config';
 import gravityA11yConfig from '@gravity-ui/eslint-config/a11y';
 import gravityReactConfig from '@gravity-ui/eslint-config/react';
+import typescriptParser from '@typescript-eslint/parser';
 import type { ESLint, Linter } from 'eslint';
 import { PACKAGE_NAME, PACKAGE_VERSION } from '../package-info.js';
 import {
@@ -12,6 +13,7 @@ import {
 } from '../policy/index.js';
 import { ComplianceRegistry, loadRegistry } from '../registry/index.js';
 import type { ComplianceRuleSettings } from './context.js';
+import { noDeniedImportSpecifiersRule } from './rules/no-denied-import-specifiers.js';
 import { noDirectGravityImportRule } from './rules/no-direct-gravity-import.js';
 import { noForbiddenIntrinsicElementsRule } from './rules/no-forbidden-intrinsic-elements.js';
 import { noForbiddenIntrinsicPropsRule } from './rules/no-forbidden-intrinsic-props.js';
@@ -19,6 +21,7 @@ import { noHardcodedColorsEslintRule } from './rules/no-hardcoded-colors.js';
 import { noRawSuppressionsRule } from './rules/no-raw-suppressions.js';
 import { noRestyleRule } from './rules/no-restyle.js';
 import { noUnknownTokensEslintRule } from './rules/no-unknown-tokens.js';
+import { noUnsafeOverridesEslintRule } from './rules/no-unsafe-overrides.js';
 import { restrictedEntryPointsRule } from './rules/restricted-entry-points.js';
 import { validComponentPropsRule } from './rules/valid-component-props.js';
 
@@ -30,6 +33,7 @@ export const eslintPlugin: ESLint.Plugin = {
     version: PACKAGE_VERSION,
   },
   rules: {
+    'no-denied-import-specifiers': noDeniedImportSpecifiersRule,
     'no-direct-gravity-import': noDirectGravityImportRule,
     'restricted-entry-points': restrictedEntryPointsRule,
     'no-forbidden-intrinsic-elements': noForbiddenIntrinsicElementsRule,
@@ -38,9 +42,27 @@ export const eslintPlugin: ESLint.Plugin = {
     'valid-component-props': validComponentPropsRule,
     'no-hardcoded-colors': noHardcodedColorsEslintRule,
     'no-unknown-tokens': noUnknownTokensEslintRule,
+    'no-unsafe-overrides': noUnsafeOverridesEslintRule,
     'no-raw-suppressions': noRawSuppressionsRule,
   },
 };
+
+const BOUNDARY_LANGUAGE_OPTIONS: Linter.LanguageOptions = {
+  parser: typescriptParser as unknown as Linter.Parser,
+  parserOptions: {
+    ecmaVersion: 'latest',
+    sourceType: 'module',
+    ecmaFeatures: {
+      jsx: true,
+    },
+  },
+};
+
+const DENIED_SPECIFIERS_IGNORES = ['**/node_modules/**', '**/.git/**'];
+
+function isGlobalIgnoreOnlyConfig(config: Linter.Config): boolean {
+  return Object.keys(config).every((key) => key === 'ignores' || key === 'name');
+}
 
 export interface CreateEslintConfigOptions {
   policyPath?: string;
@@ -50,6 +72,8 @@ export interface CreateEslintConfigOptions {
   typeChecked?: boolean;
   tsconfigPath?: string;
   extendGravityConfig?: boolean;
+  stagedManifests?: ReadonlyMap<string, string>;
+  stagedFiles?: ReadonlySet<string>;
 }
 
 const STYLESHEET_EXT_RE = /\.(css|scss|less|sass)$/i;
@@ -148,6 +172,8 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
     policy,
     registry,
     cwd,
+    ...(options.stagedManifests !== undefined ? { stagedManifests: options.stagedManifests } : {}),
+    ...(options.stagedFiles !== undefined ? { stagedFiles: options.stagedFiles } : {}),
   };
 
   const files = toJsTsGlobs(policy.sources.include);
@@ -156,14 +182,30 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
     ignores.push(`${policy.truecanvas.routeDir}/**`);
   }
 
+  const hasDeniedSpecifiers = policy.deniedImportSpecifiers.length > 0;
   const extendGravity = options.extendGravityConfig !== false;
-  const baseConfigs: Linter.Config[] = extendGravity
+  const rawBaseConfigs: Linter.Config[] = extendGravity
     ? [...gravityBaseConfig, ...gravityReactConfig, ...gravityA11yConfig]
     : [];
 
+  // When deniedImportSpecifiers is configured, its file scope is sources.include minus
+  // node_modules (independent of sources.exclude), so sources.exclude is applied as a
+  // per-config ignore on baseConfigs + complianceConfig rather than a global ignore.
+  const baseConfigs: Linter.Config[] =
+    hasDeniedSpecifiers && ignores.length > 0
+      ? rawBaseConfigs.map((cfg) =>
+          isGlobalIgnoreOnlyConfig(cfg)
+            ? cfg
+            : {
+                ...cfg,
+                ignores: [...(cfg.ignores ?? []), ...ignores],
+              },
+        )
+      : rawBaseConfigs;
+
   const ignoresConfig: Linter.Config = {
     name: 'gravity-compliance/ignores',
-    ignores,
+    ignores: hasDeniedSpecifiers ? [...DENIED_SPECIFIERS_IGNORES] : ignores,
   };
 
   // Do NOT broaden ESLint scope to the entire repo if policy.sources.include has zero JS/TS globs
@@ -214,16 +256,20 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
           }
         : {}),
     },
-    ...(extendGravity && options.typeChecked
-      ? {
-          languageOptions: {
-            parserOptions: {
-              project: options.tsconfigPath ?? './tsconfig.json',
-              tsconfigRootDir: cwd,
+    ...(extendGravity
+      ? options.typeChecked
+        ? {
+            languageOptions: {
+              parserOptions: {
+                project: options.tsconfigPath ?? './tsconfig.json',
+                tsconfigRootDir: cwd,
+              },
             },
-          },
-        }
-      : {}),
+          }
+        : {}
+      : {
+          languageOptions: BOUNDARY_LANGUAGE_OPTIONS,
+        }),
     rules: {
       ...tsSafetyRules,
       'gravity-compliance/no-direct-gravity-import': 'error',
@@ -235,11 +281,49 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
       'gravity-compliance/no-hardcoded-colors':
         policy.forbiddenColorLiterals.length > 0 ? 'error' : 'off',
       'gravity-compliance/no-unknown-tokens': 'error',
+      'gravity-compliance/no-unsafe-overrides': 'error',
       'gravity-compliance/no-raw-suppressions': 'error',
     },
   };
 
-  return [ignoresConfig, ...baseConfigs, complianceConfig];
+  if (!hasDeniedSpecifiers) {
+    return [ignoresConfig, ...baseConfigs, complianceConfig];
+  }
+
+  // Fallback parser for files excluded by sources.exclude (e.g. tests) that still match
+  // sources.include; placed before baseConfigs so non-excluded files keep Gravity's parsers.
+  const deniedSpecifiersParserConfig: Linter.Config = {
+    name: 'gravity-compliance/denied-import-specifiers-parser',
+    files,
+    ignores: [...DENIED_SPECIFIERS_IGNORES],
+    languageOptions: BOUNDARY_LANGUAGE_OPTIONS,
+  };
+
+  const deniedSpecifiersConfig: Linter.Config = {
+    name: 'gravity-compliance/denied-import-specifiers',
+    files,
+    ignores: [...DENIED_SPECIFIERS_IGNORES],
+    linterOptions: {
+      noInlineConfig: true,
+    },
+    plugins: {
+      'gravity-compliance': eslintPlugin,
+    },
+    settings: {
+      'gravity-compliance': settings,
+    },
+    rules: {
+      'gravity-compliance/no-denied-import-specifiers': 'error',
+    },
+  };
+
+  return [
+    ignoresConfig,
+    deniedSpecifiersParserConfig,
+    ...baseConfigs,
+    complianceConfig,
+    deniedSpecifiersConfig,
+  ];
 }
 
 export default createEslintConfig;

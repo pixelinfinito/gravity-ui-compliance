@@ -6,14 +6,41 @@ export interface ReactFactoryTracker {
   isReactCreateElementCall(node: AnyNode, context: Rule.RuleContext): boolean;
 }
 
+export function unwrapTsExpression(node: AnyNode | null | undefined): AnyNode | null | undefined {
+  let cur = node;
+  while (
+    cur &&
+    (cur.type === 'ParenthesizedExpression' ||
+      cur.type === 'TSAsExpression' ||
+      cur.type === 'TSSatisfiesExpression' ||
+      cur.type === 'TSNonNullExpression' ||
+      cur.type === 'TSTypeAssertion')
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
+/**
+ * Extracts the string module specifier from a TypeScript `TSImportType` node
+ * (`import('pkg').Type`) across `@typescript-eslint/parser` AST versions.
+ */
+export function extractTsImportTypeSpecifier(node: AnyNode | null | undefined): string | null {
+  if (!node || node.type !== 'TSImportType') return null;
+  if (typeof node.source?.value === 'string') return node.source.value as string;
+  if (typeof node.argument?.literal?.value === 'string') {
+    return node.argument.literal.value as string;
+  }
+  if (typeof node.argument?.value === 'string') return node.argument.value as string;
+  return null;
+}
+
 function getStaticString(
-  node: AnyNode | null | undefined,
+  rawNode: AnyNode | null | undefined,
   context?: Rule.RuleContext,
 ): string | null {
+  const node = unwrapTsExpression(rawNode);
   if (!node) return null;
-  if (node.type === 'ParenthesizedExpression') {
-    return getStaticString(node.expression, context);
-  }
   if (node.type === 'Literal' && typeof node.value === 'string') {
     return node.value;
   }
@@ -54,13 +81,11 @@ export function extractStaticStringExpression(
  * Returns `{ text, complete }`, where `complete === true` means the entire expression folded statically.
  */
 export function extractKnownLeadingStringPrefix(
-  node: AnyNode | null | undefined,
+  rawNode: AnyNode | null | undefined,
   context?: Rule.RuleContext,
 ): { text: string; complete: boolean } {
+  const node = unwrapTsExpression(rawNode);
   if (!node) return { text: '', complete: false };
-  if (node.type === 'ParenthesizedExpression') {
-    return extractKnownLeadingStringPrefix(node.expression, context);
-  }
   if (node.type === 'Literal' && typeof node.value === 'string') {
     return { text: node.value, complete: true };
   }
@@ -109,13 +134,11 @@ export function collectStaticStringFragments(
  * node folded entirely to `parts[0]` (or `''` when `parts` is empty).
  */
 function collectFragmentsOnce(
-  node: AnyNode | null | undefined,
+  rawNode: AnyNode | null | undefined,
   context?: Rule.RuleContext,
 ): { parts: string[]; complete: boolean } {
+  const node = unwrapTsExpression(rawNode);
   if (!node) return { parts: [], complete: false };
-  if (node.type === 'ParenthesizedExpression') {
-    return collectFragmentsOnce(node.expression, context);
-  }
   if (node.type === 'Literal' && typeof node.value === 'string') {
     return { parts: [node.value], complete: true };
   }

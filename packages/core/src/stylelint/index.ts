@@ -68,22 +68,29 @@ export function createStylelintConfig(options: CreateStylelintConfigOptions = {}
     ignoreFiles.push(`${policy.truecanvas.routeDir}/**`);
   }
 
+  const extendGravity = options.extendGravityConfig !== false;
+
   const basePlugins =
-    options.extendGravityConfig === false
+    !extendGravity
       ? []
       : Array.isArray(gravityStylelintConfig.plugins)
         ? [...gravityStylelintConfig.plugins]
         : [];
 
-  const baseRules =
-    options.extendGravityConfig === false ? {} : { ...(gravityStylelintConfig.rules ?? {}) };
+  const baseRules = !extendGravity ? {} : { ...(gravityStylelintConfig.rules ?? {}) };
 
-  // Defer color-named enforcement to our policy-driven no-hardcoded-colors rule
-  // so only policy-configured forbiddenColorLiterals are flagged (with semantic suggestions).
-  baseRules['color-named'] = null;
+  if (extendGravity) {
+    // Defer color-named enforcement to our policy-driven no-hardcoded-colors rule
+    // so only policy-configured forbiddenColorLiterals are flagged (with semantic suggestions).
+    baseRules['color-named'] = null;
+  }
 
   return {
-    ...(options.extendGravityConfig === false ? {} : gravityStylelintConfig),
+    ...(extendGravity
+      ? gravityStylelintConfig
+      : gravityStylelintConfig.customSyntax
+        ? { customSyntax: gravityStylelintConfig.customSyntax }
+        : {}),
     ignoreFiles,
     plugins: [...basePlugins, ...stylelintPlugins],
     rules: {

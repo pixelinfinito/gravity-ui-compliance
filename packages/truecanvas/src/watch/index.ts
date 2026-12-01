@@ -75,6 +75,8 @@ export interface StartWatcherOptions {
   truecanvasBin?: string;
   skipVersionCheck?: boolean;
   initialScan?: boolean;
+  boundaryOnly?: boolean;
+  extendGravityConfig?: boolean;
   onResult?: (result: WatchFileResult) => void;
 }
 
@@ -224,21 +226,25 @@ export function createFastAstLinter(options: {
   cwd: string;
   policy: NormalizedPolicy;
   registry?: ComplianceRegistry;
+  boundaryOnly?: boolean;
+  extendGravityConfig?: boolean;
 }): FastAstLinter {
   const absCwd = path.resolve(options.cwd);
   const { watchPolicy, includeGlobs, excludeGlobs } = withCanvasIncludes(options.policy);
   const registry = options.registry ?? loadRegistry(absCwd, watchPolicy).registry;
+  const extendGravityConfig = options.boundaryOnly ? false : (options.extendGravityConfig ?? true);
 
   const isIncluded = picomatch(includeGlobs, { dot: true });
   const isExcluded =
     excludeGlobs.length > 0 ? picomatch(excludeGlobs, { dot: true }) : () => false;
+  const hasDeniedSpecifiers = (watchPolicy.deniedImportSpecifiers?.length ?? 0) > 0;
 
   const eslintConfig = createEslintConfig({
     policy: watchPolicy,
     registry,
     cwd: absCwd,
     typeChecked: false,
-    extendGravityConfig: true,
+    extendGravityConfig,
   });
 
   const eslint = new ESLint({
@@ -251,14 +257,19 @@ export function createFastAstLinter(options: {
     policy: watchPolicy,
     registry,
     cwd: absCwd,
+    extendGravityConfig,
   });
 
   const isWatchedPath = (filePath: string): boolean => {
     const abs = path.resolve(absCwd, filePath);
     const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
     if (!rel || rel.startsWith('../') || rel === '..') return false;
+    const segments = rel.split('/');
+    if (segments.includes('node_modules') || segments.includes('.git')) return false;
     if (!JS_TS_EXT_RE.test(rel) && !STYLE_EXT_RE.test(rel)) return false;
-    return isIncluded(rel) && !isExcluded(rel);
+    if (!isIncluded(rel)) return false;
+    if (!isExcluded(rel)) return true;
+    return hasDeniedSpecifiers && JS_TS_EXT_RE.test(rel);
   };
 
   const checkFile = async (filePath: string, codeOverride?: string): Promise<WatchFileResult> => {
@@ -523,7 +534,12 @@ export async function startComplianceWatcher(
   const resolvedPolicy = resolvePolicyPath(absCwd, options.policyPath);
   const { policy } = loadPolicyFile(resolvedPolicy);
   const { canvasGlobs, includeGlobs } = withCanvasIncludes(policy);
-  const linter = createFastAstLinter({ cwd: absCwd, policy });
+  const linter = createFastAstLinter({
+    cwd: absCwd,
+    policy,
+    boundaryOnly: options.boundaryOnly,
+    extendGravityConfig: options.extendGravityConfig,
+  });
 
   if (options.diagnosticsFile) {
     const absDiag = path.resolve(absCwd, options.diagnosticsFile);

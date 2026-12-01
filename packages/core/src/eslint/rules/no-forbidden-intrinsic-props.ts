@@ -57,7 +57,7 @@ export const noForbiddenIntrinsicPropsRule: Rule.RuleModule = {
     if (policy.forbiddenIntrinsicProps.length === 0) return {};
 
     const relPath = getRelativeFilePath(context, cwd);
-    if (isInsideDesignSystem(relPath, policy)) {
+    if (isInsideDesignSystem(relPath, policy) && !policy.designSystem.enforceIntrinsicProps) {
       return {};
     }
 

@@ -13,6 +13,7 @@ export const COLOR_LITERAL_KINDS = [
   'lch',
   'oklab',
   'oklch',
+  'color',
 ] as const;
 
 export type ColorLiteralKind = (typeof COLOR_LITERAL_KINDS)[number];
@@ -42,15 +43,24 @@ export interface NormalizedForbiddenIntrinsicElement {
   reason?: string;
 }
 
+export type RestrictedEntryPointLoading = 'route';
+
 export interface RestrictedEntryPointPolicy {
   entryPoint: string;
   allowedApps: string[];
   deniedApps: string[];
+  loading?: RestrictedEntryPointLoading;
+  package?: string;
   reason?: string;
 }
 
 export interface DeniedLibraryPolicy {
   package: string;
+  reason?: string;
+}
+
+export interface DeniedImportSpecifierPolicy {
+  specifier: string;
   reason?: string;
 }
 
@@ -73,6 +83,7 @@ export interface RawCompliancePolicy {
     package: string;
     path: string;
     entryPoints?: string[];
+    enforceIntrinsicProps?: boolean;
   };
   gravityAllowlist: Record<string, string>;
   sources: {
@@ -92,9 +103,12 @@ export interface RawCompliancePolicy {
     entryPoint: string;
     allowedApps?: string[];
     deniedApps?: string[];
+    loading?: RestrictedEntryPointLoading;
+    package?: string;
     reason?: string;
   }>;
   deniedLibraries?: Array<string | { package: string; reason?: string }>;
+  deniedImportSpecifiers?: Array<string | { specifier: string; reason?: string }>;
   accessibilityException?: {
     path: string;
     allowedIntrinsicElements?: string[];
@@ -114,6 +128,7 @@ export interface NormalizedPolicy {
     package: string;
     path: string;
     entryPoints: string[];
+    enforceIntrinsicProps: boolean;
   };
   gravityAllowlist: Record<string, string>;
   sources: {
@@ -131,6 +146,7 @@ export interface NormalizedPolicy {
   forbiddenColorLiterals: ColorLiteralKind[];
   restrictedEntryPoints: RestrictedEntryPointPolicy[];
   deniedLibraries: DeniedLibraryPolicy[];
+  deniedImportSpecifiers: DeniedImportSpecifierPolicy[];
   accessibilityException: AccessibilityExceptionPolicy | null;
   truecanvas: TruecanvasPolicy | null;
 }
