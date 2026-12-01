@@ -63,6 +63,7 @@ describe('policy-file validator', () => {
       package: '@example/ui',
       path: 'packages/ui',
       entryPoints: [],
+      enforceIntrinsicProps: false,
     });
     expect(policy.forbiddenClassPrefixes).toEqual(['g-']);
     expect(policy.allowedThemeRoots).toEqual(['g-root_theme_dark', 'g-root_theme_light']);

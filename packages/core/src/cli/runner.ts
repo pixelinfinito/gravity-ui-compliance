@@ -34,6 +34,8 @@ export interface RunCheckOptions {
   policyPath?: string;
   mode?: CheckMode;
   typecheck?: boolean;
+  boundaryOnly?: boolean;
+  extendGravityConfig?: boolean;
 }
 
 export interface RunCheckResult {
@@ -203,6 +205,11 @@ function loadPolicyForMode(
   };
 }
 
+function isInsideNodeModulesOrGit(relPath: string): boolean {
+  const segments = relPath.split('/');
+  return segments.includes('node_modules') || segments.includes('.git');
+}
+
 function collectCandidateFiles(
   absCwd: string,
   policy: NormalizedPolicy,
@@ -210,6 +217,7 @@ function collectCandidateFiles(
   gitRoot: string | null,
 ): {
   files: Array<{ rel: string; abs: string; stagedContent?: string }>;
+  deniedSpecifierOnlyFiles: Array<{ rel: string; abs: string; stagedContent?: string }>;
   stagedManifests?: Map<string, string>;
 } {
   const isIncluded = picomatch(policy.sources.include, { dot: true });
@@ -219,6 +227,7 @@ function collectCandidateFiles(
   }
   const isExcluded =
     excludePatterns.length > 0 ? picomatch(excludePatterns, { dot: true }) : () => false;
+  const hasDeniedSpecifiers = policy.deniedImportSpecifiers.length > 0;
 
   if (mode === 'staged') {
     const resolvedGitRoot = gitRoot ?? resolveGitRootStrict(absCwd);
@@ -231,14 +240,19 @@ function collectCandidateFiles(
     ]);
 
     const files: Array<{ rel: string; abs: string; stagedContent?: string }> = [];
+    const deniedSpecifierOnlyFiles: Array<{ rel: string; abs: string; stagedContent?: string }> = [];
     for (const gitRel of stagedGitPaths) {
       const abs = path.resolve(resolvedGitRoot, gitRel);
       const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
-      if (rel.startsWith('../') || rel === '..') continue;
+      if (rel.startsWith('../') || rel === '..' || isInsideNodeModulesOrGit(rel)) continue;
+      if (!isIncluded(rel)) continue;
       // Filter for relevant sources BEFORE reading blobs
-      if (isIncluded(rel) && !isExcluded(rel)) {
+      if (!isExcluded(rel)) {
         const content = readStagedBlobStrict(resolvedGitRoot, gitRel);
         files.push({ rel, abs, stagedContent: content });
+      } else if (hasDeniedSpecifiers && JS_TS_EXT_RE.test(rel)) {
+        const content = readStagedBlobStrict(resolvedGitRoot, gitRel);
+        deniedSpecifierOnlyFiles.push({ rel, abs, stagedContent: content });
       }
     }
 
@@ -255,6 +269,7 @@ function collectCandidateFiles(
 
     return {
       files: files.sort((a, b) => a.rel.localeCompare(b.rel)),
+      deniedSpecifierOnlyFiles: deniedSpecifierOnlyFiles.sort((a, b) => a.rel.localeCompare(b.rel)),
       stagedManifests,
     };
   }
@@ -284,30 +299,46 @@ function collectCandidateFiles(
     ]);
     const uniqueGitPaths = [...new Set([...unstaged, ...staged, ...untracked])].sort();
     const files: Array<{ rel: string; abs: string }> = [];
+    const deniedSpecifierOnlyFiles: Array<{ rel: string; abs: string }> = [];
     for (const gitRel of uniqueGitPaths) {
       const abs = path.resolve(resolvedGitRoot, gitRel);
       if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
       const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
-      if (rel.startsWith('../') || rel === '..') continue;
-      if (isIncluded(rel) && !isExcluded(rel)) {
+      if (rel.startsWith('../') || rel === '..' || isInsideNodeModulesOrGit(rel)) continue;
+      if (!isIncluded(rel)) continue;
+      if (!isExcluded(rel)) {
         files.push({ rel, abs });
+      } else if (hasDeniedSpecifiers && JS_TS_EXT_RE.test(rel)) {
+        deniedSpecifierOnlyFiles.push({ rel, abs });
       }
     }
-    return { files: files.sort((a, b) => a.rel.localeCompare(b.rel)) };
+    return {
+      files: files.sort((a, b) => a.rel.localeCompare(b.rel)),
+      deniedSpecifierOnlyFiles: deniedSpecifierOnlyFiles.sort((a, b) => a.rel.localeCompare(b.rel)),
+    };
   }
 
   // mode === 'all': follow policy.sources.include and policy.sources.exclude consistently with no file cap
+  const files: Array<{ rel: string; abs: string }> = [];
+  const deniedSpecifierOnlyFiles: Array<{ rel: string; abs: string }> = [];
   const allOnDisk = walkFilesSorted(absCwd, (fullPath) => {
     const rel = path.relative(absCwd, fullPath).replace(/\\/g, '/');
-    return isIncluded(rel) && !isExcluded(rel);
+    if (!isIncluded(rel)) return false;
+    if (!isExcluded(rel)) return true;
+    return hasDeniedSpecifiers && JS_TS_EXT_RE.test(rel);
   });
-  const files = allOnDisk
-    .map((abs) => ({
-      rel: path.relative(absCwd, abs).replace(/\\/g, '/'),
-      abs,
-    }))
-    .sort((a, b) => a.rel.localeCompare(b.rel));
-  return { files };
+  for (const abs of allOnDisk) {
+    const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
+    if (!isExcluded(rel)) {
+      files.push({ rel, abs });
+    } else {
+      deniedSpecifierOnlyFiles.push({ rel, abs });
+    }
+  }
+  return {
+    files: files.sort((a, b) => a.rel.localeCompare(b.rel)),
+    deniedSpecifierOnlyFiles: deniedSpecifierOnlyFiles.sort((a, b) => a.rel.localeCompare(b.rel)),
+  };
 }
 
 function sortAndDedupeViolations(violations: ComplianceViolation[]): ComplianceViolation[] {
@@ -340,27 +371,38 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
   const { policy, gitRoot } = loadPolicyForMode(absCwd, resolvedPolicyPath, mode);
   const { registry } = loadRegistry(absCwd, policy);
 
-  const { files, stagedManifests } = collectCandidateFiles(absCwd, policy, mode, gitRoot);
+  const { files, deniedSpecifierOnlyFiles, stagedManifests } = collectCandidateFiles(
+    absCwd,
+    policy,
+    mode,
+    gitRoot,
+  );
   const jsFiles = files.filter((f) => JS_TS_EXT_RE.test(f.rel));
   const styleFiles = files.filter((f) => STYLE_EXT_RE.test(f.rel));
 
   const violations: ComplianceViolation[] = [];
   const shouldTypecheck = options.typecheck ?? mode === 'all';
+  const extendGravityConfig = options.boundaryOnly ? false : (options.extendGravityConfig ?? true);
   // Build the TypeScript project at most once; shared by type-aware lint membership and tsc.
   let tsProject: TypeScriptProject | undefined;
   const getTsProject = (): TypeScriptProject => (tsProject ??= loadTypeScriptProject(absCwd));
 
   // 1. ESLint gate (enable type-aware rules for in-project TS files during full type-checked runs)
-  if (jsFiles.length > 0) {
+  if (jsFiles.length > 0 || deniedSpecifierOnlyFiles.length > 0) {
     const tsProjectFiles =
-      shouldTypecheck && mode !== 'staged' ? getProjectSourceFileSet(getTsProject()) : null;
+      extendGravityConfig && shouldTypecheck && mode !== 'staged'
+        ? getProjectSourceFileSet(getTsProject())
+        : null;
 
     const typeCheckedJsFiles = tsProjectFiles
       ? jsFiles.filter((f) => TS_EXT_RE.test(f.rel) && tsProjectFiles.has(path.resolve(f.abs)))
       : [];
-    const plainJsFiles = tsProjectFiles
-      ? jsFiles.filter((f) => !(TS_EXT_RE.test(f.rel) && tsProjectFiles.has(path.resolve(f.abs))))
-      : jsFiles;
+    const plainJsFiles = [
+      ...(tsProjectFiles
+        ? jsFiles.filter((f) => !(TS_EXT_RE.test(f.rel) && tsProjectFiles.has(path.resolve(f.abs))))
+        : jsFiles),
+      ...deniedSpecifierOnlyFiles,
+    ];
 
     const runEslintBatch = async (
       batch: typeof jsFiles,
@@ -372,6 +414,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
         registry,
         cwd: absCwd,
         typeChecked,
+        extendGravityConfig,
       });
       const eslint = new ESLint({
         cwd: absCwd,
@@ -411,6 +454,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
       policy,
       registry,
       cwd: absCwd,
+      extendGravityConfig,
     });
 
     for (const file of styleFiles) {
@@ -465,7 +509,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
     command: 'check',
     ok: errorCount === 0,
     policyPath: path.relative(absCwd, resolvedPolicyPath).replace(/\\/g, '/'),
-    checkedFileCount: files.length,
+    checkedFileCount: files.length + deniedSpecifierOnlyFiles.length,
     errorCount,
     warningCount,
     violations: finalViolations,

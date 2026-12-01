@@ -6,12 +6,14 @@ import {
   COLOR_LITERAL_KINDS,
   ColorLiteralKind,
   DEFAULT_POLICY_FILENAME,
+  DeniedImportSpecifierPolicy,
   DeniedLibraryPolicy,
   LoadedPolicy,
   NormalizedForbiddenIntrinsicElement,
   NormalizedPolicy,
   PolicyValidationError,
   PolicyValidationIssue,
+  RestrictedEntryPointLoading,
   RestrictedEntryPointPolicy,
   SUPPORTED_POLICY_SCHEMA_VERSION,
 } from './types.js';
@@ -20,6 +22,9 @@ export const EXACT_SEMVER_PATTERN =
   '^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\\+[0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*)?$';
 const EXACT_SEMVER_RE = new RegExp(EXACT_SEMVER_PATTERN);
 const GRAVITY_PKG_RE = /^@gravity-ui\/[a-z0-9._-]+$/;
+const BARE_PACKAGE_NAME_PATTERN =
+  '^(?:@[a-zA-Z0-9-~][a-zA-Z0-9-._~]*/)?[a-zA-Z0-9-~][a-zA-Z0-9-._~]*$';
+const BARE_PACKAGE_NAME_RE = new RegExp(BARE_PACKAGE_NAME_PATTERN);
 const CLASS_PREFIX_RE = /^\.?[a-zA-Z_-][a-zA-Z0-9_-]*$/;
 const THEME_ROOT_RE = /^\.[a-zA-Z_][a-zA-Z0-9_-]*$/;
 const PROP_PATTERN_RE = /^[a-zA-Z_$][a-zA-Z0-9_$-]*\*?$/;
@@ -38,16 +43,25 @@ const TOP_LEVEL_KEYS = new Set([
   'forbiddenColorLiterals',
   'restrictedEntryPoints',
   'deniedLibraries',
+  'deniedImportSpecifiers',
   'accessibilityException',
   'truecanvas',
 ]);
 
-const DESIGN_SYSTEM_KEYS = new Set(['package', 'path', 'entryPoints']);
+const DESIGN_SYSTEM_KEYS = new Set(['package', 'path', 'entryPoints', 'enforceIntrinsicProps']);
 const SOURCES_KEYS = new Set(['include', 'exclude']);
 const INTRINSIC_OBJ_KEYS = new Set(['selector', 'replacement', 'reason']);
 const NO_RESTYLE_KEYS = new Set(['enabled', 'forbiddenProps']);
-const RESTRICTED_ENTRY_KEYS = new Set(['entryPoint', 'allowedApps', 'deniedApps', 'reason']);
+const RESTRICTED_ENTRY_KEYS = new Set([
+  'entryPoint',
+  'allowedApps',
+  'deniedApps',
+  'loading',
+  'package',
+  'reason',
+]);
 const DENIED_LIB_OBJ_KEYS = new Set(['package', 'reason']);
+const DENIED_SPECIFIER_OBJ_KEYS = new Set(['specifier', 'reason']);
 const A11Y_EXCEPTION_KEYS = new Set([
   'path',
   'allowedIntrinsicElements',
@@ -55,6 +69,11 @@ const A11Y_EXCEPTION_KEYS = new Set([
   'reason',
 ]);
 const TRUECANVAS_KEYS = new Set(['enabled', 'canvasGlobs', 'routeDir']);
+
+export function isBarePackageName(name: string): boolean {
+  if (!name || name.trim() !== name) return false;
+  return BARE_PACKAGE_NAME_RE.test(name);
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -409,6 +428,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
   let dsPackage = '';
   let dsPath = '';
   let dsEntryPoints: string[] = [];
+  let dsEnforceIntrinsicProps = false;
   if (!isPlainObject(input.designSystem)) {
     issues.push({
       path: 'designSystem',
@@ -453,6 +473,18 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
       'designSystem.entryPoints',
       issues,
     );
+
+    if (input.designSystem.enforceIntrinsicProps !== undefined) {
+      if (typeof input.designSystem.enforceIntrinsicProps !== 'boolean') {
+        issues.push({
+          path: 'designSystem.enforceIntrinsicProps',
+          code: 'INVALID_TYPE',
+          message: 'Field "designSystem.enforceIntrinsicProps" must be a boolean.',
+        });
+      } else {
+        dsEnforceIntrinsicProps = input.designSystem.enforceIntrinsicProps;
+      }
+    }
   }
 
   // gravityAllowlist (strict SemVer exact version pins required)
@@ -733,11 +765,40 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
         }
         const allowedApps = validateStringArray(item.allowedApps, `${itemPath}.allowedApps`, issues);
         const deniedApps = validateStringArray(item.deniedApps, `${itemPath}.deniedApps`, issues);
-        if (allowedApps.length === 0 && deniedApps.length === 0) {
+        let loading: RestrictedEntryPointLoading | undefined;
+        if (item.loading !== undefined) {
+          if (item.loading !== 'route') {
+            issues.push({
+              path: `${itemPath}.loading`,
+              code: 'INVALID_LOADING_MODE',
+              message: `Field "${itemPath}.loading" must be "route", received "${String(item.loading)}".`,
+            });
+          } else {
+            loading = item.loading;
+          }
+        }
+        let restrictedPkg: string | undefined;
+        if (item.package !== undefined) {
+          if (typeof item.package !== 'string' || !isBarePackageName(item.package.trim())) {
+            issues.push({
+              path: `${itemPath}.package`,
+              code: 'INVALID_PACKAGE_NAME',
+              message: `Field "${itemPath}.package" must be a bare package name (not a subpath specifier).`,
+            });
+          } else {
+            restrictedPkg = item.package.trim();
+          }
+        }
+        if (
+          allowedApps.length === 0 &&
+          deniedApps.length === 0 &&
+          loading === undefined &&
+          restrictedPkg === undefined
+        ) {
           issues.push({
             path: itemPath,
             code: 'MISSING_APP_RULE',
-            message: `Field "${itemPath}" must specify at least one of "allowedApps" or "deniedApps".`,
+            message: `Field "${itemPath}" must specify at least one of "allowedApps", "deniedApps", "loading", or "package".`,
           });
         }
         let reason: string | undefined;
@@ -756,13 +817,15 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
           entryPoint: item.entryPoint.trim(),
           allowedApps,
           deniedApps,
+          ...(loading !== undefined ? { loading } : {}),
+          ...(restrictedPkg !== undefined ? { package: restrictedPkg } : {}),
           reason,
         });
       });
     }
   }
 
-  // deniedLibraries
+  // deniedLibraries (bare package names only)
   const deniedLibraries: DeniedLibraryPolicy[] = [];
   if (input.deniedLibraries !== undefined) {
     if (!Array.isArray(input.deniedLibraries)) {
@@ -775,7 +838,16 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
       input.deniedLibraries.forEach((item, idx) => {
         const itemPath = `deniedLibraries[${idx}]`;
         if (typeof item === 'string' && item.trim()) {
-          deniedLibraries.push({ package: item.trim() });
+          const pkg = item.trim();
+          if (!isBarePackageName(pkg)) {
+            issues.push({
+              path: itemPath,
+              code: 'INVALID_PACKAGE_NAME',
+              message: `Field "${itemPath}" ("${pkg}") must be a bare package name (not a subpath specifier). Use "deniedImportSpecifiers" to block a specific entry point or subpath.`,
+            });
+            return;
+          }
+          deniedLibraries.push({ package: pkg });
         } else if (isPlainObject(item)) {
           checkUnknownKeys(item, DENIED_LIB_OBJ_KEYS, itemPath, issues);
           if (typeof item.package !== 'string' || !item.package.trim()) {
@@ -783,6 +855,15 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
               path: `${itemPath}.package`,
               code: 'REQUIRED_FIELD',
               message: `Field "${itemPath}.package" must be a non-empty package name.`,
+            });
+            return;
+          }
+          const pkg = item.package.trim();
+          if (!isBarePackageName(pkg)) {
+            issues.push({
+              path: `${itemPath}.package`,
+              code: 'INVALID_PACKAGE_NAME',
+              message: `Field "${itemPath}.package" ("${pkg}") must be a bare package name (not a subpath specifier). Use "deniedImportSpecifiers" to block a specific entry point or subpath.`,
             });
             return;
           }
@@ -798,7 +879,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
               reason = item.reason;
             }
           }
-          deniedLibraries.push({ package: item.package.trim(), reason });
+          deniedLibraries.push({ package: pkg, reason });
         } else {
           issues.push({
             path: itemPath,
@@ -810,7 +891,73 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
     }
   }
 
-  // accessibilityException (single concrete file path)
+  // deniedImportSpecifiers (specifiers/subpaths blocked across sources.include minus node_modules)
+  const deniedImportSpecifiers: DeniedImportSpecifierPolicy[] = [];
+  if (input.deniedImportSpecifiers !== undefined) {
+    if (!Array.isArray(input.deniedImportSpecifiers)) {
+      issues.push({
+        path: 'deniedImportSpecifiers',
+        code: 'INVALID_TYPE',
+        message: 'Field "deniedImportSpecifiers" must be an array.',
+      });
+    } else {
+      input.deniedImportSpecifiers.forEach((item, idx) => {
+        const itemPath = `deniedImportSpecifiers[${idx}]`;
+        if (typeof item === 'string') {
+          const normalized = item.trim().replace(/\/+$/, '');
+          if (!normalized || /\s/.test(normalized)) {
+            issues.push({
+              path: itemPath,
+              code: 'INVALID_STRING',
+              message: `Field "${itemPath}" must be a non-empty import specifier without whitespace.`,
+            });
+            return;
+          }
+          deniedImportSpecifiers.push({ specifier: normalized });
+        } else if (isPlainObject(item)) {
+          checkUnknownKeys(item, DENIED_SPECIFIER_OBJ_KEYS, itemPath, issues);
+          if (typeof item.specifier !== 'string') {
+            issues.push({
+              path: `${itemPath}.specifier`,
+              code: 'REQUIRED_FIELD',
+              message: `Field "${itemPath}.specifier" must be a non-empty import specifier.`,
+            });
+            return;
+          }
+          const normalized = item.specifier.trim().replace(/\/+$/, '');
+          if (!normalized || /\s/.test(normalized)) {
+            issues.push({
+              path: `${itemPath}.specifier`,
+              code: 'INVALID_STRING',
+              message: `Field "${itemPath}.specifier" must be a non-empty import specifier without whitespace.`,
+            });
+            return;
+          }
+          let reason: string | undefined;
+          if (item.reason !== undefined) {
+            if (typeof item.reason !== 'string') {
+              issues.push({
+                path: `${itemPath}.reason`,
+                code: 'INVALID_TYPE',
+                message: `Field "${itemPath}.reason" must be a string.`,
+              });
+            } else {
+              reason = item.reason;
+            }
+          }
+          deniedImportSpecifiers.push({ specifier: normalized, reason });
+        } else {
+          issues.push({
+            path: itemPath,
+            code: 'INVALID_TYPE',
+            message: `Field "${itemPath}" must be a specifier string or object.`,
+          });
+        }
+      });
+    }
+  }
+
+  // accessibilityException (concrete relative file or directory path)
   let accessibilityException: NormalizedPolicy['accessibilityException'] = null;
   if (input.accessibilityException !== undefined && input.accessibilityException !== null) {
     if (!isPlainObject(input.accessibilityException)) {
@@ -832,14 +979,14 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
           path: 'accessibilityException.path',
           code: 'INVALID_PATH',
           message:
-            'Field "accessibilityException.path" must be a single relative file path inside the repository.',
+            'Field "accessibilityException.path" must be a relative file or directory path inside the repository.',
         });
       } else if (/[*?[\]{}]/.test(exPath)) {
         issues.push({
           path: 'accessibilityException.path',
           code: 'GLOB_NOT_ALLOWED',
           message:
-            'Field "accessibilityException.path" must be a single exact file path (glob wildcards are not permitted).',
+            'Field "accessibilityException.path" must be a concrete file or directory path (glob wildcards are not permitted).',
         });
       } else {
         const allowedIntrinsicElements = validateStringArray(
@@ -960,6 +1107,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
       package: dsPackage,
       path: dsPath,
       entryPoints: dsEntryPoints,
+      enforceIntrinsicProps: dsEnforceIntrinsicProps,
     },
     gravityAllowlist,
     sources: {
@@ -977,6 +1125,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
     forbiddenColorLiterals,
     restrictedEntryPoints,
     deniedLibraries,
+    deniedImportSpecifiers,
     accessibilityException,
     truecanvas,
   };
@@ -1071,6 +1220,7 @@ export const POLICY_JSON_SCHEMA = {
         package: { type: 'string', minLength: 1 },
         path: { type: 'string', minLength: 1 },
         entryPoints: { type: 'array', items: { type: 'string', minLength: 1 } },
+        enforceIntrinsicProps: { type: 'boolean' },
       },
     },
     gravityAllowlist: {
@@ -1142,11 +1292,15 @@ export const POLICY_JSON_SCHEMA = {
         anyOf: [
           { required: ['allowedApps'], properties: { allowedApps: { minItems: 1 } } },
           { required: ['deniedApps'], properties: { deniedApps: { minItems: 1 } } },
+          { required: ['loading'] },
+          { required: ['package'] },
         ],
         properties: {
           entryPoint: { type: 'string', minLength: 1 },
           allowedApps: { type: 'array', items: { type: 'string', minLength: 1 } },
           deniedApps: { type: 'array', items: { type: 'string', minLength: 1 } },
+          loading: { type: 'string', enum: ['route'] },
+          package: { type: 'string', pattern: BARE_PACKAGE_NAME_PATTERN },
           reason: { type: 'string' },
         },
       },
@@ -1155,13 +1309,30 @@ export const POLICY_JSON_SCHEMA = {
       type: 'array',
       items: {
         oneOf: [
-          { type: 'string', minLength: 1 },
+          { type: 'string', pattern: BARE_PACKAGE_NAME_PATTERN },
           {
             type: 'object',
             additionalProperties: false,
             required: ['package'],
             properties: {
-              package: { type: 'string', minLength: 1 },
+              package: { type: 'string', pattern: BARE_PACKAGE_NAME_PATTERN },
+              reason: { type: 'string' },
+            },
+          },
+        ],
+      },
+    },
+    deniedImportSpecifiers: {
+      type: 'array',
+      items: {
+        oneOf: [
+          { type: 'string', minLength: 1 },
+          {
+            type: 'object',
+            additionalProperties: false,
+            required: ['specifier'],
+            properties: {
+              specifier: { type: 'string', minLength: 1 },
               reason: { type: 'string' },
             },
           },

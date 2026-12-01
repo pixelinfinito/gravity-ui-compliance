@@ -70,9 +70,9 @@
   },
   "peerDependencies": {
     "@pixelinfinito/gravity-ui-compliance": "^0.1.0",
-    "eslint": "^9.0.0",
+    "eslint": "^9.0.0 || ^10.0.0",
     "react": ">=19.0.0",
-    "stylelint": "^16.18.0",
+    "stylelint": "^16.18.0 || >=17.0.0",
     "truecanvas": "0.7.2"
   },
   "peerDependenciesMeta": {

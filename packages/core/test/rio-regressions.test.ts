@@ -82,7 +82,7 @@ describe('Rio review regressions', () => {
       ),
     ).toThrowError(/may exclude non-routeDir canvas files/);
 
-    expect(POLICY_JSON_SCHEMA.properties.restrictedEntryPoints.items.anyOf).toHaveLength(2);
+    expect(POLICY_JSON_SCHEMA.properties.restrictedEntryPoints.items.anyOf).toHaveLength(4);
   });
 
   it('registry: multi-hop barrel re-exports, manifest public entry, dist hash, parent lockfile, installed state, and prop extraction precision', () => {

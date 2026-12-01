@@ -79,6 +79,7 @@ Options:
   --policy <path>  Path to JSON policy file (default: ${DEFAULT_POLICY_FILENAME})
   --staged         Check staged Git index snapshot (for pre-commit hooks)
   --changed        Check modified and untracked working-tree files (for agent hooks)
+  --boundary-only  Run compliance boundary rules only (do not extend Gravity ESLint/Stylelint configs)
   --format <fmt>   Output format: human | json (default: human)
   --cwd <dir>      Working directory override
   --no-typecheck   Skip tsc --noEmit type-checking
@@ -97,6 +98,7 @@ interface ParsedArgs {
   cwd: string;
   cwdExplicit?: string;
   typecheck?: boolean;
+  boundaryOnly: boolean;
   help: boolean;
   version: boolean;
   parseError?: string;
@@ -117,6 +119,7 @@ function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
   let cwd = defaultCwd;
   let cwdExplicit: string | undefined;
   let typecheck: boolean | undefined;
+  let boundaryOnly = false;
   let help = false;
   let version = false;
   let parseError: string | undefined;
@@ -135,6 +138,8 @@ function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
       mode = 'staged';
     } else if (arg === '--changed') {
       mode = 'changed';
+    } else if (arg === '--boundary-only') {
+      boundaryOnly = true;
     } else if (arg === '--no-typecheck') {
       typecheck = false;
     } else if (arg === '--typecheck') {
@@ -200,6 +205,7 @@ function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
     cwd,
     cwdExplicit,
     typecheck,
+    boundaryOnly,
     help,
     version,
     parseError,
@@ -228,6 +234,7 @@ function buildReproduceCommandHint(parsed: ParsedArgs): string {
   if (parsed.command === 'check') {
     if (parsed.mode === 'staged') parts.push('--staged');
     if (parsed.mode === 'changed') parts.push('--changed');
+    if (parsed.boundaryOnly) parts.push('--boundary-only');
     if (parsed.typecheck === true) parts.push('--typecheck');
     if (parsed.typecheck === false) parts.push('--no-typecheck');
   }
@@ -555,6 +562,7 @@ export async function runCli(
       policyPath: parsed.policyPath,
       mode: parsed.mode,
       typecheck: parsed.typecheck,
+      boundaryOnly: parsed.boundaryOnly,
     });
 
     if (parsed.format === 'json') {

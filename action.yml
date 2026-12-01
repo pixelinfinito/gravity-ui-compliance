@@ -10,6 +10,9 @@ inputs:
   typecheck:
     description: Run TypeScript checks
     default: 'true'
+  boundary-only:
+    description: Run compliance boundary rules only (do not extend Gravity ESLint/Stylelint configs)
+    default: 'false'
   audit-build:
     description: Audit the existing production build for Truecanvas code
     default: 'false'
@@ -31,6 +34,7 @@ runs:
         ACTION_PATH: ${{ github.action_path }}
         POLICY: ${{ inputs.policy }}
         TYPECHECK: ${{ inputs.typecheck }}
+        BOUNDARY_ONLY: ${{ inputs.boundary-only }}
         AUDIT_BUILD: ${{ inputs.audit-build }}
         FRAMEWORK: ${{ inputs.framework }}
         ROUTE_DIR: ${{ inputs.route-dir }}

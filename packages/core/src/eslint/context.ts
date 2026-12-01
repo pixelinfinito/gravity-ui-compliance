@@ -59,7 +59,9 @@ export function isInsideDesignSystem(relPath: string, policy: NormalizedPolicy):
 
 export function isAccessibilityExceptionFile(relPath: string, policy: NormalizedPolicy): boolean {
   if (!policy.accessibilityException) return false;
-  return toPosixPath(relPath) === toPosixPath(policy.accessibilityException.path);
+  const normRel = toPosixPath(relPath);
+  const normEx = toPosixPath(policy.accessibilityException.path).replace(/\/+$/, '');
+  return normRel === normEx || normRel.startsWith(`${normEx}/`);
 }
 
 export function matchesAppPatterns(relPath: string, patterns: string[]): boolean {
