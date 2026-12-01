@@ -39,20 +39,39 @@ interface ManifestCache {
   manifest: ParsedPackageManifest | null;
 }
 
-// Mirrors Node's `invalidSegmentRegEx` in `PACKAGE_TARGET_RESOLVE`:
-// rejects `.`, `..`, percent-encoded `%2e`/`%2E` dot segments, and case-insensitive `node_modules`.
-const INVALID_EXPORT_SEGMENT_RE = /(^|\\|\/)((\.|%2e)(\.|%2e)?|node_modules)(\\|\/|$)/i;
+function decodeExportSegmentForReservedCheck(segment: string): string {
+  // Decode percent-encoded bytes (excluding `%2f`/`%5c` path-separator escapes) to mirror
+  // Node's reserved-segment check for `.`, `..`, and case-insensitive `node_modules`.
+  return segment.replace(/%([0-9a-f]{2})/gi, (match, hex: string) => {
+    const code = Number.parseInt(hex, 16);
+    if (code === 0x2f || code === 0x5c) return match;
+    return String.fromCharCode(code);
+  });
+}
 
 function isValidExportTargetString(target: string): boolean {
   if (!target.startsWith('./')) return false;
-  return !INVALID_EXPORT_SEGMENT_RE.test(target.slice(2));
+  for (const segment of target.slice(2).split(/[\\/]/)) {
+    const decoded = decodeExportSegmentForReservedCheck(segment).toLowerCase();
+    if (decoded === '.' || decoded === '..' || decoded === 'node_modules') {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isArrayIndexKey(key: string): boolean {
+  if (!/^(?:0|[1-9]\d*)$/.test(key)) return false;
+  const num = Number(key);
+  return num >= 0 && num < 0xffffffff;
 }
 
 type ExportEvalOutcome =
   | { kind: 'target'; target: string }
   | { kind: 'null' }
   | { kind: 'undefined' }
-  | { kind: 'invalid' };
+  | { kind: 'invalid' }
+  | { kind: 'config-error' };
 
 interface ExportEvalState {
   outcome: ExportEvalOutcome;
@@ -75,12 +94,12 @@ function withCondition(
  * Symbolically evaluates a Node `exports` target value across condition assignments,
  * following Node's `PACKAGE_TARGET_RESOLVE` rules:
  * - `'target'`: resolved valid target path (stops enclosing object & array).
- * - `'null'`: explicit `null`, empty array `[]`, or exhausted array (stops enclosing object,
- *   but falls through enclosing array).
- * - `'invalid'`: invalid target string or non-object primitive (stops enclosing object,
- *   but is caught and skipped by enclosing array).
- * - `'undefined'`: conditional object with no matching key (falls through both enclosing object
- *   and enclosing array).
+ * - `'config-error'`: invalid conditional object (e.g. contains an array-index key) —
+ *   aborts resolution across enclosing objects and arrays without fallback.
+ * - `'null'` / `'invalid'`: explicit `null`, empty array `[]`, invalid target string, or
+ *   non-object primitive (stops enclosing object, falls through enclosing array).
+ * - `'undefined'`: conditional object with no matching key, or nonempty array where every
+ *   alternative evaluated to `'undefined'` (falls through both enclosing object and array).
  * - Conditional object keys are evaluated in JSON insertion order; `"default"` is always active
  *   and shadows later keys unless it evaluates to `'undefined'`.
  */
@@ -106,35 +125,45 @@ function evalExportTargetSymbolic(
     if (value.length === 0) {
       return [{ outcome: { kind: 'null' }, env }];
     }
-    let activeEnvs: ReadonlyMap<string, boolean>[] = [env];
+    type FallbackKind = 'undefined' | 'null' | 'invalid';
+    let active: Array<{ env: ReadonlyMap<string, boolean>; fallback: FallbackKind }> = [
+      { env, fallback: 'undefined' },
+    ];
     const results: ExportEvalState[] = [];
     for (const item of value) {
-      if (activeEnvs.length === 0) break;
-      const nextActiveEnvs: ReadonlyMap<string, boolean>[] = [];
-      for (const curEnv of activeEnvs) {
-        const branchStates = evalExportTargetSymbolic(item, curEnv, budget);
+      if (active.length === 0) break;
+      const nextActive: Array<{ env: ReadonlyMap<string, boolean>; fallback: FallbackKind }> = [];
+      for (const cur of active) {
+        const branchStates = evalExportTargetSymbolic(item, cur.env, budget);
         for (const state of branchStates) {
-          if (state.outcome.kind === 'target') {
+          if (state.outcome.kind === 'target' || state.outcome.kind === 'config-error') {
             results.push(state);
           } else {
-            // `'null'`, `'undefined'`, and `'invalid'` all fall through to the next array item in Node.
-            nextActiveEnvs.push(state.env);
+            // In Node, a nonempty array returns `undefined` only if every element returned `undefined`;
+            // any `null` or `invalid` element records a non-undefined fallback that stops an enclosing object.
+            const nextFallback: FallbackKind =
+              state.outcome.kind === 'undefined' ? cur.fallback : state.outcome.kind;
+            nextActive.push({ env: state.env, fallback: nextFallback });
           }
         }
       }
-      activeEnvs = nextActiveEnvs;
+      active = nextActive;
     }
-    for (const curEnv of activeEnvs) {
-      results.push({ outcome: { kind: 'null' }, env: curEnv });
+    for (const cur of active) {
+      results.push({ outcome: { kind: cur.fallback }, env: cur.env });
     }
     return results;
   }
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.some(isArrayIndexKey)) {
+      return [{ outcome: { kind: 'config-error' }, env }];
+    }
     let activeEnvs: ReadonlyMap<string, boolean>[] = [env];
     const results: ExportEvalState[] = [];
 
-    for (const key of Object.keys(record)) {
+    for (const key of keys) {
       if (activeEnvs.length === 0) break;
       const nextActiveEnvs: ReadonlyMap<string, boolean>[] = [];
 
@@ -164,6 +193,9 @@ function evalExportTargetSymbolic(
             }
           }
           nextActiveEnvs.push(withCondition(curEnv, key, false));
+        } else {
+          // Budget exhausted: carry env forward without further splitting so `default`/later known keys still run.
+          nextActiveEnvs.push(curEnv);
         }
       }
       activeEnvs = nextActiveEnvs;
@@ -413,16 +445,17 @@ function resolveManifestFieldFile(
   const relTarget = toPosixPath(path.relative(cwd, absTarget));
   if (relTarget !== dsPath && !relTarget.startsWith(`${dsPath}/`)) return null;
 
-  const probeCandidates = buildManifestFieldProbeCandidates(relTarget, dsPath);
   if (fileExists === null) {
-    // Caller supplied `stagedManifests` without `stagedFiles`: only resolve explicit-extension
-    // targets statically rather than treating mutually exclusive extensionless probes as simultaneous owners.
+    // Caller supplied `stagedManifests` without `stagedFiles`: resolve explicit-extension targets
+    // statically, and fail closed (`[]`) for extensionless targets inside `dsPath` so lower-priority
+    // manifest fields or conventional `src/index.*` are not incorrectly granted ownership.
     if (/\.(?:d\.[cm]?ts|[cm]?[jt]sx?)$/i.test(relTarget)) {
       return expandTargetToSourceCandidates(relTarget, dsPath);
     }
-    return null;
+    return [];
   }
 
+  const probeCandidates = buildManifestFieldProbeCandidates(relTarget, dsPath);
   for (const cand of probeCandidates) {
     if (fileExists(cand)) {
       return expandTargetToSourceCandidates(cand, dsPath);
@@ -443,23 +476,13 @@ function resolveRootEntryFallback(
   manifest: ParsedPackageManifest | null,
   fileExists: ((relPath: string) => boolean) | null,
 ): string[] {
-  let hasDeclaredManifestField = false;
   if (manifest) {
     for (const field of [manifest.types, manifest.typings, manifest.module, manifest.main]) {
-      if (typeof field === 'string' && field.trim()) {
-        hasDeclaredManifestField = true;
-      }
       const resolved = resolveManifestFieldFile(dsPath, dsDir, cwd, field, fileExists);
       if (resolved) {
         return resolved;
       }
     }
-  }
-
-  if (fileExists === null && hasDeclaredManifestField) {
-    // Manifest declared explicit field(s) that could not be disambiguated without `stagedFiles`:
-    // fail closed rather than falling back to conventional `src/index.*`.
-    return [];
   }
 
   if (fileExists !== null) {

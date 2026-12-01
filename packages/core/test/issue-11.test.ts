@@ -1110,8 +1110,8 @@ describe('Issue #11: eight adoption gaps', () => {
           'gravity-compliance/restricted-entry-points',
         ]);
 
-        // Array fallback skips invalid targets (including `%2e%2e` & `NODE_MODULES`), `null`, and `[]`,
-        // and tracks already-matched conditions across array elements so shadowed branches stay blocked.
+        // Array fallback skips invalid targets (including `%2e%2e`, `NODE_MODULES`, and `%6eode_modules`),
+        // `null`, and `[]`, and tracks already-matched conditions across array elements so shadowed branches stay blocked.
         fs.writeFileSync(
           path.join(arrRoot, 'packages/ui/package.json'),
           JSON.stringify({
@@ -1121,6 +1121,7 @@ describe('Issue #11: eight adoption gaps', () => {
               '../outside.js',
               './%2e%2e/x.js',
               './NODE_MODULES/x.js',
+              './%6eode_modules/x.js',
               null,
               [],
               { import: './src/esm.mts' },
@@ -1187,6 +1188,56 @@ describe('Issue #11: eight adoption gaps', () => {
         expect(
           (await eslintDefaultOrder.lintText(`import 'arr-pkg';\n`, {
             filePath: path.join(arrRoot, 'packages/ui/src/shadowed.ts'),
+          }))[0]?.messages.map((m) => m.ruleId),
+        ).toEqual(['gravity-compliance/restricted-entry-points']);
+
+        // Exhausted nonempty array of `undefined` falls through enclosing object to next key (`default`),
+        // whereas array-index key in a conditional object rejects the whole export with no fallback.
+        fs.writeFileSync(
+          path.join(arrRoot, 'packages/ui/package.json'),
+          JSON.stringify({
+            name: '@example/ui',
+            version: '0.1.0',
+            exports: { import: [{}], default: './src/ok.ts' },
+          }),
+        );
+        const eslintUndefArr = new ESLint({
+          cwd: arrRoot,
+          overrideConfigFile: true,
+          overrideConfig: createEslintConfig({
+            policy: arrPolicy,
+            registry: regArr,
+            cwd: arrRoot,
+            extendGravityConfig: false,
+          }),
+        });
+        expect(
+          (await eslintUndefArr.lintText(`import 'arr-pkg';\n`, {
+            filePath: path.join(arrRoot, 'packages/ui/src/ok.ts'),
+          }))[0]?.messages,
+        ).toHaveLength(0);
+
+        fs.writeFileSync(
+          path.join(arrRoot, 'packages/ui/package.json'),
+          JSON.stringify({
+            name: '@example/ui',
+            version: '0.1.0',
+            exports: [{ '0': './src/a.ts', default: './src/b.ts' }, './src/ok.ts'],
+          }),
+        );
+        const eslintIndexKey = new ESLint({
+          cwd: arrRoot,
+          overrideConfigFile: true,
+          overrideConfig: createEslintConfig({
+            policy: arrPolicy,
+            registry: regArr,
+            cwd: arrRoot,
+            extendGravityConfig: false,
+          }),
+        });
+        expect(
+          (await eslintIndexKey.lintText(`import 'arr-pkg';\n`, {
+            filePath: path.join(arrRoot, 'packages/ui/src/ok.ts'),
           }))[0]?.messages.map((m) => m.ruleId),
         ).toEqual(['gravity-compliance/restricted-entry-points']);
 
