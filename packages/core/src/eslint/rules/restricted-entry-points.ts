@@ -12,7 +12,6 @@ import {
   getPackageNameFromSpecifier,
   getRelativeFilePath,
   getRuleSettings,
-  isInsideDesignSystem,
   matchesAppPatterns,
   toPosixPath,
 } from '../context.js';
@@ -25,6 +24,19 @@ const INDEX_FILE_RE = /^index\.[cm]?[jt]sx?$/i;
 interface ResolvedEntryModule {
   exactFiles: string[];
   directories: string[];
+}
+
+interface ParsedPackageManifest {
+  exports?: unknown;
+  types?: unknown;
+  typings?: unknown;
+  module?: unknown;
+  main?: unknown;
+}
+
+interface ManifestCache {
+  loaded: boolean;
+  manifest: ParsedPackageManifest | null;
 }
 
 function collectExportTargetStrings(value: unknown, out: string[]): void {
@@ -56,14 +68,34 @@ function collectExportTargetStrings(value: unknown, out: string[]): void {
   }
 }
 
+/**
+ * Node's PATTERN_KEY_COMPARE: a longer static prefix before `*` wins; if equal, a longer total
+ * pattern key (longer suffix after `*`) wins. Returns positive when `keyA` is more specific.
+ */
+function compareExportPatternSpecificity(keyA: string, keyB: string): number {
+  const baseA = keyA.indexOf('*');
+  const baseB = keyB.indexOf('*');
+  if (baseA !== baseB) return baseA - baseB;
+  return keyA.length - keyB.length;
+}
+
+/**
+ * Matches `subpath` against a package.json `exports` field following Node's pattern specificity.
+ * Returns:
+ * - `null` when `exports` is absent or does not declare a match for `subpath` (allowing fallback),
+ * - `[]` when `exports` explicitly blocks `subpath` (e.g. `"./editor": null`),
+ * - `string[]` of expanded target strings when matched.
+ */
 function matchPackageExportSubpath(
   exportsField: unknown,
   subpath: string,
 ): string[] | null {
+  if (exportsField === undefined) return null;
+  if (exportsField === null) return [];
   if (typeof exportsField === 'string') {
     return subpath === '.' ? [exportsField] : null;
   }
-  if (!exportsField || typeof exportsField !== 'object' || Array.isArray(exportsField)) {
+  if (typeof exportsField !== 'object' || Array.isArray(exportsField)) {
     return null;
   }
   const record = exportsField as Record<string, unknown>;
@@ -83,18 +115,31 @@ function matchPackageExportSubpath(
     return out;
   }
 
-  // Wildcard subpath patterns (e.g. "./*": "./src/*/index.ts")
+  // Wildcard subpath patterns (e.g. "./features/*": "./src/features/*/index.ts").
+  // Select the most specific matching pattern per Node's PATTERN_KEY_COMPARE.
+  let bestKey: string | null = null;
+  let bestMatched = '';
   for (const key of keys) {
     const starIdx = key.indexOf('*');
-    if (starIdx === -1) continue;
+    if (starIdx === -1 || key.indexOf('*', starIdx + 1) !== -1) continue;
     const prefix = key.slice(0, starIdx);
     const suffix = key.slice(starIdx + 1);
-    if (subpath.startsWith(prefix) && subpath.endsWith(suffix) && subpath.length >= prefix.length + suffix.length) {
-      const matched = subpath.slice(prefix.length, subpath.length - suffix.length);
-      const rawTargets: string[] = [];
-      collectExportTargetStrings(record[key], rawTargets);
-      return rawTargets.map((t) => t.replace(/\*/g, matched));
+    if (
+      subpath.startsWith(prefix) &&
+      subpath.endsWith(suffix) &&
+      subpath.length >= prefix.length + suffix.length
+    ) {
+      if (bestKey === null || compareExportPatternSpecificity(key, bestKey) > 0) {
+        bestKey = key;
+        bestMatched = subpath.slice(prefix.length, subpath.length - suffix.length);
+      }
     }
+  }
+
+  if (bestKey !== null) {
+    const rawTargets: string[] = [];
+    collectExportTargetStrings(record[bestKey], rawTargets);
+    return rawTargets.map((t) => t.replace(/\*/g, bestMatched));
   }
 
   return null;
@@ -142,11 +187,50 @@ function expandTargetToSourceCandidates(relTarget: string, dsPath: string): stri
   return [...candidates];
 }
 
+function loadDesignSystemManifest(
+  cwd: string,
+  dsPath: string,
+  dsDir: string,
+  stagedManifests: ReadonlyMap<string, string> | undefined,
+  cache: ManifestCache,
+): ParsedPackageManifest | null {
+  if (cache.loaded) return cache.manifest;
+  cache.loaded = true;
+
+  let rawText: string | null = null;
+  if (stagedManifests !== undefined) {
+    // Staged snapshot mode: strictly read the Git-indexed manifest, never working-tree disk.
+    rawText = stagedManifests.get(`${dsPath}/package.json`) ?? null;
+  } else {
+    const pkgJsonPath = path.join(dsDir, 'package.json');
+    if (fs.existsSync(pkgJsonPath)) {
+      try {
+        rawText = fs.readFileSync(pkgJsonPath, 'utf8');
+      } catch {
+        rawText = null;
+      }
+    }
+  }
+
+  if (rawText !== null) {
+    try {
+      const parsed = JSON.parse(rawText) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        cache.manifest = parsed as ParsedPackageManifest;
+      }
+    } catch {
+      cache.manifest = null;
+    }
+  }
+  return cache.manifest;
+}
+
 function resolveEntryPointModule(
   cwd: string,
   policy: NormalizedPolicy,
   entryPoint: string,
-  pkgExportsCache: { loaded: boolean; exportsField: unknown },
+  stagedManifests: ReadonlyMap<string, string> | undefined,
+  manifestCache: ManifestCache,
 ): ResolvedEntryModule {
   const dsPkg = policy.designSystem.package;
   let subpath: string;
@@ -160,25 +244,13 @@ function resolveEntryPointModule(
 
   const dsPath = toPosixPath(policy.designSystem.path).replace(/\/+$/, '');
   const dsDir = path.resolve(cwd, dsPath);
-
-  if (!pkgExportsCache.loaded) {
-    pkgExportsCache.loaded = true;
-    const pkgJsonPath = path.join(dsDir, 'package.json');
-    if (fs.existsSync(pkgJsonPath)) {
-      try {
-        const parsed = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as { exports?: unknown };
-        pkgExportsCache.exportsField = parsed.exports;
-      } catch {
-        pkgExportsCache.exportsField = undefined;
-      }
-    }
-  }
+  const manifest = loadDesignSystemManifest(cwd, dsPath, dsDir, stagedManifests, manifestCache);
 
   const exactFiles = new Set<string>();
   const directories = new Set<string>();
 
-  const matchedTargets = matchPackageExportSubpath(pkgExportsCache.exportsField, subpath);
-  if (matchedTargets && matchedTargets.length > 0) {
+  const matchedTargets = matchPackageExportSubpath(manifest?.exports, subpath);
+  if (matchedTargets !== null) {
     for (const rawTarget of matchedTargets) {
       const absTarget = path.resolve(dsDir, rawTarget);
       const relTarget = toPosixPath(path.relative(cwd, absTarget));
@@ -199,9 +271,24 @@ function resolveEntryPointModule(
 
   // Fallback when package.json does not explicitly map this subpath
   if (subpath === '.') {
-    const entryFile = fs.existsSync(dsDir) ? findDesignSystemEntryFile(dsDir) : null;
-    if (entryFile) {
-      exactFiles.add(toPosixPath(path.relative(cwd, entryFile)));
+    if (stagedManifests !== undefined) {
+      // In staged mode, resolve root entry fields purely from the indexed manifest.
+      for (const field of [manifest?.types, manifest?.typings, manifest?.module, manifest?.main]) {
+        if (typeof field === 'string' && field.trim()) {
+          const absTarget = path.resolve(dsDir, field);
+          const relTarget = toPosixPath(path.relative(cwd, absTarget));
+          if (relTarget === dsPath || relTarget.startsWith(`${dsPath}/`)) {
+            for (const cand of expandTargetToSourceCandidates(relTarget, dsPath)) {
+              exactFiles.add(cand);
+            }
+          }
+        }
+      }
+    } else {
+      const entryFile = fs.existsSync(dsDir) ? findDesignSystemEntryFile(dsDir) : null;
+      if (entryFile) {
+        exactFiles.add(toPosixPath(path.relative(cwd, entryFile)));
+      }
     }
     for (const ext of SOURCE_EXTENSIONS) {
       exactFiles.add(`${dsPath}/src/index${ext}`);
@@ -255,16 +342,17 @@ function relativeSpecifierTargetsEntryModule(
   return false;
 }
 
-function isTypeOnlyImportDeclaration(node: AnyNode): boolean {
-  if (node.importKind === 'type') return true;
-  const specs: AnyNode[] = node.specifiers ?? [];
-  return specs.length > 0 && specs.every((s) => s.importKind === 'type');
+/**
+ * Only declaration-level `import type` / `export type` is unconditionally erased across all
+ * TypeScript emit modes (under `verbatimModuleSyntax: true`, inline `import { type T }` and
+ * `export { type T }` still emit runtime `import {}` / `export {}` side-effect statements).
+ */
+function isDeclarationLevelTypeImport(node: AnyNode): boolean {
+  return node.importKind === 'type';
 }
 
-function isTypeOnlyExportDeclaration(node: AnyNode): boolean {
-  if (node.exportKind === 'type') return true;
-  const specs: AnyNode[] = node.specifiers ?? [];
-  return specs.length > 0 && specs.every((s) => s.exportKind === 'type');
+function isDeclarationLevelTypeExport(node: AnyNode): boolean {
+  return node.exportKind === 'type';
 }
 
 export const restrictedEntryPointsRule: Rule.RuleModule = {
@@ -279,18 +367,17 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
   create(context) {
     const settings = getRuleSettings(context);
     if (!settings) return {};
-    const { policy, cwd } = settings;
+    const { policy, cwd, stagedManifests } = settings;
     if (policy.restrictedEntryPoints.length === 0) return {};
 
     const relPath = getRelativeFilePath(context, cwd);
-    const inDesignSystem = isInsideDesignSystem(relPath, policy);
-    const pkgExportsCache = { loaded: false, exportsField: undefined as unknown };
+    const manifestCache: ManifestCache = { loaded: false, manifest: null };
     const resolvedEntryCache = new Map<string, ResolvedEntryModule>();
 
     function getResolvedEntry(entryPoint: string): ResolvedEntryModule {
       let hit = resolvedEntryCache.get(entryPoint);
       if (!hit) {
-        hit = resolveEntryPointModule(cwd, policy, entryPoint, pkgExportsCache);
+        hit = resolveEntryPointModule(cwd, policy, entryPoint, stagedManifests, manifestCache);
         resolvedEntryCache.set(entryPoint, hit);
       }
       return hit;
@@ -305,18 +392,69 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
       packageOwners.set(restriction.package, list);
     }
 
-    function checkPackageOwnership(node: AnyNode, pkgName: string): void {
+    function isPackageAllowedHere(owners: RestrictedEntryPointPolicy[]): boolean {
+      return owners.some((r) => isFileInEntryModule(relPath, getResolvedEntry(r.entryPoint)));
+    }
+
+    function checkPackageOwnership(
+      node: AnyNode,
+      pkgName: string,
+      ambiguousPrefix?: string,
+    ): void {
       const owners = packageOwners.get(pkgName);
       if (!owners || owners.length === 0) return;
 
-      const allowedHere = owners.some((r) => isFileInEntryModule(relPath, getResolvedEntry(r.entryPoint)));
-      if (!allowedHere) {
+      if (!isPackageAllowedHere(owners)) {
         const entryLabels = owners.map((r) => `"${r.entryPoint}"`).join(' or ');
         const firstReason = owners.find((r) => r.reason)?.reason;
         const reasonSuffix = firstReason ? ` (${firstReason})` : '';
+        const message = ambiguousPrefix
+          ? `Unanalysable dynamic import/require with prefix "${ambiguousPrefix}" may resolve to package "${pkgName}", which may only be imported within restricted entry point ${entryLabels} (not from "${relPath}")${reasonSuffix}.`
+          : `Package "${pkgName}" may only be imported within restricted entry point ${entryLabels} (not from "${relPath}")${reasonSuffix}.`;
         context.report({
           node: node as any,
-          message: `Package "${pkgName}" may only be imported within restricted entry point ${entryLabels} (not from "${relPath}")${reasonSuffix}.`,
+          message,
+        });
+      }
+    }
+
+    function checkSingleEntryRestriction(
+      node: AnyNode,
+      restriction: RestrictedEntryPointPolicy,
+      opts: {
+        isDynamicImport: boolean;
+        isTypeOnly: boolean;
+        viaRelativePath?: boolean;
+        ambiguousPrefix?: string;
+      },
+    ): void {
+      const isDenied =
+        restriction.deniedApps.length > 0 && matchesAppPatterns(relPath, restriction.deniedApps);
+      const notAllowed =
+        restriction.allowedApps.length > 0 && !matchesAppPatterns(relPath, restriction.allowedApps);
+
+      if (isDenied || notAllowed) {
+        const reasonSuffix = restriction.reason ? ` (${restriction.reason})` : '';
+        const message = opts.ambiguousPrefix
+          ? `Unanalysable dynamic import/require with prefix "${opts.ambiguousPrefix}" may target restricted entry point "${restriction.entryPoint}", which is not permitted from "${relPath}"${reasonSuffix}.`
+          : `Importing restricted entry point "${restriction.entryPoint}" is not permitted from "${relPath}"${reasonSuffix}.`;
+        context.report({
+          node: node as any,
+          message,
+        });
+        return;
+      }
+
+      if (restriction.loading === 'route' && !opts.isDynamicImport && !opts.isTypeOnly) {
+        const reasonSuffix = restriction.reason ? ` (${restriction.reason})` : '';
+        const message = opts.ambiguousPrefix
+          ? `Unanalysable dynamic require() with prefix "${opts.ambiguousPrefix}" may target route-loaded entry point "${restriction.entryPoint}" ("loading": "route"). Use dynamic import() in "${relPath}"${reasonSuffix}.`
+          : opts.viaRelativePath
+            ? `Restricted entry point "${restriction.entryPoint}" requires route-level dynamic loading ("loading": "route"). Do not statically import or re-export its module from "${relPath}"${reasonSuffix}.`
+            : `Restricted entry point "${restriction.entryPoint}" requires route-level dynamic loading ("loading": "route"). Use dynamic import() instead of static import/require in "${relPath}"${reasonSuffix}.`;
+        context.report({
+          node: node as any,
+          message,
         });
       }
     }
@@ -333,48 +471,21 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
           specifier.startsWith(`${restriction.entryPoint}/`);
 
         if (matchesEntry) {
-          const isDenied =
-            restriction.deniedApps.length > 0 && matchesAppPatterns(relPath, restriction.deniedApps);
-          const notAllowed =
-            restriction.allowedApps.length > 0 && !matchesAppPatterns(relPath, restriction.allowedApps);
-
-          if (isDenied || notAllowed) {
-            const reasonSuffix = restriction.reason ? ` (${restriction.reason})` : '';
-            context.report({
-              node: node as any,
-              message: `Importing restricted entry point "${restriction.entryPoint}" is not permitted from "${relPath}"${reasonSuffix}.`,
-            });
-            continue;
-          }
-
-          if (restriction.loading === 'route' && !opts.isDynamicImport && !opts.isTypeOnly) {
-            const reasonSuffix = restriction.reason ? ` (${restriction.reason})` : '';
-            context.report({
-              node: node as any,
-              message: `Restricted entry point "${restriction.entryPoint}" requires route-level dynamic loading ("loading": "route"). Use dynamic import() instead of static import/require in "${relPath}"${reasonSuffix}.`,
-            });
-          }
+          checkSingleEntryRestriction(node, restriction, opts);
           continue;
         }
 
-        // Prevent accidental static re-export/import of a route-loaded entry via relative path
-        // inside designSystem.path (e.g. root barrel exporting `./editor`).
-        if (
-          inDesignSystem &&
-          restriction.loading === 'route' &&
-          !opts.isDynamicImport &&
-          !opts.isTypeOnly &&
-          specifier.startsWith('.')
-        ) {
+        // Prevent bypassing entry-point restrictions or route-only loading via a relative path
+        // from ANY file outside the entry's own module (whether inside designSystem.path or an app).
+        if (specifier.startsWith('.')) {
           const resolved = getResolvedEntry(restriction.entryPoint);
           if (
             !isFileInEntryModule(relPath, resolved) &&
             relativeSpecifierTargetsEntryModule(relPath, specifier, resolved)
           ) {
-            const reasonSuffix = restriction.reason ? ` (${restriction.reason})` : '';
-            context.report({
-              node: node as any,
-              message: `Restricted entry point "${restriction.entryPoint}" requires route-level dynamic loading ("loading": "route"). Do not statically import or re-export its module from "${relPath}"${reasonSuffix}.`,
+            checkSingleEntryRestriction(node, restriction, {
+              ...opts,
+              viaRelativePath: true,
             });
           }
         }
@@ -390,30 +501,38 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
     function checkDynamicOrStaticExpression(
       reportNode: AnyNode,
       exprNode: AnyNode | undefined,
-      isDynamicImport: boolean,
+      opts: { isDynamicImport: boolean; isTypeOnly: boolean },
     ): void {
       if (!exprNode) return;
       const staticSpec = extractStaticStringExpression(exprNode, context);
       if (staticSpec !== null) {
-        checkImport(reportNode, staticSpec, { isDynamicImport, isTypeOnly: false });
+        checkImport(reportNode, staticSpec, opts);
         return;
       }
 
-      const leadingText = extractKnownLeadingStringPrefix(exprNode, context).text;
+      const leading = extractKnownLeadingStringPrefix(exprNode, context);
+      const leadingText = leading.text;
       if (!leadingText) return;
 
       for (const restriction of policy.restrictedEntryPoints) {
-        if (
-          leadingText === restriction.entryPoint ||
-          leadingText.startsWith(`${restriction.entryPoint}/`)
-        ) {
-          checkImport(reportNode, leadingText, { isDynamicImport, isTypeOnly: false });
+        if (leadingText.startsWith(`${restriction.entryPoint}/`)) {
+          // Definite subpath match (known slash boundary): evaluate ONLY this restriction once.
+          checkSingleEntryRestriction(reportNode, restriction, opts);
+        } else if (leadingText === restriction.entryPoint) {
+          // Incomplete prefix without a slash boundary may continue the name (e.g. `editor-lite`)
+          // or target the entry itself; report as unanalysable rather than a confirmed import.
+          checkSingleEntryRestriction(reportNode, restriction, {
+            ...opts,
+            ambiguousPrefix: leadingText,
+          });
         }
       }
 
       for (const pkgName of packageOwners.keys()) {
-        if (leadingText === pkgName || leadingText.startsWith(`${pkgName}/`)) {
+        if (leadingText.startsWith(`${pkgName}/`)) {
           checkPackageOwnership(reportNode, pkgName);
+        } else if (leadingText === pkgName) {
+          checkPackageOwnership(reportNode, pkgName, leadingText);
         }
       }
     }
@@ -423,14 +542,17 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
         if (typeof node.source?.value === 'string') {
           checkImport(node, node.source.value, {
             isDynamicImport: false,
-            isTypeOnly: isTypeOnlyImportDeclaration(node),
+            isTypeOnly: isDeclarationLevelTypeImport(node),
           });
         }
       },
 
       TSImportEqualsDeclaration(node: AnyNode) {
         if (node.moduleReference?.type === 'TSExternalModuleReference') {
-          checkDynamicOrStaticExpression(node, node.moduleReference.expression, false);
+          checkDynamicOrStaticExpression(node, node.moduleReference.expression, {
+            isDynamicImport: false,
+            isTypeOnly: isDeclarationLevelTypeImport(node),
+          });
         }
       },
 
@@ -438,7 +560,7 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
         if (typeof node.source?.value === 'string') {
           checkImport(node, node.source.value, {
             isDynamicImport: false,
-            isTypeOnly: isTypeOnlyExportDeclaration(node),
+            isTypeOnly: isDeclarationLevelTypeExport(node),
           });
         }
       },
@@ -447,18 +569,24 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
         if (typeof node.source?.value === 'string') {
           checkImport(node, node.source.value, {
             isDynamicImport: false,
-            isTypeOnly: node.exportKind === 'type',
+            isTypeOnly: isDeclarationLevelTypeExport(node),
           });
         }
       },
 
       ImportExpression(node: AnyNode) {
-        checkDynamicOrStaticExpression(node, node.source, true);
+        checkDynamicOrStaticExpression(node, node.source, {
+          isDynamicImport: true,
+          isTypeOnly: false,
+        });
       },
 
       CallExpression(node: AnyNode) {
         if (!isModuleLoaderCall(context, node)) return;
-        checkDynamicOrStaticExpression(node, node.arguments?.[0], false);
+        checkDynamicOrStaticExpression(node, node.arguments?.[0], {
+          isDynamicImport: false,
+          isTypeOnly: false,
+        });
       },
     };
   },

@@ -23,7 +23,7 @@ export const EXACT_SEMVER_PATTERN =
 const EXACT_SEMVER_RE = new RegExp(EXACT_SEMVER_PATTERN);
 const GRAVITY_PKG_RE = /^@gravity-ui\/[a-z0-9._-]+$/;
 const BARE_PACKAGE_NAME_PATTERN =
-  '^(?:@[a-zA-Z0-9-~][a-zA-Z0-9-._~]*/)?[a-zA-Z0-9-~][a-zA-Z0-9-._~]*$';
+  '^(?:@[a-zA-Z0-9-_~][a-zA-Z0-9-._~]*/[a-zA-Z0-9-_~][a-zA-Z0-9-._~]*|[a-zA-Z0-9-~][a-zA-Z0-9-._~]*)$';
 const BARE_PACKAGE_NAME_RE = new RegExp(BARE_PACKAGE_NAME_PATTERN);
 const CLASS_PREFIX_RE = /^\.?[a-zA-Z_-][a-zA-Z0-9_-]*$/;
 const THEME_ROOT_RE = /^\.[a-zA-Z_][a-zA-Z0-9_-]*$/;

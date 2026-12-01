@@ -55,6 +55,7 @@
   "dependencies": {
     "@gravity-ui/eslint-config": "^4.3.2",
     "@gravity-ui/stylelint-config": "^5.0.0",
+    "@typescript-eslint/parser": "^8.57.0",
     "picomatch": "^4.0.2",
     "postcss-selector-parser": "^7.1.0",
     "postcss-value-parser": "^4.2.0"

@@ -138,7 +138,7 @@ function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
       mode = 'staged';
     } else if (arg === '--changed') {
       mode = 'changed';
-    } else if (arg === '--boundary-only') {
+    } else if (arg === '--boundary-only' && command === 'check') {
       boundaryOnly = true;
     } else if (arg === '--no-typecheck') {
       typecheck = false;

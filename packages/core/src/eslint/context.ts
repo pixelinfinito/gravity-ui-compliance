@@ -8,6 +8,11 @@ export interface ComplianceRuleSettings {
   policy: NormalizedPolicy;
   registry: ComplianceRegistry;
   cwd: string;
+  /**
+   * When present (e.g. during `check --staged`), maps repo-relative POSIX paths of Git-indexed
+   * `package.json` files to their staged contents so rules never read working-tree manifests.
+   */
+  stagedManifests?: ReadonlyMap<string, string>;
 }
 
 export interface ViolationReplacement {

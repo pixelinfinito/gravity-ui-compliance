@@ -12,8 +12,31 @@ import {
 
 type AnyNode = Record<string, any>;
 
+/**
+ * HTML splits `class` attribute values strictly on ASCII whitespace (U+0009 TAB, U+000A LF,
+ * U+000C FF, U+000D CR, U+0020 SPACE), NOT JavaScript `\s` (which includes NBSP `\u00a0`, etc.).
+ */
+const HTML_ASCII_WHITESPACE_SPLIT_RE = /[\t\n\f\r ]+/;
+const HTML_ASCII_WHITESPACE_RE = /[\t\n\f\r ]/;
+const HTML_ASCII_WHITESPACE_END_RE = /[\t\n\f\r ]$/;
+
 function normalizeClassToken(token: string): string {
   return token.startsWith('.') ? token.slice(1) : token;
+}
+
+function unwrapExpression(node: AnyNode | null | undefined): AnyNode | null | undefined {
+  let cur = node;
+  while (
+    cur &&
+    (cur.type === 'ParenthesizedExpression' ||
+      cur.type === 'TSAsExpression' ||
+      cur.type === 'TSSatisfiesExpression' ||
+      cur.type === 'TSNonNullExpression' ||
+      cur.type === 'TSTypeAssertion')
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
 }
 
 export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
@@ -48,7 +71,7 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
     const reactTracker = createReactFactoryTracker();
 
     function checkClassString(reportNode: AnyNode, rawValue: string): void {
-      const tokens = rawValue.split(/\s+/).filter(Boolean);
+      const tokens = rawValue.split(HTML_ASCII_WHITESPACE_SPLIT_RE).filter(Boolean);
       for (const token of tokens) {
         if (allowedThemeRoots.has(token)) continue;
         const matchedPrefix = forbiddenPrefixes.find((prefix) => token.startsWith(prefix));
@@ -62,16 +85,13 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
     }
 
     /**
-     * Checks static className expressions, including string literals, const string bindings,
-     * static concatenations/templates, conditional/logical branches, and static token prefixes
-     * inside dynamic template literals (e.g. `` `foo g-button_${size}` ``).
+     * Checks static className expressions, including string literals, TypeScript expression
+     * wrappers (`as const`, `satisfies`, `!`), const string bindings, static concatenations/templates,
+     * conditional/logical branches, and static token prefixes inside dynamic template literals.
      */
-    function checkClassExpression(expr: AnyNode | null | undefined, reportNode: AnyNode): void {
+    function checkClassExpression(rawExpr: AnyNode | null | undefined, reportNode: AnyNode): void {
+      const expr = unwrapExpression(rawExpr);
       if (!expr) return;
-      if (expr.type === 'ParenthesizedExpression') {
-        checkClassExpression(expr.expression, reportNode);
-        return;
-      }
 
       const staticVal = extractStaticStringExpression(expr, context);
       if (staticVal !== null) {
@@ -100,24 +120,44 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
         const exprs: AnyNode[] = expr.expressions ?? [];
         for (let i = 0; i < quasis.length; i++) {
           const raw = String(quasis[i]?.value?.cooked ?? quasis[i]?.value?.raw ?? '');
-          // A quasi after a dynamic expression starts mid-token unless it begins with whitespace.
+          // A quasi after a dynamic expression starts mid-token unless it begins with ASCII whitespace.
           if (i === 0) {
             checkClassString(reportNode, raw);
           } else {
-            const wsIdx = raw.search(/\s/);
+            const wsIdx = raw.search(HTML_ASCII_WHITESPACE_RE);
             if (wsIdx !== -1) {
               checkClassString(reportNode, raw.slice(wsIdx));
             }
           }
           if (i < exprs.length) {
             // Check nested conditional/logical string branches inside `${cond ? 'g-foo' : ''}`
-            // ONLY when the dynamic slot starts a new token (preceded by start or whitespace).
-            const startsNewToken = raw.length === 0 ? i === 0 : /\s$/.test(raw);
+            // ONLY when the dynamic slot starts a new token (preceded by start or ASCII whitespace).
+            const startsNewToken = raw.length === 0 ? i === 0 : HTML_ASCII_WHITESPACE_END_RE.test(raw);
             const slotExpr = exprs[i];
             if (startsNewToken && slotExpr) {
               checkClassExpression(slotExpr, slotExpr);
             }
           }
+        }
+      }
+    }
+
+    /**
+     * Inspects statically known `className` / `class` properties inside an inline object literal
+     * (including nested inline spread objects).
+     */
+    function checkPropsObject(rawObj: AnyNode | null | undefined): void {
+      const objNode = unwrapExpression(rawObj);
+      if (!objNode || objNode.type !== 'ObjectExpression') return;
+      for (const prop of objNode.properties ?? []) {
+        if (prop.type === 'SpreadElement') {
+          checkPropsObject(prop.argument);
+          continue;
+        }
+        if (prop.type !== 'Property') continue;
+        const propName = resolveObjectPropertyKey(context, prop);
+        if (propName === 'className' || propName === 'class') {
+          checkClassExpression(prop.value, prop.value);
         }
       }
     }
@@ -138,17 +178,13 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
         }
       },
 
+      JSXSpreadAttribute(node: AnyNode) {
+        checkPropsObject(node.argument);
+      },
+
       CallExpression(node: AnyNode) {
         if (!reactTracker.isReactCreateElementCall(node, context)) return;
-        const propsArg = node.arguments?.[1];
-        if (!propsArg || propsArg.type !== 'ObjectExpression') return;
-        for (const prop of propsArg.properties ?? []) {
-          if (prop.type !== 'Property') continue;
-          const propName = resolveObjectPropertyKey(context, prop);
-          if (propName === 'className' || propName === 'class') {
-            checkClassExpression(prop.value, prop.value);
-          }
-        }
+        checkPropsObject(node.arguments?.[1]);
       },
     };
   },

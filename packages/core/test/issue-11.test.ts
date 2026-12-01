@@ -699,4 +699,237 @@ describe('Issue #11: eight adoption gaps', () => {
     expect(semver.satisfies('10.16.0', tcPkg.peerDependencies.eslint!)).toBe(true);
     expect(semver.satisfies('18.1.0', tcPkg.peerDependencies.stylelint!)).toBe(true);
   });
+
+  it('Rio round-1 regressions: TSImportType, ASCII class whitespace, spreads & TS casts, --boundary-only command scoping, scoped underscore pkgs', async () => {
+    // Finding 17: valid scoped packages starting with `_`
+    expect(
+      validatePolicy(
+        makePolicy({
+          deniedLibraries: ['@scope/_internal', '@_org/foo'],
+          restrictedEntryPoints: [{ entryPoint: '@example/ui/mod', package: '@scope/_pkg' }],
+        }),
+      ).deniedLibraries,
+    ).toEqual([{ package: '@scope/_internal' }, { package: '@_org/foo' }]);
+
+    const policyObj = makePolicy({
+      deniedImportSpecifiers: ['@gravity-ui/uikit/legacy'],
+      forbiddenClassPrefixes: ['g-'],
+    });
+    const policy = validatePolicy(policyObj);
+    const { root, policyPath } = createFixtureProject(policyObj);
+
+    try {
+      const { registry } = loadRegistry(root, policy);
+      const eslint = new ESLint({
+        cwd: root,
+        overrideConfigFile: true,
+        overrideConfig: createEslintConfig({ policy, registry, cwd: root, extendGravityConfig: false }),
+      });
+
+      // Finding 5: TSImportType inline import() type reference
+      const [tsImportTypeRes] = await eslint.lintText(
+        `export type P = import('@gravity-ui/uikit/legacy').Props;\nexport type Ok = import('./other').Ok;\n`,
+        { filePath: path.join(root, 'apps/web/src/Types.ts') },
+      );
+      expect(tsImportTypeRes?.messages.map((m) => m.ruleId)).toEqual([
+        'gravity-compliance/no-denied-import-specifiers',
+      ]);
+
+      // Finding 6, 7, 16: NBSP is not HTML whitespace; inline JSX spread, nested createElement spread, and `as const` ARE caught
+      const [clsRes] = await eslint.lintText(
+        [
+          `import React from 'react';`,
+          `export const V = () => (`,
+          `  <div>`,
+          `    <span className={'app\\u00a0g-button'} />`,
+          `    <span className={'g-cast' as const} />`,
+          `    <div {...{ className: 'g-spread' }} />`,
+          `    <div {...({ ...{ className: 'g-nested' } } as const)} />`,
+          `    {React.createElement('div', { ...{ className: 'g-ce-spread' } })}`,
+          `  </div>`,
+          `);`,
+        ].join('\n'),
+        { filePath: path.join(root, 'apps/web/src/Classes.tsx') },
+      );
+      const unsafeMsgs = (clsRes?.messages ?? []).filter(
+        (m) => m.ruleId === 'gravity-compliance/no-unsafe-overrides',
+      );
+      expect(unsafeMsgs).toHaveLength(4);
+      expect(unsafeMsgs.map((m) => m.message).join('\n')).not.toContain('g-button');
+
+      // Finding 4: sync-registry rejects --boundary-only
+      const ioSync = createBufferIo();
+      const syncCode = await runCli(
+        ['sync-registry', '--boundary-only', '--policy', policyPath, '--format', 'json'],
+        { cwd: root, io: ioSync.io, skipCompanionDiscovery: true },
+      );
+      expect(syncCode).toBe(2);
+      expect(JSON.parse(ioSync.getStdout()).violations[0]?.ruleId).toBe(
+        'gravity-compliance/invalid-cli-args',
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Rio round-1 regressions: restricted-entry-points (inline type imports, app relative paths, wildcard precedence, null exports, staged manifests, incomplete prefix, no duplicates, type-only import=require)', async () => {
+    const policyObj = makePolicy({
+      gravityAllowlist: {
+        '@gravity-ui/uikit': '7.51.1',
+        '@gravity-ui/markdown-editor': '14.0.0',
+      },
+      restrictedEntryPoints: [
+        {
+          entryPoint: '@example/ui',
+          deniedApps: ['apps/blocked/**'],
+        },
+        {
+          entryPoint: '@example/ui/editor',
+          loading: 'route',
+          package: '@gravity-ui/markdown-editor',
+          deniedApps: ['apps/blocked/**'],
+        },
+        {
+          entryPoint: '@example/ui/blocked-null',
+          package: 'blocked-pkg',
+        },
+        {
+          entryPoint: '@example/ui/features/special',
+          package: 'special-pkg',
+        },
+      ],
+    });
+    const policy = validatePolicy(policyObj);
+
+    const { root, policyPath } = createFixtureProject(
+      policyObj,
+      {
+        'packages/ui/package.json': JSON.stringify({
+          name: '@example/ui',
+          version: '0.1.0',
+          exports: {
+            '.': './src/index.ts',
+            './editor': './src/editor.ts',
+            './blocked-null': null,
+            './*': './src/generic/*.ts',
+            './features/*': './src/features/*.ts',
+          },
+        }),
+        'packages/ui/src/editor.ts': `export { Editor } from '@gravity-ui/markdown-editor';\n`,
+      },
+      { initGit: true },
+    );
+
+    try {
+      const { registry } = loadRegistry(root, policy);
+      const eslint = new ESLint({
+        cwd: root,
+        overrideConfigFile: true,
+        overrideConfig: createEslintConfig({ policy, registry, cwd: root, extendGravityConfig: false }),
+      });
+
+      // Findings 1 & 14: inline `{ type ... }` import and re-export are NOT exempted under loading: "route"
+      const [inlineImp] = await eslint.lintText(
+        `import { type EditorProps } from '@example/ui/editor';\nexport type P = EditorProps;\n`,
+        { filePath: path.join(root, 'apps/web/src/InlineType.ts') },
+      );
+      expect(inlineImp?.messages.map((m) => m.ruleId)).toEqual([
+        'gravity-compliance/restricted-entry-points',
+      ]);
+
+      const [inlineReexp] = await eslint.lintText(
+        `export { type EditorProps } from './editor';\n`,
+        { filePath: path.join(root, 'packages/ui/src/index.ts') },
+      );
+      expect(inlineReexp?.messages.map((m) => m.ruleId)).toEqual([
+        'gravity-compliance/restricted-entry-points',
+      ]);
+
+      // Finding 12: declaration-level `import type X = require(...)` IS exempted from loading: "route"
+      const [typeReq] = await eslint.lintText(
+        `import type Ed = require('@example/ui/editor');\nexport type E = Ed;\n`,
+        { filePath: path.join(root, 'apps/web/src/TypeReq.ts') },
+      );
+      expect(typeReq?.messages).toHaveLength(0);
+
+      // Finding 3: app file importing route-only entry via relative path is caught
+      const [appRel] = await eslint.lintText(
+        `import { Editor } from '../../../packages/ui/src/editor';\nexport { Editor };\n`,
+        { filePath: path.join(root, 'apps/web/src/Bypass.ts') },
+      );
+      expect(appRel?.messages.map((m) => m.ruleId)).toEqual([
+        'gravity-compliance/restricted-entry-points',
+      ]);
+
+      // Finding 8: most-specific wildcard `./features/*` wins over earlier `./*`
+      const [okSpecific] = await eslint.lintText(
+        `import 'special-pkg';\n`,
+        { filePath: path.join(root, 'packages/ui/src/features/special.ts') },
+      );
+      expect(okSpecific?.messages).toHaveLength(0);
+
+      const [badGeneric] = await eslint.lintText(
+        `import 'special-pkg';\n`,
+        { filePath: path.join(root, 'packages/ui/src/generic/features/special.ts') },
+      );
+      expect(badGeneric?.messages.map((m) => m.ruleId)).toEqual([
+        'gravity-compliance/restricted-entry-points',
+      ]);
+
+      // Finding 9: explicit `"./blocked-null": null` does NOT fall through to conventional `src/blocked-null/`
+      const [nullBlocked] = await eslint.lintText(
+        `import 'blocked-pkg';\n`,
+        { filePath: path.join(root, 'packages/ui/src/blocked-null/index.ts') },
+      );
+      expect(nullBlocked?.messages.map((m) => m.ruleId)).toEqual([
+        'gravity-compliance/restricted-entry-points',
+      ]);
+
+      // Findings 10 & 11: incomplete prefix distinguishes ambiguous reference; overlapping entries don't duplicate
+      const [ambiguous] = await eslint.lintText(
+        `export const f = (suffix: string) => import('@example/ui/editor' + suffix);\n`,
+        { filePath: path.join(root, 'apps/blocked/src/Amb.ts') },
+      );
+      // Matches `@example/ui/` (confirmed) + `@example/ui/editor` (unanalysable), each ONCE (not 4 times)
+      expect(ambiguous?.messages).toHaveLength(2);
+      expect(ambiguous?.messages.some((m) => m.message.includes('Unanalysable dynamic'))).toBe(true);
+
+      const [overlap] = await eslint.lintText(
+        `export const f = (name: string) => import('@example/ui/editor/' + name);\n`,
+        { filePath: path.join(root, 'apps/blocked/src/Overlap.ts') },
+      );
+      // Exactly 2 reports (one for `@example/ui`, one for `@example/ui/editor`), NOT 4
+      expect(overlap?.messages).toHaveLength(2);
+
+      // Finding 2: `check --staged` honors indexed `packages/ui/package.json`, ignoring unstaged edits
+      // Index maps `./editor` -> `./src/editor.ts`. Modify working-tree manifest to point to `./src/next-editor.ts` (unstaged!),
+      // then stage a harmless change in `packages/ui/src/editor.ts` that imports `@gravity-ui/markdown-editor`.
+      fs.writeFileSync(
+        path.join(root, 'packages/ui/package.json'),
+        JSON.stringify({
+          name: '@example/ui',
+          version: '0.1.0',
+          exports: {
+            '.': './src/index.ts',
+            './editor': './src/next-editor.ts',
+          },
+        }),
+      );
+      fs.writeFileSync(
+        path.join(root, 'packages/ui/src/editor.ts'),
+        `export { Editor } from '@gravity-ui/markdown-editor';\nexport const staged = true;\n`,
+      );
+      execFileSync('git', ['add', 'packages/ui/src/editor.ts'], { cwd: root, stdio: 'ignore' });
+
+      const ioStaged = createBufferIo();
+      const stagedCode = await runCli(
+        ['check', '--staged', '--boundary-only', '--policy', policyPath, '--format', 'json', '--no-typecheck'],
+        { cwd: root, io: ioStaged.io, skipCompanionDiscovery: true },
+      );
+      expect(stagedCode).toBe(0);
+      expect(JSON.parse(ioStaged.getStdout()).violations).toHaveLength(0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

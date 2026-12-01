@@ -415,6 +415,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
         cwd: absCwd,
         typeChecked,
         extendGravityConfig,
+        stagedManifests,
       });
       const eslint = new ESLint({
         cwd: absCwd,

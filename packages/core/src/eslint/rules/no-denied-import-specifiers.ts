@@ -68,6 +68,20 @@ export const noDeniedImportSpecifiersRule: Rule.RuleModule = {
         }
       },
 
+      TSImportType(node: AnyNode) {
+        const spec =
+          typeof node.source?.value === 'string'
+            ? (node.source.value as string)
+            : typeof node.argument?.literal?.value === 'string'
+              ? (node.argument.literal.value as string)
+              : typeof node.argument?.value === 'string'
+                ? (node.argument.value as string)
+                : null;
+        if (spec !== null) {
+          checkSpecifier(node, spec);
+        }
+      },
+
       ExportNamedDeclaration(node: AnyNode) {
         if (typeof node.source?.value === 'string') {
           checkSpecifier(node, node.source.value);

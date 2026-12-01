@@ -3,6 +3,7 @@ import path from 'node:path';
 import gravityBaseConfig from '@gravity-ui/eslint-config';
 import gravityA11yConfig from '@gravity-ui/eslint-config/a11y';
 import gravityReactConfig from '@gravity-ui/eslint-config/react';
+import typescriptParser from '@typescript-eslint/parser';
 import type { ESLint, Linter } from 'eslint';
 import { PACKAGE_NAME, PACKAGE_VERSION } from '../package-info.js';
 import {
@@ -46,15 +47,8 @@ export const eslintPlugin: ESLint.Plugin = {
   },
 };
 
-const TYPESCRIPT_PARSER = gravityBaseConfig.find(
-  (c) =>
-    Array.isArray(c.files) &&
-    c.files.some((f) => typeof f === 'string' && f.includes('.ts')) &&
-    c.languageOptions?.parser,
-)?.languageOptions?.parser as Linter.Parser | undefined;
-
 const BOUNDARY_LANGUAGE_OPTIONS: Linter.LanguageOptions = {
-  ...(TYPESCRIPT_PARSER ? { parser: TYPESCRIPT_PARSER } : {}),
+  parser: typescriptParser as unknown as Linter.Parser,
   parserOptions: {
     ecmaVersion: 'latest',
     sourceType: 'module',
@@ -78,6 +72,7 @@ export interface CreateEslintConfigOptions {
   typeChecked?: boolean;
   tsconfigPath?: string;
   extendGravityConfig?: boolean;
+  stagedManifests?: ReadonlyMap<string, string>;
 }
 
 const STYLESHEET_EXT_RE = /\.(css|scss|less|sass)$/i;
@@ -176,6 +171,7 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
     policy,
     registry,
     cwd,
+    ...(options.stagedManifests !== undefined ? { stagedManifests: options.stagedManifests } : {}),
   };
 
   const files = toJsTsGlobs(policy.sources.include);
