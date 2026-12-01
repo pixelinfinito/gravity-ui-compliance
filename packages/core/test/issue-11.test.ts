@@ -1110,13 +1110,23 @@ describe('Issue #11: eight adoption gaps', () => {
           'gravity-compliance/restricted-entry-points',
         ]);
 
-        // Array fallback skips invalid target ("../outside.js") and continues past partial conditional objects without `default`
+        // Array fallback skips invalid targets (including `%2e%2e` & `NODE_MODULES`), `null`, and `[]`,
+        // and tracks already-matched conditions across array elements so shadowed branches stay blocked.
         fs.writeFileSync(
           path.join(arrRoot, 'packages/ui/package.json'),
           JSON.stringify({
             name: '@example/ui',
             version: '0.1.0',
-            exports: ['../outside.js', { import: './src/esm.mts' }, './src/cjs.cts', './src/unreachable.ts'],
+            exports: [
+              '../outside.js',
+              './%2e%2e/x.js',
+              './NODE_MODULES/x.js',
+              null,
+              [],
+              { import: './src/esm.mts' },
+              { import: './src/shadowed.ts', default: './src/cjs.cts' },
+              './src/unreachable.ts',
+            ],
           }),
         );
         const eslintCondArr = new ESLint({
@@ -1141,11 +1151,46 @@ describe('Issue #11: eight adoption gaps', () => {
         ).toHaveLength(0);
         expect(
           (await eslintCondArr.lintText(`import 'arr-pkg';\n`, {
+            filePath: path.join(arrRoot, 'packages/ui/src/shadowed.ts'),
+          }))[0]?.messages.map((m) => m.ruleId),
+        ).toEqual(['gravity-compliance/restricted-entry-points']);
+        expect(
+          (await eslintCondArr.lintText(`import 'arr-pkg';\n`, {
             filePath: path.join(arrRoot, 'packages/ui/src/unreachable.ts'),
           }))[0]?.messages.map((m) => m.ruleId),
         ).toEqual(['gravity-compliance/restricted-entry-points']);
 
-        // `.jsx` export target maps to `.tsx` source equivalent (`dist/entry.jsx` -> `src/entry.tsx`)
+        // Conditional object respects JSON key insertion order: `default` shadows later keys
+        fs.writeFileSync(
+          path.join(arrRoot, 'packages/ui/package.json'),
+          JSON.stringify({
+            name: '@example/ui',
+            version: '0.1.0',
+            exports: { default: './src/first.ts', require: './src/shadowed.ts' },
+          }),
+        );
+        const eslintDefaultOrder = new ESLint({
+          cwd: arrRoot,
+          overrideConfigFile: true,
+          overrideConfig: createEslintConfig({
+            policy: arrPolicy,
+            registry: regArr,
+            cwd: arrRoot,
+            extendGravityConfig: false,
+          }),
+        });
+        expect(
+          (await eslintDefaultOrder.lintText(`import 'arr-pkg';\n`, {
+            filePath: path.join(arrRoot, 'packages/ui/src/first.ts'),
+          }))[0]?.messages,
+        ).toHaveLength(0);
+        expect(
+          (await eslintDefaultOrder.lintText(`import 'arr-pkg';\n`, {
+            filePath: path.join(arrRoot, 'packages/ui/src/shadowed.ts'),
+          }))[0]?.messages.map((m) => m.ruleId),
+        ).toEqual(['gravity-compliance/restricted-entry-points']);
+
+        // `.jsx` export target maps to `.tsx` and `.d.ts` source equivalents
         fs.writeFileSync(
           path.join(arrRoot, 'packages/ui/package.json'),
           JSON.stringify({
@@ -1167,6 +1212,11 @@ describe('Issue #11: eight adoption gaps', () => {
         expect(
           (await eslintJsx.lintText(`import 'arr-pkg';\n`, {
             filePath: path.join(arrRoot, 'packages/ui/src/entry.tsx'),
+          }))[0]?.messages,
+        ).toHaveLength(0);
+        expect(
+          (await eslintJsx.lintText(`import 'arr-pkg';\n`, {
+            filePath: path.join(arrRoot, 'packages/ui/src/entry.d.ts'),
           }))[0]?.messages,
         ).toHaveLength(0);
       } finally {

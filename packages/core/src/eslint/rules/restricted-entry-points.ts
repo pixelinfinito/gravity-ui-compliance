@@ -39,58 +39,153 @@ interface ManifestCache {
   manifest: ParsedPackageManifest | null;
 }
 
+// Mirrors Node's `invalidSegmentRegEx` in `PACKAGE_TARGET_RESOLVE`:
+// rejects `.`, `..`, percent-encoded `%2e`/`%2E` dot segments, and case-insensitive `node_modules`.
+const INVALID_EXPORT_SEGMENT_RE = /(^|\\|\/)((\.|%2e)(\.|%2e)?|node_modules)(\\|\/|$)/i;
+
 function isValidExportTargetString(target: string): boolean {
   if (!target.startsWith('./')) return false;
-  const segments = target.slice(2).split('/');
-  return !segments.some((seg) => seg === '..' || seg === '.' || seg === 'node_modules');
+  return !INVALID_EXPORT_SEGMENT_RE.test(target.slice(2));
+}
+
+type ExportEvalOutcome =
+  | { kind: 'target'; target: string }
+  | { kind: 'null' }
+  | { kind: 'undefined' }
+  | { kind: 'invalid' };
+
+interface ExportEvalState {
+  outcome: ExportEvalOutcome;
+  env: ReadonlyMap<string, boolean>;
+}
+
+const MAX_EXPORT_EVAL_STATES = 1024;
+
+function withCondition(
+  env: ReadonlyMap<string, boolean>,
+  key: string,
+  active: boolean,
+): Map<string, boolean> {
+  const next = new Map(env);
+  next.set(key, active);
+  return next;
 }
 
 /**
- * Collects valid export target strings from a Node `exports` target value.
- * Returns `true` if `value` unconditionally resolves (including an explicit `null` block
- * or empty array `[]`, which terminates any enclosing fallback array in Node),
- * or `false` if another runtime condition could fall through to a later array element.
+ * Symbolically evaluates a Node `exports` target value across condition assignments,
+ * following Node's `PACKAGE_TARGET_RESOLVE` rules:
+ * - `'target'`: resolved valid target path (stops enclosing object & array).
+ * - `'null'`: explicit `null`, empty array `[]`, or exhausted array (stops enclosing object,
+ *   but falls through enclosing array).
+ * - `'invalid'`: invalid target string or non-object primitive (stops enclosing object,
+ *   but is caught and skipped by enclosing array).
+ * - `'undefined'`: conditional object with no matching key (falls through both enclosing object
+ *   and enclosing array).
+ * - Conditional object keys are evaluated in JSON insertion order; `"default"` is always active
+ *   and shadows later keys unless it evaluates to `'undefined'`.
  */
-function collectExportTargetStrings(value: unknown, out: string[]): boolean {
+function evalExportTargetSymbolic(
+  value: unknown,
+  env: ReadonlyMap<string, boolean>,
+  budget: { remaining: number },
+): ExportEvalState[] {
   if (value === null) {
-    return true;
+    return [{ outcome: { kind: 'null' }, env }];
   }
   if (typeof value === 'string') {
-    if (!isValidExportTargetString(value)) return false;
-    out.push(value);
-    return true;
+    return [
+      {
+        outcome: isValidExportTargetString(value)
+          ? { kind: 'target', target: value }
+          : { kind: 'invalid' },
+        env,
+      },
+    ];
   }
   if (Array.isArray(value)) {
-    if (value.length === 0) return true;
-    // Node export arrays are ordered fallback lists: stop at the first unconditional resolution,
-    // while continuing past invalid targets or partial conditional objects lacking `default`.
-    for (const item of value) {
-      if (collectExportTargetStrings(item, out)) {
-        return true;
-      }
+    if (value.length === 0) {
+      return [{ outcome: { kind: 'null' }, env }];
     }
-    return false;
+    let activeEnvs: ReadonlyMap<string, boolean>[] = [env];
+    const results: ExportEvalState[] = [];
+    for (const item of value) {
+      if (activeEnvs.length === 0) break;
+      const nextActiveEnvs: ReadonlyMap<string, boolean>[] = [];
+      for (const curEnv of activeEnvs) {
+        const branchStates = evalExportTargetSymbolic(item, curEnv, budget);
+        for (const state of branchStates) {
+          if (state.outcome.kind === 'target') {
+            results.push(state);
+          } else {
+            // `'null'`, `'undefined'`, and `'invalid'` all fall through to the next array item in Node.
+            nextActiveEnvs.push(state.env);
+          }
+        }
+      }
+      activeEnvs = nextActiveEnvs;
+    }
+    for (const curEnv of activeEnvs) {
+      results.push({ outcome: { kind: 'null' }, env: curEnv });
+    }
+    return results;
   }
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>;
-    const preferredOrder = ['source', 'development', 'import', 'default', 'require', 'types'];
-    const seen = new Set<string>();
-    let defaultResolved = false;
-    for (const key of preferredOrder) {
-      if (key in record) {
-        seen.add(key);
-        const resolved = collectExportTargetStrings(record[key], out);
-        if (key === 'default') defaultResolved = resolved;
-      }
-    }
+    let activeEnvs: ReadonlyMap<string, boolean>[] = [env];
+    const results: ExportEvalState[] = [];
+
     for (const key of Object.keys(record)) {
-      if (!seen.has(key)) {
-        collectExportTargetStrings(record[key], out);
+      if (activeEnvs.length === 0) break;
+      const nextActiveEnvs: ReadonlyMap<string, boolean>[] = [];
+
+      for (const curEnv of activeEnvs) {
+        const known = key === 'default' ? true : curEnv.get(key);
+
+        if (known === true) {
+          const branchStates = evalExportTargetSymbolic(record[key], curEnv, budget);
+          for (const state of branchStates) {
+            if (state.outcome.kind === 'undefined') {
+              nextActiveEnvs.push(state.env);
+            } else {
+              results.push(state);
+            }
+          }
+        } else if (known === false) {
+          nextActiveEnvs.push(curEnv);
+        } else if (budget.remaining > 0) {
+          budget.remaining -= 1;
+          const trueEnv = withCondition(curEnv, key, true);
+          const branchStates = evalExportTargetSymbolic(record[key], trueEnv, budget);
+          for (const state of branchStates) {
+            if (state.outcome.kind === 'undefined') {
+              nextActiveEnvs.push(state.env);
+            } else {
+              results.push(state);
+            }
+          }
+          nextActiveEnvs.push(withCondition(curEnv, key, false));
+        }
       }
+      activeEnvs = nextActiveEnvs;
     }
-    return defaultResolved;
+
+    for (const curEnv of activeEnvs) {
+      results.push({ outcome: { kind: 'undefined' }, env: curEnv });
+    }
+    return results;
   }
-  return false;
+  return [{ outcome: { kind: 'invalid' }, env }];
+}
+
+function collectExportTargetStrings(value: unknown, out: string[]): void {
+  const seen = new Set<string>(out);
+  const states = evalExportTargetSymbolic(value, new Map(), { remaining: MAX_EXPORT_EVAL_STATES });
+  for (const state of states) {
+    if (state.outcome.kind === 'target' && !seen.has(state.outcome.target)) {
+      seen.add(state.outcome.target);
+      out.push(state.outcome.target);
+    }
+  }
 }
 
 /**
@@ -196,15 +291,19 @@ function expandTargetToSourceCandidates(relTarget: string, dsPath: string): stri
     }
     if (/\.mjs$/i.test(p)) {
       candidates.add(p.replace(/\.mjs$/i, '.mts'));
+      candidates.add(p.replace(/\.mjs$/i, '.d.mts'));
     } else if (/\.cjs$/i.test(p)) {
       candidates.add(p.replace(/\.cjs$/i, '.cts'));
+      candidates.add(p.replace(/\.cjs$/i, '.d.cts'));
     } else if (/\.js$/i.test(p)) {
       candidates.add(p.replace(/\.js$/i, '.ts'));
       candidates.add(p.replace(/\.js$/i, '.tsx'));
+      candidates.add(p.replace(/\.js$/i, '.d.ts'));
       candidates.add(p.replace(/\.js$/i, '.jsx'));
     } else if (/\.jsx$/i.test(p)) {
       candidates.add(p.replace(/\.jsx$/i, '.tsx'));
       candidates.add(p.replace(/\.jsx$/i, '.ts'));
+      candidates.add(p.replace(/\.jsx$/i, '.d.ts'));
     }
   };
 
@@ -316,8 +415,12 @@ function resolveManifestFieldFile(
 
   const probeCandidates = buildManifestFieldProbeCandidates(relTarget, dsPath);
   if (fileExists === null) {
-    // Caller supplied `stagedManifests` without `stagedFiles`: return static candidate set for this field
-    return probeCandidates;
+    // Caller supplied `stagedManifests` without `stagedFiles`: only resolve explicit-extension
+    // targets statically rather than treating mutually exclusive extensionless probes as simultaneous owners.
+    if (/\.(?:d\.[cm]?ts|[cm]?[jt]sx?)$/i.test(relTarget)) {
+      return expandTargetToSourceCandidates(relTarget, dsPath);
+    }
+    return null;
   }
 
   for (const cand of probeCandidates) {
@@ -340,13 +443,23 @@ function resolveRootEntryFallback(
   manifest: ParsedPackageManifest | null,
   fileExists: ((relPath: string) => boolean) | null,
 ): string[] {
+  let hasDeclaredManifestField = false;
   if (manifest) {
     for (const field of [manifest.types, manifest.typings, manifest.module, manifest.main]) {
+      if (typeof field === 'string' && field.trim()) {
+        hasDeclaredManifestField = true;
+      }
       const resolved = resolveManifestFieldFile(dsPath, dsDir, cwd, field, fileExists);
       if (resolved) {
         return resolved;
       }
     }
+  }
+
+  if (fileExists === null && hasDeclaredManifestField) {
+    // Manifest declared explicit field(s) that could not be disambiguated without `stagedFiles`:
+    // fail closed rather than falling back to conventional `src/index.*`.
+    return [];
   }
 
   if (fileExists !== null) {
