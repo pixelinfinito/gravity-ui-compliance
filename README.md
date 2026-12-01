@@ -11,14 +11,15 @@
 **Gravity UI Compliance** enforces design-system boundaries deterministically through a single versioned consumer policy file (`gravity-ui-compliance.policy.json`). The engine contains **zero consumer-specific names or hardcoded paths** and is designed around **wrapper mode** ([ADR 0008](./docs/adr/0008-policy-driven-engine.md)):
 
 - **Single design-system boundary:** One design-system package wraps `@gravity-ui/*`; application code imports only from that wrapper package.
-- **Fail-closed policy:** Unknown policy fields, unsupported selectors, and unanalysable inputs fail explicitly rather than passing silently.
+- **Strict policy validation:** Unknown policy fields, unsupported selectors, and malformed policy files fail closed on load rather than passing silently. (Individual static AST rules—such as `no-hardcoded-colors`—skip dynamically computed expressions they cannot statically evaluate.)
 - **Two-speed execution:** Pure-AST ESLint and Stylelint rules run fast for `--staged` pre-commit hooks, `--changed` agent stop hooks, and `< 200 ms` Truecanvas live watch; full `tsc --noEmit` type-checking and dependency/build audits run in CI.
-- **Zero `postinstall` hooks:** Installed `@gravity-ui/*` kits and design-system exports are extracted lazily from local `node_modules` and cached by lockfile hash.
+- **Zero `postinstall` hooks:** The lazy registry extracts allowlisted `@gravity-ui/*` metadata from local `node_modules` and wrapper exports from `policy.designSystem.path`, caching by lockfile and wrapper-source hashes so wrapper edits invalidate the cache even when the lockfile is unchanged.
 
 ```mermaid
 flowchart LR
     Policy["gravity-ui-compliance.policy.json"] --> Reg
-    NM["Local node_modules\n(@gravity-ui/* + wrapper package)"] --> Reg["Lazy Lockfile-Hashed\nPackage Registry"]
+    NM["Local node_modules\n(allowlisted @gravity-ui/*)"] --> Reg["Lazy Cached\nPackage Registry"]
+    DS["Workspace wrapper source\n(policy.designSystem.path)"] --> Reg
 
     subgraph Core["@pixelinfinito/gravity-ui-compliance"]
         Reg --> Fast["Pure-AST Fast Path\n(ESLint + Stylelint)"]
@@ -37,12 +38,12 @@ flowchart LR
 
 ## Packages
 
-| Package | Version | Node | Description | Exports |
-| --- | --- | --- | --- | --- |
-| [`@pixelinfinito/gravity-ui-compliance`](./packages/core/README.md) | `0.1.2` | `^20.9.0 \|\| >=21.1.0` | Core policy-driven compliance engine (ESLint, Stylelint, lazy registry, CLI) | `.`, `./eslint`, `./stylelint`, `./registry`, `gravity-ui-lint` |
-| [`@pixelinfinito/gravity-ui-compliance-truecanvas`](./packages/truecanvas/README.md) | `0.1.2` | `>=22.0.0` | Slim Truecanvas (`0.7.2`) companion: live watch, attribute-synced Gravity provider, dev overlay, starter bundle, and production-build isolation audit | `.`, `./watch`, `./audit`, `./provider`, `./overlay`, `./starter`, `./cli`, `./version` |
+| Package | Version | Node | Description | Module Exports | CLI Bin |
+| --- | --- | --- | --- | --- | --- |
+| [`@pixelinfinito/gravity-ui-compliance`](./packages/core/README.md) | `0.1.2` | `^20.9.0 \|\| >=21.1.0` | Core policy-driven compliance engine (ESLint, Stylelint, lazy registry, CLI) | `.`, `./eslint`, `./stylelint`, `./registry` | `gravity-ui-lint` |
+| [`@pixelinfinito/gravity-ui-compliance-truecanvas`](./packages/truecanvas/README.md) | `0.1.2` | `>=22.0.0` | Slim Truecanvas (`0.7.2`) companion: live watch, attribute-synced Gravity provider, dev overlay, starter bundle, and production-build isolation audit | `.`, `./watch`, `./audit`, `./provider`, `./overlay`, `./starter`, `./cli`, `./version` | — *(extends `gravity-ui-lint`)* |
 
-Both packages are published to **npmjs** and **GitHub Packages** via OIDC Trusted Publishing (see [Releasing & Registry Installation](./docs/releasing.md)).
+Both packages are published to **npmjs** (via OIDC Trusted Publishing with provenance) and **GitHub Packages** (via `GITHUB_TOKEN`; see [Releasing & Registry Installation](./docs/releasing.md)).
 
 ---
 
@@ -99,13 +100,17 @@ npx gravity-ui-lint check --format json --no-typecheck
 npx gravity-ui-lint sync-registry     # Force rebuild of the lockfile-hashed registry cache
 ```
 
-Every failing run writes a compact **3-line summary footer** to `stderr` (violation count, primary location, and reproduction command) for tight hook and Truecanvas Git panel output.
+`check`, `sync-registry`, `audit-build`, and invalid-argument errors write a compact **3-line summary footer** to `stderr` (violation count, primary location, and a command hint such as a reproduction command or `--help`) for tight hook and Truecanvas Git panel output. (`watch --with-truecanvas` may instead print a child-exit diagnostic and return the Truecanvas child process's exit code directly.)
 
 ### 4. Add the GitHub Action
 
 This repository ships a composite GitHub Action ([`action.yml`](./action.yml)) that runs the CLI from your project's lockfile, posts a job summary table, annotates violations inline, and outputs `gate-violations`. Pin it to a reviewed commit SHA:
 
 ```yaml
+on:
+  push:
+  pull_request:
+
 permissions:
   contents: read
 
@@ -118,12 +123,14 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      # Optional: if enabling `audit-build: 'true'` below, install
+      # `@pixelinfinito/gravity-ui-compliance-truecanvas` and run your
+      # production build step here first (for example: `- run: npm run build`).
       - uses: pixelinfinito/gravity-ui-compliance@<full-commit-sha>
         with:
           working-directory: .
           policy: gravity-ui-compliance.policy.json
           typecheck: 'true'
-          # Optional: audit a production build for leaked Truecanvas code
           # audit-build: 'true'
 ```
 
@@ -140,11 +147,11 @@ Layered on top of `@gravity-ui/eslint-config`, `@gravity-ui/eslint-config/react`
 | `no-direct-gravity-import` | Blocks direct `@gravity-ui/*` imports outside `designSystem.path` and suggests the matching wrapper export (or adding it to the wrapper). |
 | `restricted-entry-points` | Enforces per-app allow/deny rules on design-system entry points. |
 | `no-forbidden-intrinsic-elements` | Flags policy-configured raw HTML elements/selectors (e.g. `button`, `input[type="date"]`) with suggest-only wrapper replacements. |
-| `no-forbidden-intrinsic-props` | Flags forbidden interactive/intrinsic props (e.g. `on*`) on raw HTML elements outside the configured `accessibilityException` path. |
+| `no-forbidden-intrinsic-props` | Flags forbidden interactive/intrinsic props (e.g. `on*`) on raw HTML elements outside `designSystem.path`; inside `accessibilityException.path`, only props matching `allowedIntrinsicProps` are exempt when that list is non-empty. |
 | `no-restyle` | Prevents restyling wrapped design-system components via forbidden props (such as `className` or `style`) when enabled in policy. |
-| `valid-component-props` | Guards against invalid prop spreads and unsafe type escapes (`as any`, etc.). |
-| `no-hardcoded-colors` | Flags policy-configured color literals (`hex`, `rgb`, `rgba`, `hsl`, `hsla`, `named`, `hwb`, `lab`, `lch`, `oklab`, `oklch`) in JSX/inline styles; suggest-only, never auto-fixed. |
-| `no-unknown-tokens` | Validates CSS custom property references against the extracted Gravity/design-system token registry. |
+| `valid-component-props` | Checks named JSX props and statically known inline spread keys against extracted component prop contracts, and flags explicit `as any` casts on JSX spreads (arbitrary opaque `{...props}` spreads are checked by `tsc --noEmit`). |
+| `no-hardcoded-colors` | Flags policy-configured color literals (`hex`, `rgb`, `rgba`, `hsl`, `hsla`, `named`, `hwb`, `lab`, `lch`, `oklab`, `oklch`) in static JSX/inline styles; suggest-only, never auto-fixed. |
+| `no-unknown-tokens` | Rejects `--_` private CSS variable references and checks static inline-style `var(--...)` references matching owned prefixes against CSS variables extracted from allowlisted `@gravity-ui/*` packages (unrelated app-local prefixes are left alone). |
 | `no-raw-suppressions` | Unconditionally bans raw `eslint-disable*`, `@ts-ignore`, `@ts-expect-error`, and `@ts-nocheck` comments. |
 
 ### Stylelint Rules (`@pixelinfinito/gravity-ui-compliance/stylelint`)
@@ -154,19 +161,18 @@ Layered on top of `@gravity-ui/stylelint-config`:
 | Rule | What It Enforces |
 | --- | --- |
 | `no-hardcoded-colors` | Flags policy-configured raw color literals in stylesheets with semantic Gravity token suggestions (never auto-fixed). |
-| `no-unknown-tokens` | Validates CSS `var(--...)` references against extracted public tokens. |
+| `no-unknown-tokens` | Rejects `--_` private variable names and validates owned-prefix `var(--...)` references against declared CSS variables from allowlisted `@gravity-ui/*` packages (other app-local prefixes are left alone). |
 | `no-unsafe-overrides` | Blocks selectors targeting `forbiddenClassPrefixes` and dynamically extracted internal Gravity kit class prefixes. |
 | `no-raw-suppressions` | Unconditionally bans raw `stylelint-disable*` comments. |
 
 ### CLI & CI Checks
 
 - **Dependency & version pin check:** Verifies installed `@gravity-ui/*` packages match `gravityAllowlist` exact versions and rejects `deniedLibraries`.
-- **TypeScript check:** Runs `tsc --noEmit` (enabled by default on full checks; toggleable via `--typecheck` / `--no-typecheck`).
-- **Truecanvas `routeDir` check:** Fails if the generated Truecanvas route directory is tracked by Git.
-- **Truecanvas companion checks** (when `@pixelinfinito/gravity-ui-compliance-truecanvas` is installed):
-  - `gravity-ui-lint watch --with-truecanvas` — `< 200 ms` live compliance watcher with optional dev overlay (`--overlay-port`, `--diagnostics-file`).
-  - `gravity-ui-lint audit-build` — verifies production Next.js or Vite build outputs contain zero Truecanvas runtime or route artifacts.
-  - Enforces the pinned `truecanvas@0.7.2` peer version.
+- **TypeScript check:** Runs `tsc --noEmit` against `tsconfig.json` in the working directory when present (enabled by default on full checks; skipped if `tsconfig.json` is absent; toggleable via `--typecheck` / `--no-typecheck`).
+- **Truecanvas `routeDir` check:** When `policy.truecanvas.enabled` is `true`, fails if any Git-indexed files exist under the configured `routeDir` (installing the companion alone does not enable this check).
+- **Truecanvas companion commands** (when `@pixelinfinito/gravity-ui-compliance-truecanvas` is installed):
+  - `gravity-ui-lint watch --with-truecanvas` — verifies the resolved `truecanvas@0.7.2` version on startup and runs the `< 200 ms` live compliance watcher with optional dev overlay (`--overlay-port`, `--diagnostics-file`).
+  - `gravity-ui-lint audit-build` — scans Next.js or Vite build manifests, output paths, and bundle text for known Truecanvas route and runtime markers.
 
 ---
 
@@ -223,7 +229,7 @@ npm run test:release  # Clean build + full test suite
 - **Completed & archived:** Phase 0 (verification spikes & ADRs), Phase 1 (policy-driven gate core), and Phase 1b (slim Truecanvas companion) are implemented, tested, released (`v0.1.2`), and archived under [`openspec/changes/archive/`](./openspec/changes/archive/).
 - **Next ([`phase-2-token-depth-and-rollout`](./openspec/changes/phase-2-token-depth-and-rollout/proposal.md)):** Evidence-driven **pilot feedback**—adding policy-driven rules only for concrete violations observed escaping during pilot adoption.
 - **Deferred ([`openspec/backlog.md`](./openspec/backlog.md)):** Legacy baseline ceilings, time-limited waiver manifests, speculative token-depth/advisory rules, Tailwind token bridge, and Truecanvas MCP proxy remain documented with explicit revival triggers.
-- **Architecture decisions:** [`docs/adr/0001`–`0008`](./docs/adr/0008-policy-driven-engine.md) · [Phase 0 Findings](./docs/phase-0-findings.md) · [Truecanvas Guide](./docs/truecanvas-prototyping.md) · [Releasing Guide](./docs/releasing.md)
+- **Architecture decisions:** [`docs/adr/0001`–`0008`](./docs/adr/) · [Phase 0 Findings](./docs/phase-0-findings.md) · [Truecanvas Guide](./docs/truecanvas-prototyping.md) · [Releasing Guide](./docs/releasing.md)
 
 ---
 
