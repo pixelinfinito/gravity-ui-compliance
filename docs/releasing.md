@@ -5,21 +5,21 @@
 1. Update both package versions together. Run the command from the repository root, substituting the intended release version.
 
    ```sh
-   npm version 0.1.1 --workspaces --no-git-tag-version
+   npm version 0.1.2 --workspaces --no-git-tag-version
    ```
 
-   Both packages are already at `0.1.0` for the first release. Check that the core peer range in `packages/truecanvas/package.json` accepts the new version and update it if needed. Run `npm install --package-lock-only` and commit the two manifests and root lockfile together.
+   Check that the core peer range in `packages/truecanvas/package.json` accepts the new version and update it if needed. Run `npm install --package-lock-only` and commit the two manifests and root lockfile together.
 
-2. Ensure the `pixelinfinito` scope is owned on npmjs.com and add the repository secret `NPM_TOKEN` with granular publish rights limited to that scope. npm provenance requires the source repository to be public.
-3. Once the release workflow is on the default branch, open **Actions → Release packages → Run workflow**, select the branch containing the release candidate, and leave `dry_run` set to `true`. The job checks both versions and their peer range, runs `npm ci`, builds from a clean tree, tests, and verifies both tarballs in isolated installs. The run summary lists the tarball contents and sizes.
-4. After the dry run passes and the release commit is on the default branch, the owner pushes the version tag. For the first release, run these commands with that commit checked out.
+2. In each npm package's **Settings → Trusted Publisher**, authorize GitHub Actions for owner `pixelinfinito`, repository `gravity-ui-compliance`, and workflow filename `release.yml`. Leave the environment blank and enable **Allow npm publish**. Each configuration must complete its first successful OIDC publish within two days. npm provenance requires a public source repository. [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)
+3. Once the release candidate is on `main`, open **Actions → Release packages → Run workflow**, select `main`, and leave `dry_run` set to `true`. The job runs `npm ci`, checks both versions and their peer range, builds from a clean tree, tests, and verifies both tarballs in isolated installs. The run summary lists the tarball contents and sizes.
+4. After the dry run passes, the owner tags the exact commit shown in that run. Use the version from the run's **Validate release tag and peer range** step. For example, for `0.1.2`, run the following with the verified commit checked out.
 
    ```sh
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v0.1.2
+   git push origin refs/tags/v0.1.2
    ```
 
-The tag must equal both package versions with a leading `v`. CI publishes the verified core tarball to npmjs with provenance and then to GitHub Packages. It uses the same registry order for the Truecanvas tarball. If a publish reports a version conflict, CI confirms that exact version on that registry and continues. Other errors fail the run. Rerun a failed tag workflow to resume. Once both packages are available in both registries, CI creates the GitHub Release with generated notes and points the corresponding major action tag (for example, `v0`) at the released commit.
+The tag must equal both package versions with a leading `v`. CI publishes the verified core tarball to npmjs using OIDC with provenance, then to GitHub Packages using the workflow's `GITHUB_TOKEN`. It uses the same registry order for the Truecanvas tarball. If a publish reports a version conflict, CI confirms that exact version on that registry and continues. Other errors fail the run. Rerun a failed publish to resume from the same tagged commit. If the tag points at a commit with mismatched versions, prepare and push a new release tag once the corrected versions are on `main`. Once both packages are available in both registries, CI creates the GitHub Release with generated notes and points the corresponding major action tag (for example, `v0`) at the released commit.
 
 ## Install from npmjs
 

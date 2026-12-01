@@ -6,15 +6,24 @@ package=$2
 version=$3
 tarball=$4
 flags=()
-if [[ "$registry" == https://registry.npmjs.org ]]; then
-  flags+=(--provenance --access public)
-fi
 
 temp_dir=$(mktemp -d)
 trap 'rm -rf -- "$temp_dir"' EXIT
 export NPM_CONFIG_USERCONFIG="$temp_dir/npmrc"
-# npm expands the variable at runtime. The configuration file contains only the placeholder.
-printf '%s\n' "//${registry#https://}/:_authToken=\${NODE_AUTH_TOKEN}" > "$NPM_CONFIG_USERCONFIG"
+
+case "$registry" in
+  https://registry.npmjs.org)
+    flags+=(--provenance --access public)
+    ;;
+  https://npm.pkg.github.com)
+    # npm expands the variable at runtime. The file contains only the placeholder.
+    printf '%s\n' "//npm.pkg.github.com/:_authToken=\${NODE_AUTH_TOKEN}" > "$NPM_CONFIG_USERCONFIG"
+    ;;
+  *)
+    echo "::error::Unsupported publish registry: $registry"
+    exit 1
+    ;;
+esac
 
 publish_log="$temp_dir/publish.log"
 if npm publish "$tarball" "${flags[@]}" --registry "$registry" > "$publish_log" 2>&1; then
