@@ -20,8 +20,14 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run build
-      - name: Link the workspace CLI after building its binary
-        run: npm rebuild --workspace @pixelinfinito/gravity-ui-compliance --ignore-scripts
+      - name: Install the packed CLI for the fixtures
+        shell: bash
+        run: |
+          fixture_root="$GITHUB_WORKSPACE/node_modules/neutral-fixtures"
+          mkdir -p "$fixture_root"
+          archive=$(npm pack --workspace @pixelinfinito/gravity-ui-compliance \
+            --ignore-scripts --loglevel error --pack-destination "$RUNNER_TEMP")
+          npm install --prefix "$fixture_root" --save-dev --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/$archive"
       - name: Prepare neutral consumer fixtures
         run: |
           node --input-type=module <<'JS'
