@@ -209,11 +209,19 @@ function evalExportTargetSymbolic(
   return [{ outcome: { kind: 'invalid' }, env }];
 }
 
+const ENCODED_SEPARATOR_RE = /%2f|%5c/i;
+
 function collectExportTargetStrings(value: unknown, out: string[]): void {
   const seen = new Set<string>(out);
   const states = evalExportTargetSymbolic(value, new Map(), { remaining: MAX_EXPORT_EVAL_STATES });
   for (const state of states) {
-    if (state.outcome.kind === 'target' && !seen.has(state.outcome.target)) {
+    if (
+      state.outcome.kind === 'target' &&
+      // Targets with encoded path separators (`%2f`/`%5c`) stop array fallback in Node, then fail
+      // with `ERR_INVALID_MODULE_SPECIFIER`, so exclude them from ownership after selection.
+      !ENCODED_SEPARATOR_RE.test(state.outcome.target) &&
+      !seen.has(state.outcome.target)
+    ) {
       seen.add(state.outcome.target);
       out.push(state.outcome.target);
     }
@@ -243,7 +251,11 @@ function matchPackageExportSubpath(
 ): string[] | null {
   if (exportsField === undefined || exportsField === null) return null;
   if (typeof exportsField === 'string') {
-    return subpath === '.' && isValidExportTargetString(exportsField) ? [exportsField] : [];
+    return subpath === '.' &&
+      isValidExportTargetString(exportsField) &&
+      !ENCODED_SEPARATOR_RE.test(exportsField)
+      ? [exportsField]
+      : [];
   }
   if (Array.isArray(exportsField)) {
     if (subpath !== '.') return [];
@@ -258,6 +270,10 @@ function matchPackageExportSubpath(
   const record = exportsField as Record<string, unknown>;
   const keys = Object.keys(record);
   const isSubpathMap = keys.some((k) => k.startsWith('.'));
+  if (isSubpathMap && keys.some((k) => !k.startsWith('.'))) {
+    // Node rejects exports objects that mix subpath keys (`.`-prefixed) with condition/other keys.
+    return [];
+  }
 
   if (!isSubpathMap) {
     if (subpath !== '.') return [];
@@ -446,8 +462,8 @@ function resolveManifestFieldFile(
   if (relTarget !== dsPath && !relTarget.startsWith(`${dsPath}/`)) return null;
 
   if (fileExists === null) {
-    // Caller supplied `stagedManifests` without `stagedFiles`: resolve explicit-extension targets
-    // statically, and fail closed (`[]`) for extensionless targets inside `dsPath` so lower-priority
+    // Caller supplied `stagedManifests` without `stagedFiles`: resolve targets with a recognized
+    // JS/TS/declaration extension statically, and fail closed (`[]`) otherwise so lower-priority
     // manifest fields or conventional `src/index.*` are not incorrectly granted ownership.
     if (/\.(?:d\.[cm]?ts|[cm]?[jt]sx?)$/i.test(relTarget)) {
       return expandTargetToSourceCandidates(relTarget, dsPath);
