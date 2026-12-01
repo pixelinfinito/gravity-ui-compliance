@@ -3,5 +3,6 @@ node_modules/
 .truecanvas/
 spikes/phase-0/truecanvas-next/app/truecanvas/
 dist/
+/packages/*/LICENSE
 *.tsbuildinfo
 .DS_Store

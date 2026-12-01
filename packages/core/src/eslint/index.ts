@@ -4,6 +4,7 @@ import gravityBaseConfig from '@gravity-ui/eslint-config';
 import gravityA11yConfig from '@gravity-ui/eslint-config/a11y';
 import gravityReactConfig from '@gravity-ui/eslint-config/react';
 import type { ESLint, Linter } from 'eslint';
+import { PACKAGE_NAME, PACKAGE_VERSION } from '../package-info.js';
 import {
   loadPolicyFile,
   NormalizedPolicy,
@@ -25,8 +26,8 @@ export * from './context.js';
 
 export const eslintPlugin: ESLint.Plugin = {
   meta: {
-    name: '@pixelinfinito/gravity-ui-compliance',
-    version: '0.1.0',
+    name: PACKAGE_NAME,
+    version: PACKAGE_VERSION,
   },
   rules: {
     'no-direct-gravity-import': noDirectGravityImportRule,

@@ -1,6 +1,4 @@
-export const PACKAGE_NAME = '@pixelinfinito/gravity-ui-compliance';
-export const PACKAGE_VERSION = '0.1.0';
-
+export * from './package-info.js';
 export * from './policy/index.js';
 export * from './registry/index.js';
 export * from './checks/colors.js';

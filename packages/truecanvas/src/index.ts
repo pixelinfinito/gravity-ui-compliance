@@ -1,5 +1,12 @@
-export const PACKAGE_NAME = '@pixelinfinito/gravity-ui-compliance-truecanvas';
-export const PACKAGE_VERSION = '0.1.0';
+import { createRequire } from 'node:module';
+
+const manifest = createRequire(import.meta.url)('../package.json') as {
+  name: string;
+  version: string;
+};
+
+export const PACKAGE_NAME = manifest.name;
+export const PACKAGE_VERSION = manifest.version;
 
 // Keep root exports strictly React-free so Node/CLI callers work when optional peer `react`
 // is absent. Import React UI components from `/provider` and `/overlay`.

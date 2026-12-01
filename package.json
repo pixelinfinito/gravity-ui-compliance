@@ -7,10 +7,12 @@
     "packages/*"
   ],
   "scripts": {
+    "clean": "node -e \"for (const dir of ['packages/core/dist', 'packages/truecanvas/dist']) require('node:fs').rmSync(dir, { recursive: true, force: true })\"",
     "build": "npm --workspace @pixelinfinito/gravity-ui-compliance run build && npm --workspace @pixelinfinito/gravity-ui-compliance-truecanvas run build",
     "typecheck": "npm --workspace @pixelinfinito/gravity-ui-compliance run build && npm --workspace @pixelinfinito/gravity-ui-compliance-truecanvas run typecheck",
     "pretest": "npm run build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:release": "npm run clean && npm test"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
@@ -21,6 +23,7 @@
     "prettier": "^3.5.3",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
+    "semver": "^7.8.6",
     "stylelint": "^16.18.0",
     "typescript": "5.8.3",
     "vitest": "^3.1.0"

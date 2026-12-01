@@ -1,0 +1,54 @@
+name: Consumer action fixtures
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  neutral-fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+      - name: Link the workspace CLI after building its binary
+        run: npm rebuild --workspace @pixelinfinito/gravity-ui-compliance --ignore-scripts
+      - name: Prepare neutral consumer fixtures
+        run: |
+          node --input-type=module <<'JS'
+          import { createBaseNeutralRepo, invalidCases, validFiles } from './packages/core/test/fixtures/neutral.mjs';
+          createBaseNeutralRepo(validFiles, 'node_modules/neutral-fixtures/valid');
+          createBaseNeutralRepo(invalidCases[0].files, 'node_modules/neutral-fixtures/invalid');
+          JS
+      - name: Valid fixture passes
+        id: valid
+        uses: ./
+        with:
+          working-directory: node_modules/neutral-fixtures/valid
+          typecheck: 'false'
+      - name: Invalid fixture triggers the gate
+        id: invalid
+        uses: ./
+        continue-on-error: true
+        with:
+          working-directory: node_modules/neutral-fixtures/invalid
+          typecheck: 'false'
+      - name: Verify the fixture outcomes and gate counts
+        if: always()
+        env:
+          VALID_OUTCOME: ${{ steps.valid.outcome }}
+          VALID_GATE_COUNT: ${{ steps.valid.outputs.gate-violations }}
+          INVALID_OUTCOME: ${{ steps.invalid.outcome }}
+          INVALID_GATE_COUNT: ${{ steps.invalid.outputs.gate-violations }}
+        run: |
+          [[ "$VALID_OUTCOME" == success && "$VALID_GATE_COUNT" == 0 ]]
+          [[ "$INVALID_OUTCOME" == failure && "$INVALID_GATE_COUNT" == 1 ]]
