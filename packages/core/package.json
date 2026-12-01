@@ -1,6 +1,6 @@
 {
   "name": "@pixelinfinito/gravity-ui-compliance",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Policy-driven compliance gate for Gravity UI wrapper-mode projects (ESLint, Stylelint, lazy registry, and CLI).",
   "repository": {
     "type": "git",
