@@ -834,10 +834,6 @@ describe('Issue #11: eight adoption gaps', () => {
           package: 'blocked-pkg',
         },
         {
-          entryPoint: '@example/ui/omitted',
-          package: 'omitted-pkg',
-        },
-        {
           entryPoint: '@example/ui/features/special',
           package: 'special-pkg',
         },
@@ -1007,25 +1003,22 @@ describe('Issue #11: eight adoption gaps', () => {
       expect(stagedCode).toBe(0);
       expect(JSON.parse(ioStaged.getStdout()).violations).toHaveLength(0);
 
-      // Authoritative exports omitting root `.` blocks root ownership (does not fall back to src/index.ts)
-      const rootOmittedPolicy = validatePolicy(
-        makePolicy({
-          restrictedEntryPoints: [{ entryPoint: '@example/ui', package: 'root-only-pkg' }],
+      // Authoritative exports omitting root `.` or a non-root subpath `./omitted` blocks ownership (no fallback)
+      const rootOmittedPolicyObj = makePolicy({
+        restrictedEntryPoints: [
+          { entryPoint: '@example/ui', package: 'root-only-pkg' },
+          { entryPoint: '@example/ui/omitted', package: 'omitted-pkg' },
+        ],
+      });
+      const rootOmittedPolicy = validatePolicy(rootOmittedPolicyObj);
+      const { root: omittedRoot } = createFixtureProject(rootOmittedPolicyObj, {
+        'packages/ui/package.json': JSON.stringify({
+          name: '@example/ui',
+          version: '0.1.0',
+          main: './src/index.ts',
+          exports: { './editor': './src/editor.ts' },
         }),
-      );
-      const { root: omittedRoot } = createFixtureProject(
-        makePolicy({
-          restrictedEntryPoints: [{ entryPoint: '@example/ui', package: 'root-only-pkg' }],
-        }),
-        {
-          'packages/ui/package.json': JSON.stringify({
-            name: '@example/ui',
-            version: '0.1.0',
-            main: './src/index.ts',
-            exports: { './editor': './src/editor.ts' },
-          }),
-        },
-      );
+      });
       try {
         const { registry: regOm } = loadRegistry(omittedRoot, rootOmittedPolicy);
         const eslintOm = new ESLint({
@@ -1045,11 +1038,79 @@ describe('Issue #11: eight adoption gaps', () => {
         expect(blockedRoot?.messages.map((m) => m.ruleId)).toEqual([
           'gravity-compliance/restricted-entry-points',
         ]);
+        const [blockedSubpath] = await eslintOm.lintText(
+          `import 'omitted-pkg';\n`,
+          { filePath: path.join(omittedRoot, 'packages/ui/src/omitted.ts') },
+        );
+        expect(blockedSubpath?.messages.map((m) => m.ruleId)).toEqual([
+          'gravity-compliance/restricted-entry-points',
+        ]);
       } finally {
         fs.rmSync(omittedRoot, { recursive: true, force: true });
       }
 
-      // Top-level `"exports": null` + extensionless `"main": "./src/public"` resolves `src/public.ts` in BOTH full and `--staged` modes
+      // Root export array grants ownership ONLY to the first valid alternative; invalid primitive `exports: false` blocks
+      const arrPolicyObj = makePolicy({
+        restrictedEntryPoints: [{ entryPoint: '@example/ui', package: 'arr-pkg' }],
+      });
+      const arrPolicy = validatePolicy(arrPolicyObj);
+      const { root: arrRoot } = createFixtureProject(arrPolicyObj, {
+        'packages/ui/package.json': JSON.stringify({
+          name: '@example/ui',
+          version: '0.1.0',
+          exports: ['./src/public.ts', './src/internal.ts'],
+        }),
+      });
+      try {
+        const { registry: regArr } = loadRegistry(arrRoot, arrPolicy);
+        const eslintArr = new ESLint({
+          cwd: arrRoot,
+          overrideConfigFile: true,
+          overrideConfig: createEslintConfig({
+            policy: arrPolicy,
+            registry: regArr,
+            cwd: arrRoot,
+            extendGravityConfig: false,
+          }),
+        });
+        const [okFirst] = await eslintArr.lintText(`import 'arr-pkg';\n`, {
+          filePath: path.join(arrRoot, 'packages/ui/src/public.ts'),
+        });
+        expect(okFirst?.messages).toHaveLength(0);
+        const [badSecond] = await eslintArr.lintText(`import 'arr-pkg';\n`, {
+          filePath: path.join(arrRoot, 'packages/ui/src/internal.ts'),
+        });
+        expect(badSecond?.messages.map((m) => m.ruleId)).toEqual([
+          'gravity-compliance/restricted-entry-points',
+        ]);
+
+        // Primitive `exports: false` must NOT fall back to `src/index.ts`
+        fs.writeFileSync(
+          path.join(arrRoot, 'packages/ui/package.json'),
+          JSON.stringify({ name: '@example/ui', version: '0.1.0', exports: false }),
+        );
+        const eslintFalse = new ESLint({
+          cwd: arrRoot,
+          overrideConfigFile: true,
+          overrideConfig: createEslintConfig({
+            policy: arrPolicy,
+            registry: regArr,
+            cwd: arrRoot,
+            extendGravityConfig: false,
+          }),
+        });
+        const [badFalse] = await eslintFalse.lintText(`import 'arr-pkg';\n`, {
+          filePath: path.join(arrRoot, 'packages/ui/src/index.ts'),
+        });
+        expect(badFalse?.messages.map((m) => m.ruleId)).toEqual([
+          'gravity-compliance/restricted-entry-points',
+        ]);
+      } finally {
+        fs.rmSync(arrRoot, { recursive: true, force: true });
+      }
+
+      // Top-level `"exports": null` + `"main": "./dist/public.js"` with ONLY `src/public.ts` tracked (no dist/)
+      // resolves `src/public.ts` in BOTH full and `--staged` modes (even after removing working-tree `src/public.ts`!)
       const nullTopPolicyObj = makePolicy({
         restrictedEntryPoints: [{ entryPoint: '@example/ui', package: 'root-main-pkg' }],
       });
@@ -1060,7 +1121,7 @@ describe('Issue #11: eight adoption gaps', () => {
             name: '@example/ui',
             version: '0.1.0',
             exports: null,
-            main: './src/public',
+            main: './dist/public.js',
           }),
           'packages/ui/src/public.ts': `import 'root-main-pkg';\nexport const ok = 1;\n`,
         },
@@ -1080,6 +1141,9 @@ describe('Issue #11: eight adoption gaps', () => {
           `import 'root-main-pkg';\nexport const ok = 2;\n`,
         );
         execFileSync('git', ['add', 'packages/ui/src/public.ts'], { cwd: nullTopRoot, stdio: 'ignore' });
+        // Delete the working-tree file AFTER staging to prove staged resolution uses `stagedFiles`, not fs.statSync
+        fs.unlinkSync(path.join(nullTopRoot, 'packages/ui/src/public.ts'));
+
         const ioStagedNullTop = createBufferIo();
         expect(
           await runCli(

@@ -1,5 +1,9 @@
 import type { Rule } from 'eslint';
-import { extractStaticStringExpression, isModuleLoaderCall } from '../ast-helpers.js';
+import {
+  extractStaticStringExpression,
+  extractTsImportTypeSpecifier,
+  isModuleLoaderCall,
+} from '../ast-helpers.js';
 import { getRuleSettings } from '../context.js';
 
 type AnyNode = Record<string, any>;
@@ -69,14 +73,7 @@ export const noDeniedImportSpecifiersRule: Rule.RuleModule = {
       },
 
       TSImportType(node: AnyNode) {
-        const spec =
-          typeof node.source?.value === 'string'
-            ? (node.source.value as string)
-            : typeof node.argument?.literal?.value === 'string'
-              ? (node.argument.literal.value as string)
-              : typeof node.argument?.value === 'string'
-                ? (node.argument.value as string)
-                : null;
+        const spec = extractTsImportTypeSpecifier(node);
         if (spec !== null) {
           checkSpecifier(node, spec);
         }

@@ -6,7 +6,7 @@ export interface ReactFactoryTracker {
   isReactCreateElementCall(node: AnyNode, context: Rule.RuleContext): boolean;
 }
 
-function unwrapTsExpression(node: AnyNode | null | undefined): AnyNode | null | undefined {
+export function unwrapTsExpression(node: AnyNode | null | undefined): AnyNode | null | undefined {
   let cur = node;
   while (
     cur &&
@@ -19,6 +19,20 @@ function unwrapTsExpression(node: AnyNode | null | undefined): AnyNode | null | 
     cur = cur.expression;
   }
   return cur;
+}
+
+/**
+ * Extracts the string module specifier from a TypeScript `TSImportType` node
+ * (`import('pkg').Type`) across `@typescript-eslint/parser` AST versions.
+ */
+export function extractTsImportTypeSpecifier(node: AnyNode | null | undefined): string | null {
+  if (!node || node.type !== 'TSImportType') return null;
+  if (typeof node.source?.value === 'string') return node.source.value as string;
+  if (typeof node.argument?.literal?.value === 'string') {
+    return node.argument.literal.value as string;
+  }
+  if (typeof node.argument?.value === 'string') return node.argument.value as string;
+  return null;
 }
 
 function getStaticString(

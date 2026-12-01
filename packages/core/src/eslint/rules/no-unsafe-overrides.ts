@@ -3,6 +3,7 @@ import {
   createReactFactoryTracker,
   extractStaticStringExpression,
   resolveObjectPropertyKey,
+  unwrapTsExpression,
 } from '../ast-helpers.js';
 import {
   getRelativeFilePath,
@@ -22,21 +23,6 @@ const HTML_ASCII_WHITESPACE_END_RE = /[\t\n\f\r ]$/;
 
 function normalizeClassToken(token: string): string {
   return token.startsWith('.') ? token.slice(1) : token;
-}
-
-function unwrapExpression(node: AnyNode | null | undefined): AnyNode | null | undefined {
-  let cur = node;
-  while (
-    cur &&
-    (cur.type === 'ParenthesizedExpression' ||
-      cur.type === 'TSAsExpression' ||
-      cur.type === 'TSSatisfiesExpression' ||
-      cur.type === 'TSNonNullExpression' ||
-      cur.type === 'TSTypeAssertion')
-  ) {
-    cur = cur.expression;
-  }
-  return cur;
 }
 
 export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
@@ -90,7 +76,7 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
      * conditional/logical branches, and static token prefixes inside dynamic template literals.
      */
     function checkClassExpression(rawExpr: AnyNode | null | undefined, reportNode: AnyNode): void {
-      const expr = unwrapExpression(rawExpr);
+      const expr = unwrapTsExpression(rawExpr);
       if (!expr) return;
 
       const staticVal = extractStaticStringExpression(expr, context);
@@ -150,7 +136,7 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
       rawObj: AnyNode | null | undefined,
       effective: Map<string, AnyNode>,
     ): void {
-      const objNode = unwrapExpression(rawObj);
+      const objNode = unwrapTsExpression(rawObj);
       if (!objNode || objNode.type !== 'ObjectExpression') return;
       for (const prop of objNode.properties ?? []) {
         if (prop.type === 'SpreadElement') {
