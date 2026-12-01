@@ -13,7 +13,7 @@
 - **Single design-system boundary:** One design-system package wraps `@gravity-ui/*`; application code imports only from that wrapper package.
 - **Strict policy validation:** Unknown policy fields, unsupported selectors, and malformed policy files fail closed on load rather than passing silently. (Individual static AST rules—such as `no-hardcoded-colors`—skip dynamically computed expressions they cannot statically evaluate.)
 - **Two-speed execution:** Pure-AST ESLint and Stylelint rules run fast for `--staged` pre-commit hooks, `--changed` agent stop hooks, and `< 200 ms` Truecanvas live watch; full `tsc --noEmit` type-checking and dependency/build audits run in CI.
-- **Zero `postinstall` hooks:** The lazy registry extracts allowlisted `@gravity-ui/*` metadata from local `node_modules` and wrapper exports from `policy.designSystem.path`, caching by lockfile and wrapper-source hashes so wrapper edits invalidate the cache even when the lockfile is unchanged.
+- **Zero `postinstall` hooks:** The lazy registry extracts allowlisted `@gravity-ui/*` metadata from local `node_modules` and wrapper exports from `policy.designSystem.path`; cache inputs include the lockfile, policy, installed-package state, and wrapper-source hashes, so wrapper or policy edits invalidate the cache even when the lockfile is unchanged.
 
 ```mermaid
 flowchart LR
@@ -40,8 +40,8 @@ flowchart LR
 
 | Package | Version | Node | Description | Module Exports | CLI Bin |
 | --- | --- | --- | --- | --- | --- |
-| [`@pixelinfinito/gravity-ui-compliance`](./packages/core/README.md) | `0.1.2` | `^20.9.0 \|\| >=21.1.0` | Core policy-driven compliance engine (ESLint, Stylelint, lazy registry, CLI) | `.`, `./eslint`, `./stylelint`, `./registry` | `gravity-ui-lint` |
-| [`@pixelinfinito/gravity-ui-compliance-truecanvas`](./packages/truecanvas/README.md) | `0.1.2` | `>=22.0.0` | Slim Truecanvas (`0.7.2`) companion: live watch, attribute-synced Gravity provider, dev overlay, starter bundle, and production-build isolation audit | `.`, `./watch`, `./audit`, `./provider`, `./overlay`, `./starter`, `./cli`, `./version` | — *(extends `gravity-ui-lint`)* |
+| [`@pixelinfinito/gravity-ui-compliance`](./packages/core/README.md) | `0.1.2` | `^20.9.0 \|\| >=21.1.0` | Core policy-driven compliance engine (ESLint, Stylelint, lazy registry, CLI) | `.`, `./eslint`, `./stylelint`, `./registry`, `./package.json` | `gravity-ui-lint` |
+| [`@pixelinfinito/gravity-ui-compliance-truecanvas`](./packages/truecanvas/README.md) | `0.1.2` | `>=22.0.0` | Slim Truecanvas (`0.7.2`) companion: live watch, attribute-synced Gravity provider, dev overlay, starter bundle, and production-build isolation audit | `.`, `./watch`, `./audit`, `./provider`, `./overlay`, `./starter`, `./cli`, `./version`, `./package.json` | — *(extends `gravity-ui-lint`)* |
 
 Both packages are published to **npmjs** (via OIDC Trusted Publishing with provenance) and **GitHub Packages** (via `GITHUB_TOKEN`; see [Releasing & Registry Installation](./docs/releasing.md)).
 
@@ -147,9 +147,9 @@ Layered on top of `@gravity-ui/eslint-config`, `@gravity-ui/eslint-config/react`
 | `no-direct-gravity-import` | Blocks direct `@gravity-ui/*` imports outside `designSystem.path` and suggests the matching wrapper export (or adding it to the wrapper). |
 | `restricted-entry-points` | Enforces per-app allow/deny rules on design-system entry points. |
 | `no-forbidden-intrinsic-elements` | Flags policy-configured raw HTML elements/selectors (e.g. `button`, `input[type="date"]`) with suggest-only wrapper replacements. |
-| `no-forbidden-intrinsic-props` | Flags forbidden interactive/intrinsic props (e.g. `on*`) on raw HTML elements outside `designSystem.path`; inside `accessibilityException.path`, only props matching `allowedIntrinsicProps` are exempt when that list is non-empty. |
+| `no-forbidden-intrinsic-props` | Flags forbidden interactive/intrinsic props (e.g. `on*`) on raw HTML elements outside `designSystem.path`; inside `accessibilityException.path`, omitting `allowedIntrinsicProps` or setting it to `[]` exempts all forbidden intrinsic props, while a non-empty list exempts only matching props. |
 | `no-restyle` | Prevents restyling wrapped design-system components via forbidden props (such as `className` or `style`) when enabled in policy. |
-| `valid-component-props` | Checks named JSX props and statically known inline spread keys against extracted component prop contracts, and flags explicit `as any` casts on JSX spreads (arbitrary opaque `{...props}` spreads are checked by `tsc --noEmit`). |
+| `valid-component-props` | Checks named JSX props and statically known inline spread keys against extracted component prop contracts, and flags explicit `as any` casts on named prop values and spreads (when `tsc --noEmit` runs, it checks assignability for opaque `{...props}` spreads, though TypeScript may still accept extra keys). |
 | `no-hardcoded-colors` | Flags policy-configured color literals (`hex`, `rgb`, `rgba`, `hsl`, `hsla`, `named`, `hwb`, `lab`, `lch`, `oklab`, `oklch`) in static JSX/inline styles; suggest-only, never auto-fixed. |
 | `no-unknown-tokens` | Rejects `--_` private CSS variable references and checks static inline-style `var(--...)` references matching owned prefixes against CSS variables extracted from allowlisted `@gravity-ui/*` packages (unrelated app-local prefixes are left alone). |
 | `no-raw-suppressions` | Unconditionally bans raw `eslint-disable*`, `@ts-ignore`, `@ts-expect-error`, and `@ts-nocheck` comments. |
@@ -161,7 +161,7 @@ Layered on top of `@gravity-ui/stylelint-config`:
 | Rule | What It Enforces |
 | --- | --- |
 | `no-hardcoded-colors` | Flags policy-configured raw color literals in stylesheets with semantic Gravity token suggestions (never auto-fixed). |
-| `no-unknown-tokens` | Rejects `--_` private variable names and validates owned-prefix `var(--...)` references against declared CSS variables from allowlisted `@gravity-ui/*` packages (other app-local prefixes are left alone). |
+| `no-unknown-tokens` | Rejects `var(--_...)` private variable references and validates owned-prefix `var(--...)` references against declared CSS variables from allowlisted `@gravity-ui/*` packages (other app-local prefixes are left alone). |
 | `no-unsafe-overrides` | Blocks selectors targeting `forbiddenClassPrefixes` and dynamically extracted internal Gravity kit class prefixes. |
 | `no-raw-suppressions` | Unconditionally bans raw `stylelint-disable*` comments. |
 
