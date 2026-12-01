@@ -1,0 +1,37 @@
+name: Gravity UI compliance
+description: Run the consumer's installed Gravity UI compliance gate
+inputs:
+  policy:
+    description: Policy file relative to working-directory
+    default: gravity-ui-compliance.policy.json
+  working-directory:
+    description: Consumer project directory
+    default: .
+  typecheck:
+    description: Run TypeScript checks
+    default: 'true'
+  audit-build:
+    description: Audit the existing production build for Truecanvas code
+    default: 'false'
+  framework:
+    description: Build framework for the audit (auto, next, or vite)
+  route-dir:
+    description: Generated Truecanvas route directory for the audit
+outputs:
+  gate-violations:
+    description: Number of error-level findings across the check and the optional audit
+    value: ${{ steps.gate.outputs.gate-violations }}
+runs:
+  using: composite
+  steps:
+    - id: gate
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        POLICY: ${{ inputs.policy }}
+        TYPECHECK: ${{ inputs.typecheck }}
+        AUDIT_BUILD: ${{ inputs.audit-build }}
+        FRAMEWORK: ${{ inputs.framework }}
+        ROUTE_DIR: ${{ inputs.route-dir }}
+      run: bash "$ACTION_PATH/.github/scripts/run-gate.sh"

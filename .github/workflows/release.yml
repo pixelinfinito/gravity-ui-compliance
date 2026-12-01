@@ -1,0 +1,122 @@
+name: Release packages
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Verify the release candidate without publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm ci
+      - name: Validate release tag and peer range
+        id: version
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: node .github/scripts/release-tag.mjs
+      - name: Build from a clean tree
+        run: npm run clean && npm run build
+      - name: Test
+        run: npm test --ignore-scripts
+      - name: Verify the publish tarballs
+        shell: bash
+        run: node .github/scripts/verify-packages.mjs "$RUNNER_TEMP/release-packages" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'push'
+        with:
+          name: release-packages
+          path: ${{ runner.temp }}/release-packages/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-packages
+          path: ${{ runner.temp }}/release-packages
+      - name: Publish core to npmjs
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          bash .github/scripts/publish-package.sh https://registry.npmjs.org \
+            @pixelinfinito/gravity-ui-compliance "$VERSION" "$RUNNER_TEMP/release-packages/pixelinfinito-gravity-ui-compliance-$VERSION.tgz"
+      - name: Publish core to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash .github/scripts/publish-package.sh https://npm.pkg.github.com \
+            @pixelinfinito/gravity-ui-compliance "$VERSION" "$RUNNER_TEMP/release-packages/pixelinfinito-gravity-ui-compliance-$VERSION.tgz"
+      - name: Publish Truecanvas to npmjs
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          bash .github/scripts/publish-package.sh https://registry.npmjs.org \
+            @pixelinfinito/gravity-ui-compliance-truecanvas "$VERSION" "$RUNNER_TEMP/release-packages/pixelinfinito-gravity-ui-compliance-truecanvas-$VERSION.tgz"
+      - name: Publish Truecanvas to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash .github/scripts/publish-package.sh https://npm.pkg.github.com \
+            @pixelinfinito/gravity-ui-compliance-truecanvas "$VERSION" "$RUNNER_TEMP/release-packages/pixelinfinito-gravity-ui-compliance-truecanvas-$VERSION.tgz"
+      - name: Create GitHub Release with generated notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          fi
+      - name: Move the action's major version tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config --local credential.https://github.com.helper '!gh auth git-credential'
+          major_ref="refs/tags/${RELEASE_TAG%%.*}"
+          previous=$(git ls-remote --refs origin "$major_ref" | cut -f1)
+          if [[ -n "$previous" ]]; then
+            git fetch --no-tags origin "$previous"
+            if git merge-base --is-ancestor HEAD "${previous}^{commit}"; then
+              echo "$major_ref already points to this commit or a later descendant."
+              exit 0
+            fi
+          fi
+          git push --force-with-lease="$major_ref:$previous" origin "HEAD:$major_ref"

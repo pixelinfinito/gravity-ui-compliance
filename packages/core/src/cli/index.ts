@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { ComplianceViolation } from '../eslint/index.js';
+import { PACKAGE_VERSION } from '../package-info.js';
 import {
   DEFAULT_POLICY_FILENAME,
   loadPolicyFile,
@@ -303,7 +304,7 @@ export async function runCli(
     return 0;
   }
   if (parsed.version) {
-    io.stdout.write('0.1.0\n');
+    io.stdout.write(`${PACKAGE_VERSION}\n`);
     return 0;
   }
 

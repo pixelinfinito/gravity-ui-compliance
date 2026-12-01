@@ -2,11 +2,19 @@
   "name": "@pixelinfinito/gravity-ui-compliance-truecanvas",
   "version": "0.1.0",
   "description": "Slim Truecanvas prototyping companion for Gravity UI compliance (live watch, attribute-synced Gravity provider, starter bundle, and production-build isolation audit).",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pixelinfinito/gravity-ui-compliance.git",
+    "directory": "packages/truecanvas"
+  },
+  "homepage": "https://github.com/pixelinfinito/gravity-ui-compliance/tree/main/packages/truecanvas#readme",
+  "bugs": "https://github.com/pixelinfinito/gravity-ui-compliance/issues",
   "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.0.0"
   },
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -43,11 +51,18 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "postbuild": "node ../../scripts/copy-package-assets.mjs --truecanvas",
     "prepack": "npm run build",
+    "prepublishOnly": "npm --prefix ../.. run test:release",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
