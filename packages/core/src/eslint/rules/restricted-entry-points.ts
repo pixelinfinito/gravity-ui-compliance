@@ -39,31 +39,48 @@ interface ManifestCache {
   manifest: ParsedPackageManifest | null;
 }
 
-function collectExportTargetStrings(value: unknown, out: string[]): void {
+function isValidExportTargetString(target: string): boolean {
+  if (!target.startsWith('./')) return false;
+  const segments = target.slice(2).split('/');
+  return !segments.some((seg) => seg === '..' || seg === '.' || seg === 'node_modules');
+}
+
+/**
+ * Collects valid export target strings from a Node `exports` target value.
+ * Returns `true` if `value` unconditionally resolves (including an explicit `null` block
+ * or empty array `[]`, which terminates any enclosing fallback array in Node),
+ * or `false` if another runtime condition could fall through to a later array element.
+ */
+function collectExportTargetStrings(value: unknown, out: string[]): boolean {
+  if (value === null) {
+    return true;
+  }
   if (typeof value === 'string') {
+    if (!isValidExportTargetString(value)) return false;
     out.push(value);
-    return;
+    return true;
   }
   if (Array.isArray(value)) {
-    // Node export arrays are ordered fallback lists: resolve the first valid alternative only.
+    if (value.length === 0) return true;
+    // Node export arrays are ordered fallback lists: stop at the first unconditional resolution,
+    // while continuing past invalid targets or partial conditional objects lacking `default`.
     for (const item of value) {
-      const branch: string[] = [];
-      collectExportTargetStrings(item, branch);
-      if (branch.length > 0) {
-        out.push(...branch);
-        return;
+      if (collectExportTargetStrings(item, out)) {
+        return true;
       }
     }
-    return;
+    return false;
   }
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>;
     const preferredOrder = ['source', 'development', 'import', 'default', 'require', 'types'];
     const seen = new Set<string>();
+    let defaultResolved = false;
     for (const key of preferredOrder) {
       if (key in record) {
         seen.add(key);
-        collectExportTargetStrings(record[key], out);
+        const resolved = collectExportTargetStrings(record[key], out);
+        if (key === 'default') defaultResolved = resolved;
       }
     }
     for (const key of Object.keys(record)) {
@@ -71,7 +88,9 @@ function collectExportTargetStrings(value: unknown, out: string[]): void {
         collectExportTargetStrings(record[key], out);
       }
     }
+    return defaultResolved;
   }
+  return false;
 }
 
 /**
@@ -97,7 +116,7 @@ function matchPackageExportSubpath(
 ): string[] | null {
   if (exportsField === undefined || exportsField === null) return null;
   if (typeof exportsField === 'string') {
-    return subpath === '.' ? [exportsField] : [];
+    return subpath === '.' && isValidExportTargetString(exportsField) ? [exportsField] : [];
   }
   if (Array.isArray(exportsField)) {
     if (subpath !== '.') return [];
@@ -183,6 +202,9 @@ function expandTargetToSourceCandidates(relTarget: string, dsPath: string): stri
       candidates.add(p.replace(/\.js$/i, '.ts'));
       candidates.add(p.replace(/\.js$/i, '.tsx'));
       candidates.add(p.replace(/\.js$/i, '.jsx'));
+    } else if (/\.jsx$/i.test(p)) {
+      candidates.add(p.replace(/\.jsx$/i, '.tsx'));
+      candidates.add(p.replace(/\.jsx$/i, '.ts'));
     }
   };
 
@@ -250,9 +272,15 @@ function buildManifestFieldProbeCandidates(relTarget: string, dsPath: string): s
       '.cjs',
       '/index.ts',
       '/index.tsx',
+      '/index.mts',
+      '/index.cts',
       '/index.d.ts',
+      '/index.d.mts',
+      '/index.d.cts',
       '/index.js',
       '/index.jsx',
+      '/index.mjs',
+      '/index.cjs',
     ]) {
       candidates.add(`${p}${suffix}`);
     }

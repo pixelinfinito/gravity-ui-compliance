@@ -1051,6 +1051,10 @@ describe('Issue #11: eight adoption gaps', () => {
 
       // Root export array grants ownership ONLY to the first valid alternative; invalid primitive `exports: false` blocks
       const arrPolicyObj = makePolicy({
+        sources: {
+          include: ['apps/**/*.{ts,tsx,mts,cts,css,scss}', 'packages/ui/src/**/*.{ts,tsx,mts,cts,css,scss}'],
+          exclude: ['**/*.test.ts', '**/*.test.tsx'],
+        },
         restrictedEntryPoints: [{ entryPoint: '@example/ui', package: 'arr-pkg' }],
       });
       const arrPolicy = validatePolicy(arrPolicyObj);
@@ -1105,54 +1109,115 @@ describe('Issue #11: eight adoption gaps', () => {
         expect(badFalse?.messages.map((m) => m.ruleId)).toEqual([
           'gravity-compliance/restricted-entry-points',
         ]);
+
+        // Array fallback skips invalid target ("../outside.js") and continues past partial conditional objects without `default`
+        fs.writeFileSync(
+          path.join(arrRoot, 'packages/ui/package.json'),
+          JSON.stringify({
+            name: '@example/ui',
+            version: '0.1.0',
+            exports: ['../outside.js', { import: './src/esm.mts' }, './src/cjs.cts', './src/unreachable.ts'],
+          }),
+        );
+        const eslintCondArr = new ESLint({
+          cwd: arrRoot,
+          overrideConfigFile: true,
+          overrideConfig: createEslintConfig({
+            policy: arrPolicy,
+            registry: regArr,
+            cwd: arrRoot,
+            extendGravityConfig: false,
+          }),
+        });
+        expect(
+          (await eslintCondArr.lintText(`import 'arr-pkg';\n`, {
+            filePath: path.join(arrRoot, 'packages/ui/src/esm.mts'),
+          }))[0]?.messages,
+        ).toHaveLength(0);
+        expect(
+          (await eslintCondArr.lintText(`import 'arr-pkg';\n`, {
+            filePath: path.join(arrRoot, 'packages/ui/src/cjs.cts'),
+          }))[0]?.messages,
+        ).toHaveLength(0);
+        expect(
+          (await eslintCondArr.lintText(`import 'arr-pkg';\n`, {
+            filePath: path.join(arrRoot, 'packages/ui/src/unreachable.ts'),
+          }))[0]?.messages.map((m) => m.ruleId),
+        ).toEqual(['gravity-compliance/restricted-entry-points']);
+
+        // `.jsx` export target maps to `.tsx` source equivalent (`dist/entry.jsx` -> `src/entry.tsx`)
+        fs.writeFileSync(
+          path.join(arrRoot, 'packages/ui/package.json'),
+          JSON.stringify({
+            name: '@example/ui',
+            version: '0.1.0',
+            exports: { '.': './dist/entry.jsx' },
+          }),
+        );
+        const eslintJsx = new ESLint({
+          cwd: arrRoot,
+          overrideConfigFile: true,
+          overrideConfig: createEslintConfig({
+            policy: arrPolicy,
+            registry: regArr,
+            cwd: arrRoot,
+            extendGravityConfig: false,
+          }),
+        });
+        expect(
+          (await eslintJsx.lintText(`import 'arr-pkg';\n`, {
+            filePath: path.join(arrRoot, 'packages/ui/src/entry.tsx'),
+          }))[0]?.messages,
+        ).toHaveLength(0);
       } finally {
         fs.rmSync(arrRoot, { recursive: true, force: true });
       }
 
-      // Top-level `"exports": null` + `"main": "./dist/public.js"` with ONLY `src/public.ts` tracked (no dist/)
-      // resolves `src/public.ts` in BOTH full and `--staged` modes (even after removing working-tree `src/public.ts`!)
-      const nullTopPolicyObj = makePolicy({
-        restrictedEntryPoints: [{ entryPoint: '@example/ui', package: 'root-main-pkg' }],
-      });
-      const { root: nullTopRoot, policyPath: nullTopPolicyPath } = createFixtureProject(
-        nullTopPolicyObj,
-        {
-          'packages/ui/package.json': JSON.stringify({
-            name: '@example/ui',
-            version: '0.1.0',
-            exports: null,
-            main: './dist/public.js',
-          }),
-          'packages/ui/src/public.ts': `import 'root-main-pkg';\nexport const ok = 1;\n`,
-        },
-        { initGit: true },
-      );
-      try {
-        const ioFullNullTop = createBufferIo();
-        expect(
-          await runCli(
-            ['check', '--boundary-only', '--policy', nullTopPolicyPath, '--format', 'json', '--no-typecheck'],
-            { cwd: nullTopRoot, io: ioFullNullTop.io, skipCompanionDiscovery: true },
-          ),
-        ).toBe(0);
-
-        fs.writeFileSync(
-          path.join(nullTopRoot, 'packages/ui/src/public.ts'),
-          `import 'root-main-pkg';\nexport const ok = 2;\n`,
+      // Top-level `"exports": null` with extensionless `"main": "./src/public"` AND `"main": "./dist/public.js"` (no dist/)
+      for (const mainField of ['./src/public', './dist/public.js']) {
+        const nullTopPolicyObj = makePolicy({
+          restrictedEntryPoints: [{ entryPoint: '@example/ui', package: 'root-main-pkg' }],
+        });
+        const { root: nullTopRoot, policyPath: nullTopPolicyPath } = createFixtureProject(
+          nullTopPolicyObj,
+          {
+            'packages/ui/package.json': JSON.stringify({
+              name: '@example/ui',
+              version: '0.1.0',
+              exports: null,
+              main: mainField,
+            }),
+            'packages/ui/src/public.ts': `import 'root-main-pkg';\nexport const ok = 1;\n`,
+          },
+          { initGit: true },
         );
-        execFileSync('git', ['add', 'packages/ui/src/public.ts'], { cwd: nullTopRoot, stdio: 'ignore' });
-        // Delete the working-tree file AFTER staging to prove staged resolution uses `stagedFiles`, not fs.statSync
-        fs.unlinkSync(path.join(nullTopRoot, 'packages/ui/src/public.ts'));
+        try {
+          const ioFullNullTop = createBufferIo();
+          expect(
+            await runCli(
+              ['check', '--boundary-only', '--policy', nullTopPolicyPath, '--format', 'json', '--no-typecheck'],
+              { cwd: nullTopRoot, io: ioFullNullTop.io, skipCompanionDiscovery: true },
+            ),
+          ).toBe(0);
 
-        const ioStagedNullTop = createBufferIo();
-        expect(
-          await runCli(
-            ['check', '--staged', '--boundary-only', '--policy', nullTopPolicyPath, '--format', 'json', '--no-typecheck'],
-            { cwd: nullTopRoot, io: ioStagedNullTop.io, skipCompanionDiscovery: true },
-          ),
-        ).toBe(0);
-      } finally {
-        fs.rmSync(nullTopRoot, { recursive: true, force: true });
+          fs.writeFileSync(
+            path.join(nullTopRoot, 'packages/ui/src/public.ts'),
+            `import 'root-main-pkg';\nexport const ok = 2;\n`,
+          );
+          execFileSync('git', ['add', 'packages/ui/src/public.ts'], { cwd: nullTopRoot, stdio: 'ignore' });
+          // Delete the working-tree file AFTER staging to prove staged resolution uses `stagedFiles`, not fs.statSync
+          fs.unlinkSync(path.join(nullTopRoot, 'packages/ui/src/public.ts'));
+
+          const ioStagedNullTop = createBufferIo();
+          expect(
+            await runCli(
+              ['check', '--staged', '--boundary-only', '--policy', nullTopPolicyPath, '--format', 'json', '--no-typecheck'],
+              { cwd: nullTopRoot, io: ioStagedNullTop.io, skipCompanionDiscovery: true },
+            ),
+          ).toBe(0);
+        } finally {
+          fs.rmSync(nullTopRoot, { recursive: true, force: true });
+        }
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
