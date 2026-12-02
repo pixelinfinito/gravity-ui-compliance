@@ -1,6 +1,10 @@
 import path from 'node:path';
-import gravityStylelintConfig from '@gravity-ui/stylelint-config';
+import postcssScss from 'postcss-scss';
 import type { Config } from 'stylelint';
+import {
+  loadOptionalPeerDefaultAsync,
+  loadOptionalPeerDefaultSync,
+} from '../optional-peer.js';
 import {
   loadPolicyFile,
   NormalizedPolicy,
@@ -50,7 +54,15 @@ export interface CreateStylelintConfigOptions {
   extendGravityConfig?: boolean;
 }
 
-export function createStylelintConfig(options: CreateStylelintConfigOptions = {}): Config {
+const GRAVITY_STYLELINT_MISSING_MSG =
+  'Default Stylelint mode requires optional peer "@gravity-ui/stylelint-config", which is not installed. ' +
+  'Install "@gravity-ui/stylelint-config" (Stylelint 16) or run with "--boundary-only" / "extendGravityConfig: false" ' +
+  '(required for Stylelint 17+ or boundary-only installs).';
+
+function buildStylelintConfig(
+  options: CreateStylelintConfigOptions,
+  gravityStylelintConfig: Config | null,
+): Config {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const policy =
     options.policy ?? loadPolicyFile(resolvePolicyPath(cwd, options.policyPath)).policy;
@@ -68,7 +80,7 @@ export function createStylelintConfig(options: CreateStylelintConfigOptions = {}
     ignoreFiles.push(`${policy.truecanvas.routeDir}/**`);
   }
 
-  const extendGravity = options.extendGravityConfig !== false;
+  const extendGravity = gravityStylelintConfig !== null;
 
   const basePlugins =
     !extendGravity
@@ -86,11 +98,7 @@ export function createStylelintConfig(options: CreateStylelintConfigOptions = {}
   }
 
   return {
-    ...(extendGravity
-      ? gravityStylelintConfig
-      : gravityStylelintConfig.customSyntax
-        ? { customSyntax: gravityStylelintConfig.customSyntax }
-        : {}),
+    ...(extendGravity ? gravityStylelintConfig : { customSyntax: postcssScss }),
     ignoreFiles,
     plugins: [...basePlugins, ...stylelintPlugins],
     rules: {
@@ -118,6 +126,37 @@ export function createStylelintConfig(options: CreateStylelintConfigOptions = {}
       [NO_RAW_STYLELINT_SUPPRESSIONS_RULE]: true,
     },
   };
+}
+
+export function createStylelintConfig(options: CreateStylelintConfigOptions = {}): Config {
+  const cwd = path.resolve(options.cwd ?? process.cwd());
+  const extendGravity = options.extendGravityConfig !== false;
+  const gravityConfig = extendGravity
+    ? loadOptionalPeerDefaultSync<Config>(
+        '@gravity-ui/stylelint-config',
+        '.',
+        cwd,
+        GRAVITY_STYLELINT_MISSING_MSG,
+        'createStylelintConfigAsync()',
+      )
+    : null;
+  return buildStylelintConfig(options, gravityConfig);
+}
+
+export async function createStylelintConfigAsync(
+  options: CreateStylelintConfigOptions = {},
+): Promise<Config> {
+  const cwd = path.resolve(options.cwd ?? process.cwd());
+  const extendGravity = options.extendGravityConfig !== false;
+  const gravityConfig = extendGravity
+    ? await loadOptionalPeerDefaultAsync<Config>(
+        '@gravity-ui/stylelint-config',
+        '.',
+        cwd,
+        GRAVITY_STYLELINT_MISSING_MSG,
+      )
+    : null;
+  return buildStylelintConfig(options, gravityConfig);
 }
 
 export default createStylelintConfig;

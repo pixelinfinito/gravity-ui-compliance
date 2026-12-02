@@ -29,6 +29,14 @@ Use the public npm registry and install the core package as a dev dependency.
 npm install --save-dev @pixelinfinito/gravity-ui-compliance
 ```
 
+For default mode (extending Gravity's shared ESLint 9 and Stylelint 16 configs), also install the optional peer configs:
+
+```sh
+npm install --save-dev @gravity-ui/eslint-config @gravity-ui/stylelint-config
+```
+
+Consumers on ESLint 10 or Stylelint 17+ should skip those optional peers and run with `--boundary-only` (or `boundary-only: 'true'` in GitHub Actions).
+
 For Truecanvas integration, also install the companion and the pinned Truecanvas peer.
 
 ```sh

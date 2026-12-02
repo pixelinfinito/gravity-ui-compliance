@@ -199,6 +199,36 @@ function getScopeForNode(context: Rule.RuleContext, node: AnyNode): Scope.Scope 
   }
 }
 
+/**
+ * True when an ESLint scope definition is a TypeScript ambient `declare` declaration
+ * (e.g. `declare const require: ...`, `declare function require(...): ...`, or a declaration
+ * inside an ambient `declare namespace/module`), which emits no runtime binding.
+ */
+function isAmbientDefinition(def: Scope.Definition): boolean {
+  const defNode = def.node as AnyNode | undefined;
+  const defParent = def.parent as AnyNode | undefined;
+  if (def.type === 'Variable') {
+    if (defParent?.type === 'VariableDeclaration' && defParent.declare === true) {
+      return true;
+    }
+  } else if (def.type === 'FunctionName') {
+    if (
+      (defNode?.type === 'TSDeclareFunction' || defNode?.type === 'FunctionDeclaration') &&
+      defNode.declare === true
+    ) {
+      return true;
+    }
+  }
+  if (def.type === 'Variable' || def.type === 'FunctionName') {
+    for (let cur = defParent ?? defNode?.parent; cur; cur = cur.parent) {
+      if (cur.type === 'TSModuleDeclaration' && cur.declare === true) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function isUnshadowedGlobal(
   context: Rule.RuleContext,
   node: AnyNode,
@@ -207,7 +237,7 @@ export function isUnshadowedGlobal(
   const scope = getScopeForNode(context, node);
   if (!scope) return true;
   const variable = findVariableInScope(scope, name);
-  return !variable || variable.defs.length === 0;
+  return !variable || variable.defs.length === 0 || variable.defs.every(isAmbientDefinition);
 }
 
 export function isUnshadowedUndefined(
@@ -452,9 +482,9 @@ function isBindingToReactNamespace(
   if (!scope) return name === 'React';
   const variable = findVariableInScope(scope, name);
 
-  // Unshadowed global `React.createElement` (e.g. classic JSX globals),
+  // Unshadowed global `React.createElement` (e.g. classic JSX globals or ambient `declare`),
   // never `document.createElement` or a local shadowed `React` binding.
-  if (!variable || variable.defs.length === 0) {
+  if (!variable || variable.defs.length === 0 || variable.defs.every(isAmbientDefinition)) {
     return name === 'React';
   }
   if (variable.defs.length !== 1) return false;

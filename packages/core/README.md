@@ -8,6 +8,8 @@ Run the policy-driven Gravity UI gate against your design-system wrapper and app
 npm install --save-dev @pixelinfinito/gravity-ui-compliance
 ```
 
+`@gravity-ui/eslint-config` (ESLint 9) and `@gravity-ui/stylelint-config` (Stylelint 16) are optional peer dependencies loaded only in default mode. Install them if you want the shared Gravity ESLint/Stylelint rulesets, or run with `--boundary-only` (required for ESLint 10 and Stylelint 17+, with no need to install either shared config). TypeScript is supported on `>=5.0.0 <6.1.0`.
+
 Add `gravity-ui-compliance.policy.json` at the project root. Replace the example wrapper package, its path, and the exact Gravity UI version with your project's values.
 
 ```json
@@ -26,9 +28,11 @@ Add `gravity-ui-compliance.policy.json` at the project root. Replace the example
 ## Run the gate
 
 ```sh
-npx gravity-ui-lint check --changed   # Modified and untracked files
-npx gravity-ui-lint check --staged    # Staged Git snapshot
-npx gravity-ui-lint check             # Full policy scope
+npx gravity-ui-lint check --changed                  # Modified and untracked files
+npx gravity-ui-lint check --staged                   # Staged Git snapshot
+npx gravity-ui-lint check                            # Full policy scope
+npx gravity-ui-lint check --boundary-only            # Boundary rules only (required for ESLint 10 / Stylelint 17+)
+npx gravity-ui-lint check --bundle-report stats.json # Verify `loading: "route"` entries are absent from initial chunks
 ```
 
 ## GitHub Actions

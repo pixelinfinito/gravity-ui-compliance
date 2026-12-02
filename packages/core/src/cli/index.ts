@@ -79,8 +79,9 @@ Options:
   --policy <path>  Path to JSON policy file (default: ${DEFAULT_POLICY_FILENAME})
   --staged         Check staged Git index snapshot (for pre-commit hooks)
   --changed        Check modified and untracked working-tree files (for agent hooks)
-  --boundary-only  Run compliance boundary rules only (do not extend Gravity ESLint/Stylelint configs)
-  --format <fmt>   Output format: human | json (default: human)
+  --boundary-only         Run compliance boundary rules only (do not extend Gravity ESLint/Stylelint configs)
+  --bundle-report <path>  Check bundler module-to-chunk JSON report for route-loaded entry points
+  --format <fmt>          Output format: human | json (default: human)
   --cwd <dir>      Working directory override
   --no-typecheck   Skip tsc --noEmit type-checking
   --typecheck      Force tsc --noEmit type-checking
@@ -99,6 +100,7 @@ interface ParsedArgs {
   cwdExplicit?: string;
   typecheck?: boolean;
   boundaryOnly: boolean;
+  bundleReportPath?: string;
   help: boolean;
   version: boolean;
   parseError?: string;
@@ -120,6 +122,7 @@ function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
   let cwdExplicit: string | undefined;
   let typecheck: boolean | undefined;
   let boundaryOnly = false;
+  let bundleReportPath: string | undefined;
   let help = false;
   let version = false;
   let parseError: string | undefined;
@@ -140,6 +143,21 @@ function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
       mode = 'changed';
     } else if (arg === '--boundary-only' && command === 'check') {
       boundaryOnly = true;
+    } else if (arg === '--bundle-report' && command === 'check') {
+      const next = argv[idx + 1];
+      if (!next || next.startsWith('-')) {
+        parseError = 'Missing value for "--bundle-report". Expected a path to a bundler JSON report.';
+        break;
+      }
+      bundleReportPath = next;
+      idx++;
+    } else if (arg.startsWith('--bundle-report=') && command === 'check') {
+      const val = arg.slice('--bundle-report='.length);
+      if (!val) {
+        parseError = 'Missing value for "--bundle-report=". Expected a path to a bundler JSON report.';
+        break;
+      }
+      bundleReportPath = val;
     } else if (arg === '--no-typecheck') {
       typecheck = false;
     } else if (arg === '--typecheck') {
@@ -206,6 +224,7 @@ function parseCliArgs(argv: string[], defaultCwd: string): ParsedArgs {
     cwdExplicit,
     typecheck,
     boundaryOnly,
+    bundleReportPath,
     help,
     version,
     parseError,
@@ -235,6 +254,7 @@ function buildReproduceCommandHint(parsed: ParsedArgs): string {
     if (parsed.mode === 'staged') parts.push('--staged');
     if (parsed.mode === 'changed') parts.push('--changed');
     if (parsed.boundaryOnly) parts.push('--boundary-only');
+    if (parsed.bundleReportPath) parts.push('--bundle-report', shellQuote(parsed.bundleReportPath));
     if (parsed.typecheck === true) parts.push('--typecheck');
     if (parsed.typecheck === false) parts.push('--no-typecheck');
   }
@@ -563,6 +583,7 @@ export async function runCli(
       mode: parsed.mode,
       typecheck: parsed.typecheck,
       boundaryOnly: parsed.boundaryOnly,
+      bundleReportPath: parsed.bundleReportPath,
     });
 
     if (parsed.format === 'json') {

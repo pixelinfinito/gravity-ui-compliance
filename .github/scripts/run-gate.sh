@@ -26,10 +26,15 @@ case "$AUDIT_BUILD" in
   *) echo '::error::audit-build must be true or false.'; exit 1 ;;
 esac
 
+bundle_report_args=()
+if [[ -n "${BUNDLE_REPORT:-}" ]]; then
+  bundle_report_args=(--bundle-report="$BUNDLE_REPORT")
+fi
+
 report_dir=$(mktemp -d)
 trap 'rm -rf -- "$report_dir"' EXIT
 check_status=0
-npx --no-install gravity-ui-lint check --policy="$POLICY" --format json "$typecheck_flag" "${boundary_args[@]}" \
+npx --no-install gravity-ui-lint check --policy="$POLICY" --format json "$typecheck_flag" "${boundary_args[@]}" "${bundle_report_args[@]}" \
   > "$report_dir/check.json" 2> "$report_dir/check.stderr" || check_status=$?
 
 reports=(check "$check_status")
