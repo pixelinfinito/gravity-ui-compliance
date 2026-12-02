@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import gravityBaseConfig from '@gravity-ui/eslint-config';
-import gravityA11yConfig from '@gravity-ui/eslint-config/a11y';
-import gravityReactConfig from '@gravity-ui/eslint-config/react';
 import typescriptParser from '@typescript-eslint/parser';
 import type { ESLint, Linter } from 'eslint';
+import {
+  loadOptionalPeerDefaultAsync,
+  loadOptionalPeerDefaultSync,
+} from '../optional-peer.js';
 import { PACKAGE_NAME, PACKAGE_VERSION } from '../package-info.js';
 import {
   loadPolicyFile,
@@ -58,7 +59,61 @@ const BOUNDARY_LANGUAGE_OPTIONS: Linter.LanguageOptions = {
   },
 };
 
-const DENIED_SPECIFIERS_IGNORES = ['**/node_modules/**', '**/.git/**'];
+const EXCLUDED_SCOPE_IGNORES = ['**/node_modules/**', '**/.git/**'];
+
+const GRAVITY_ESLINT_MISSING_MSG =
+  'Default ESLint mode requires optional peer "@gravity-ui/eslint-config", which is not installed. ' +
+  'Install "@gravity-ui/eslint-config" (ESLint 9) or run with "--boundary-only" / "extendGravityConfig: false" ' +
+  '(required for ESLint 10 or boundary-only installs).';
+
+function loadGravityEslintConfigsSync(cwd: string): Linter.Config[] {
+  const base = loadOptionalPeerDefaultSync<Linter.Config[]>(
+    '@gravity-ui/eslint-config',
+    '.',
+    cwd,
+    GRAVITY_ESLINT_MISSING_MSG,
+    'createEslintConfigAsync()',
+  );
+  const react = loadOptionalPeerDefaultSync<Linter.Config[]>(
+    '@gravity-ui/eslint-config',
+    './react',
+    cwd,
+    GRAVITY_ESLINT_MISSING_MSG,
+    'createEslintConfigAsync()',
+  );
+  const a11y = loadOptionalPeerDefaultSync<Linter.Config[]>(
+    '@gravity-ui/eslint-config',
+    './a11y',
+    cwd,
+    GRAVITY_ESLINT_MISSING_MSG,
+    'createEslintConfigAsync()',
+  );
+  return [...base, ...react, ...a11y];
+}
+
+async function loadGravityEslintConfigsAsync(cwd: string): Promise<Linter.Config[]> {
+  const [base, react, a11y] = await Promise.all([
+    loadOptionalPeerDefaultAsync<Linter.Config[]>(
+      '@gravity-ui/eslint-config',
+      '.',
+      cwd,
+      GRAVITY_ESLINT_MISSING_MSG,
+    ),
+    loadOptionalPeerDefaultAsync<Linter.Config[]>(
+      '@gravity-ui/eslint-config',
+      './react',
+      cwd,
+      GRAVITY_ESLINT_MISSING_MSG,
+    ),
+    loadOptionalPeerDefaultAsync<Linter.Config[]>(
+      '@gravity-ui/eslint-config',
+      './a11y',
+      cwd,
+      GRAVITY_ESLINT_MISSING_MSG,
+    ),
+  ]);
+  return [...base, ...react, ...a11y];
+}
 
 function isGlobalIgnoreOnlyConfig(config: Linter.Config): boolean {
   return Object.keys(config).every((key) => key === 'ignores' || key === 'name');
@@ -162,7 +217,24 @@ function resolveReactVersion(cwd: string): string {
   return '19.0';
 }
 
-export function createEslintConfig(options: CreateEslintConfigOptions = {}): Linter.Config[] {
+function escapeGlobLiteral(segment: string): string {
+  return segment.replace(/[\\*?[\]{}()!+@]/g, '\\$&');
+}
+
+function toDesignSystemJsTsGlobs(includeGlobs: string[], dsPath: string): string[][] {
+  const normalizedDs = dsPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  const base = toCandidateJsTsGlobs(includeGlobs);
+  if (!normalizedDs || normalizedDs === '.') {
+    return base.map((glob) => [glob, JS_TS_FILES_GLOB]);
+  }
+  const dsGlob = `${escapeGlobLiteral(normalizedDs)}/**`;
+  return base.map((glob) => [glob, dsGlob, JS_TS_FILES_GLOB]);
+}
+
+function buildEslintConfig(
+  options: CreateEslintConfigOptions,
+  rawBaseConfigs: Linter.Config[],
+): Linter.Config[] {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const policy =
     options.policy ?? loadPolicyFile(resolvePolicyPath(cwd, options.policyPath)).policy;
@@ -183,16 +255,20 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
   }
 
   const hasDeniedSpecifiers = policy.deniedImportSpecifiers.length > 0;
+  const hasPackageOwnership = policy.restrictedEntryPoints.some((r) => Boolean(r.package));
+  const hasDsIntrinsicProps = Boolean(
+    policy.designSystem.enforceIntrinsicProps && policy.forbiddenIntrinsicProps.length > 0,
+  );
+  const needsExcludedScopeRules =
+    hasDeniedSpecifiers || hasPackageOwnership || hasDsIntrinsicProps;
   const extendGravity = options.extendGravityConfig !== false;
-  const rawBaseConfigs: Linter.Config[] = extendGravity
-    ? [...gravityBaseConfig, ...gravityReactConfig, ...gravityA11yConfig]
-    : [];
 
-  // When deniedImportSpecifiers is configured, its file scope is sources.include minus
-  // node_modules (independent of sources.exclude), so sources.exclude is applied as a
-  // per-config ignore on baseConfigs + complianceConfig rather than a global ignore.
+  // When deniedImportSpecifiers, restrictedEntryPoints[n].package, or designSystem.enforceIntrinsicProps
+  // is configured, those rules apply to sources.include minus node_modules/.git independent of
+  // sources.exclude, so sources.exclude is attached per-config on baseConfigs + complianceConfig
+  // rather than as a global ignore.
   const baseConfigs: Linter.Config[] =
-    hasDeniedSpecifiers && ignores.length > 0
+    needsExcludedScopeRules && ignores.length > 0
       ? rawBaseConfigs.map((cfg) =>
           isGlobalIgnoreOnlyConfig(cfg)
             ? cfg
@@ -205,7 +281,7 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
 
   const ignoresConfig: Linter.Config = {
     name: 'gravity-compliance/ignores',
-    ignores: hasDeniedSpecifiers ? [...DENIED_SPECIFIERS_IGNORES] : ignores,
+    ignores: needsExcludedScopeRules ? [...EXCLUDED_SCOPE_IGNORES] : ignores,
   };
 
   // Do NOT broaden ESLint scope to the entire repo if policy.sources.include has zero JS/TS globs
@@ -243,19 +319,35 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
     linterOptions: {
       noInlineConfig: true,
     },
-    plugins: {
-      'gravity-compliance': eslintPlugin,
-    },
-    settings: {
-      'gravity-compliance': settings,
-      ...(extendGravity
+    ...(needsExcludedScopeRules
+      ? {}
+      : {
+          plugins: {
+            'gravity-compliance': eslintPlugin,
+          },
+        }),
+    ...(needsExcludedScopeRules
+      ? extendGravity
         ? {
-            react: {
-              version: resolveReactVersion(cwd),
+            settings: {
+              react: {
+                version: resolveReactVersion(cwd),
+              },
             },
           }
-        : {}),
-    },
+        : {}
+      : {
+          settings: {
+            'gravity-compliance': settings,
+            ...(extendGravity
+              ? {
+                  react: {
+                    version: resolveReactVersion(cwd),
+                  },
+                }
+              : {}),
+          },
+        }),
     ...(extendGravity
       ? options.typeChecked
         ? {
@@ -273,7 +365,7 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
     rules: {
       ...tsSafetyRules,
       'gravity-compliance/no-direct-gravity-import': 'error',
-      'gravity-compliance/restricted-entry-points': 'error',
+      'gravity-compliance/restricted-entry-points': ['error', { scope: 'all' }],
       'gravity-compliance/no-forbidden-intrinsic-elements': 'error',
       'gravity-compliance/no-forbidden-intrinsic-props': 'error',
       'gravity-compliance/no-restyle': policy.noRestyle.enabled ? 'error' : 'off',
@@ -286,44 +378,92 @@ export function createEslintConfig(options: CreateEslintConfigOptions = {}): Lin
     },
   };
 
-  if (!hasDeniedSpecifiers) {
+  if (!needsExcludedScopeRules) {
     return [ignoresConfig, ...baseConfigs, complianceConfig];
   }
 
-  // Fallback parser for files excluded by sources.exclude (e.g. tests) that still match
-  // sources.include; placed before baseConfigs so non-excluded files keep Gravity's parsers.
-  const deniedSpecifiersParserConfig: Linter.Config = {
-    name: 'gravity-compliance/denied-import-specifiers-parser',
+  // Fallback parser + single shared plugin/settings entry for all files in sources.include
+  // minus node_modules/.git. Setting `settings['gravity-compliance']` in exactly one config
+  // prevents ESLint flat-config deep-merge from cloning Map/Set instances (`stagedManifests`/`stagedFiles`).
+  // Placed before baseConfigs so non-excluded files keep Gravity's parsers.
+  const excludedScopeParserConfig: Linter.Config = {
+    name: 'gravity-compliance/excluded-scope-parser',
     files,
-    ignores: [...DENIED_SPECIFIERS_IGNORES],
+    ignores: [...EXCLUDED_SCOPE_IGNORES],
     languageOptions: BOUNDARY_LANGUAGE_OPTIONS,
-  };
-
-  const deniedSpecifiersConfig: Linter.Config = {
-    name: 'gravity-compliance/denied-import-specifiers',
-    files,
-    ignores: [...DENIED_SPECIFIERS_IGNORES],
-    linterOptions: {
-      noInlineConfig: true,
-    },
     plugins: {
       'gravity-compliance': eslintPlugin,
     },
     settings: {
       'gravity-compliance': settings,
     },
-    rules: {
-      'gravity-compliance/no-denied-import-specifiers': 'error',
-    },
   };
 
-  return [
-    ignoresConfig,
-    deniedSpecifiersParserConfig,
-    ...baseConfigs,
-    complianceConfig,
-    deniedSpecifiersConfig,
-  ];
+  const result: Linter.Config[] = [ignoresConfig, excludedScopeParserConfig, ...baseConfigs];
+
+  // Placed BEFORE complianceConfig so non-excluded files override `{ scope: 'package-only' }`
+  // with `{ scope: 'all' }`, while excluded files still enforce `restrictedEntryPoints[n].package`.
+  if (hasPackageOwnership) {
+    result.push({
+      name: 'gravity-compliance/restricted-entry-point-package-ownership',
+      files,
+      ignores: [...EXCLUDED_SCOPE_IGNORES],
+      linterOptions: {
+        noInlineConfig: true,
+      },
+      rules: {
+        'gravity-compliance/restricted-entry-points': ['error', { scope: 'package-only' }],
+      },
+    });
+  }
+
+  result.push(complianceConfig);
+
+  if (hasDsIntrinsicProps) {
+    result.push({
+      name: 'gravity-compliance/design-system-intrinsic-props',
+      files: toDesignSystemJsTsGlobs(policy.sources.include, policy.designSystem.path),
+      ignores: [...EXCLUDED_SCOPE_IGNORES],
+      linterOptions: {
+        noInlineConfig: true,
+      },
+      rules: {
+        'gravity-compliance/no-forbidden-intrinsic-props': 'error',
+      },
+    });
+  }
+
+  if (hasDeniedSpecifiers) {
+    result.push({
+      name: 'gravity-compliance/denied-import-specifiers',
+      files,
+      ignores: [...EXCLUDED_SCOPE_IGNORES],
+      linterOptions: {
+        noInlineConfig: true,
+      },
+      rules: {
+        'gravity-compliance/no-denied-import-specifiers': 'error',
+      },
+    });
+  }
+
+  return result;
+}
+
+export function createEslintConfig(options: CreateEslintConfigOptions = {}): Linter.Config[] {
+  const cwd = path.resolve(options.cwd ?? process.cwd());
+  const extendGravity = options.extendGravityConfig !== false;
+  const rawBaseConfigs = extendGravity ? loadGravityEslintConfigsSync(cwd) : [];
+  return buildEslintConfig(options, rawBaseConfigs);
+}
+
+export async function createEslintConfigAsync(
+  options: CreateEslintConfigOptions = {},
+): Promise<Linter.Config[]> {
+  const cwd = path.resolve(options.cwd ?? process.cwd());
+  const extendGravity = options.extendGravityConfig !== false;
+  const rawBaseConfigs = extendGravity ? await loadGravityEslintConfigsAsync(cwd) : [];
+  return buildEslintConfig(options, rawBaseConfigs);
 }
 
 export default createEslintConfig;

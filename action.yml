@@ -13,6 +13,8 @@ inputs:
   boundary-only:
     description: Run compliance boundary rules only (do not extend Gravity ESLint/Stylelint configs)
     default: 'false'
+  bundle-report:
+    description: Optional bundler module-to-chunk JSON report path for route-loaded entry verification
   audit-build:
     description: Audit the existing production build for Truecanvas code
     default: 'false'
@@ -35,6 +37,7 @@ runs:
         POLICY: ${{ inputs.policy }}
         TYPECHECK: ${{ inputs.typecheck }}
         BOUNDARY_ONLY: ${{ inputs.boundary-only }}
+        BUNDLE_REPORT: ${{ inputs.bundle-report }}
         AUDIT_BUILD: ${{ inputs.audit-build }}
         FRAMEWORK: ${{ inputs.framework }}
         ROUTE_DIR: ${{ inputs.route-dir }}

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ESLint } from 'eslint';
 import picomatch from 'picomatch';
 import stylelint from 'stylelint';
+import { checkRouteLoadingBundleReport } from '../checks/bundle-report.js';
 import { checkDependencyPolicy } from '../checks/dependencies.js';
 import { checkUntrackedRouteDir } from '../checks/truecanvas.js';
 import {
@@ -14,7 +15,8 @@ import {
 } from '../checks/typecheck.js';
 import {
   ComplianceViolation,
-  createEslintConfig,
+  createEslintConfigAsync,
+  isInsideDesignSystem,
   ViolationReplacement,
 } from '../eslint/index.js';
 import {
@@ -25,7 +27,7 @@ import {
 } from '../policy/index.js';
 import { walkFilesSorted } from '../registry/css-extractor.js';
 import { ComplianceRegistry, loadRegistry } from '../registry/index.js';
-import { createStylelintConfig } from '../stylelint/index.js';
+import { createStylelintConfigAsync } from '../stylelint/index.js';
 
 export type CheckMode = 'all' | 'staged' | 'changed';
 
@@ -36,6 +38,7 @@ export interface RunCheckOptions {
   typecheck?: boolean;
   boundaryOnly?: boolean;
   extendGravityConfig?: boolean;
+  bundleReportPath?: string;
 }
 
 export interface RunCheckResult {
@@ -210,6 +213,20 @@ function isInsideNodeModulesOrGit(relPath: string): boolean {
   return segments.includes('node_modules') || segments.includes('.git');
 }
 
+function isExcludedJsTsFileNeeded(rel: string, policy: NormalizedPolicy): boolean {
+  if (!JS_TS_EXT_RE.test(rel)) return false;
+  if (policy.deniedImportSpecifiers.length > 0) return true;
+  if (policy.restrictedEntryPoints.some((r) => Boolean(r.package))) return true;
+  if (
+    policy.designSystem.enforceIntrinsicProps &&
+    policy.forbiddenIntrinsicProps.length > 0 &&
+    isInsideDesignSystem(rel, policy)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function collectCandidateFiles(
   absCwd: string,
   policy: NormalizedPolicy,
@@ -217,7 +234,7 @@ function collectCandidateFiles(
   gitRoot: string | null,
 ): {
   files: Array<{ rel: string; abs: string; stagedContent?: string }>;
-  deniedSpecifierOnlyFiles: Array<{ rel: string; abs: string; stagedContent?: string }>;
+  excludedScopeOnlyFiles: Array<{ rel: string; abs: string; stagedContent?: string }>;
   stagedManifests?: Map<string, string>;
   stagedFiles?: Set<string>;
 } {
@@ -228,7 +245,6 @@ function collectCandidateFiles(
   }
   const isExcluded =
     excludePatterns.length > 0 ? picomatch(excludePatterns, { dot: true }) : () => false;
-  const hasDeniedSpecifiers = policy.deniedImportSpecifiers.length > 0;
 
   if (mode === 'staged') {
     const resolvedGitRoot = gitRoot ?? resolveGitRootStrict(absCwd);
@@ -241,7 +257,7 @@ function collectCandidateFiles(
     ]);
 
     const files: Array<{ rel: string; abs: string; stagedContent?: string }> = [];
-    const deniedSpecifierOnlyFiles: Array<{ rel: string; abs: string; stagedContent?: string }> = [];
+    const excludedScopeOnlyFiles: Array<{ rel: string; abs: string; stagedContent?: string }> = [];
     for (const gitRel of stagedGitPaths) {
       const abs = path.resolve(resolvedGitRoot, gitRel);
       const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
@@ -251,9 +267,9 @@ function collectCandidateFiles(
       if (!isExcluded(rel)) {
         const content = readStagedBlobStrict(resolvedGitRoot, gitRel);
         files.push({ rel, abs, stagedContent: content });
-      } else if (hasDeniedSpecifiers && JS_TS_EXT_RE.test(rel)) {
+      } else if (isExcludedJsTsFileNeeded(rel, policy)) {
         const content = readStagedBlobStrict(resolvedGitRoot, gitRel);
-        deniedSpecifierOnlyFiles.push({ rel, abs, stagedContent: content });
+        excludedScopeOnlyFiles.push({ rel, abs, stagedContent: content });
       }
     }
 
@@ -273,7 +289,7 @@ function collectCandidateFiles(
 
     return {
       files: files.sort((a, b) => a.rel.localeCompare(b.rel)),
-      deniedSpecifierOnlyFiles: deniedSpecifierOnlyFiles.sort((a, b) => a.rel.localeCompare(b.rel)),
+      excludedScopeOnlyFiles: excludedScopeOnlyFiles.sort((a, b) => a.rel.localeCompare(b.rel)),
       stagedManifests,
       stagedFiles,
     };
@@ -304,7 +320,7 @@ function collectCandidateFiles(
     ]);
     const uniqueGitPaths = [...new Set([...unstaged, ...staged, ...untracked])].sort();
     const files: Array<{ rel: string; abs: string }> = [];
-    const deniedSpecifierOnlyFiles: Array<{ rel: string; abs: string }> = [];
+    const excludedScopeOnlyFiles: Array<{ rel: string; abs: string }> = [];
     for (const gitRel of uniqueGitPaths) {
       const abs = path.resolve(resolvedGitRoot, gitRel);
       if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
@@ -313,36 +329,36 @@ function collectCandidateFiles(
       if (!isIncluded(rel)) continue;
       if (!isExcluded(rel)) {
         files.push({ rel, abs });
-      } else if (hasDeniedSpecifiers && JS_TS_EXT_RE.test(rel)) {
-        deniedSpecifierOnlyFiles.push({ rel, abs });
+      } else if (isExcludedJsTsFileNeeded(rel, policy)) {
+        excludedScopeOnlyFiles.push({ rel, abs });
       }
     }
     return {
       files: files.sort((a, b) => a.rel.localeCompare(b.rel)),
-      deniedSpecifierOnlyFiles: deniedSpecifierOnlyFiles.sort((a, b) => a.rel.localeCompare(b.rel)),
+      excludedScopeOnlyFiles: excludedScopeOnlyFiles.sort((a, b) => a.rel.localeCompare(b.rel)),
     };
   }
 
   // mode === 'all': follow policy.sources.include and policy.sources.exclude consistently with no file cap
   const files: Array<{ rel: string; abs: string }> = [];
-  const deniedSpecifierOnlyFiles: Array<{ rel: string; abs: string }> = [];
+  const excludedScopeOnlyFiles: Array<{ rel: string; abs: string }> = [];
   const allOnDisk = walkFilesSorted(absCwd, (fullPath) => {
     const rel = path.relative(absCwd, fullPath).replace(/\\/g, '/');
     if (!isIncluded(rel)) return false;
     if (!isExcluded(rel)) return true;
-    return hasDeniedSpecifiers && JS_TS_EXT_RE.test(rel);
+    return isExcludedJsTsFileNeeded(rel, policy);
   });
   for (const abs of allOnDisk) {
     const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
     if (!isExcluded(rel)) {
       files.push({ rel, abs });
     } else {
-      deniedSpecifierOnlyFiles.push({ rel, abs });
+      excludedScopeOnlyFiles.push({ rel, abs });
     }
   }
   return {
     files: files.sort((a, b) => a.rel.localeCompare(b.rel)),
-    deniedSpecifierOnlyFiles: deniedSpecifierOnlyFiles.sort((a, b) => a.rel.localeCompare(b.rel)),
+    excludedScopeOnlyFiles: excludedScopeOnlyFiles.sort((a, b) => a.rel.localeCompare(b.rel)),
   };
 }
 
@@ -376,7 +392,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
   const { policy, gitRoot } = loadPolicyForMode(absCwd, resolvedPolicyPath, mode);
   const { registry } = loadRegistry(absCwd, policy);
 
-  const { files, deniedSpecifierOnlyFiles, stagedManifests, stagedFiles } = collectCandidateFiles(
+  const { files, excludedScopeOnlyFiles, stagedManifests, stagedFiles } = collectCandidateFiles(
     absCwd,
     policy,
     mode,
@@ -393,7 +409,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
   const getTsProject = (): TypeScriptProject => (tsProject ??= loadTypeScriptProject(absCwd));
 
   // 1. ESLint gate (enable type-aware rules for in-project TS files during full type-checked runs)
-  if (jsFiles.length > 0 || deniedSpecifierOnlyFiles.length > 0) {
+  if (jsFiles.length > 0 || excludedScopeOnlyFiles.length > 0) {
     const tsProjectFiles =
       extendGravityConfig && shouldTypecheck && mode !== 'staged'
         ? getProjectSourceFileSet(getTsProject())
@@ -406,7 +422,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
       ...(tsProjectFiles
         ? jsFiles.filter((f) => !(TS_EXT_RE.test(f.rel) && tsProjectFiles.has(path.resolve(f.abs))))
         : jsFiles),
-      ...deniedSpecifierOnlyFiles,
+      ...excludedScopeOnlyFiles,
     ];
 
     const runEslintBatch = async (
@@ -414,7 +430,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
       typeChecked: boolean,
     ): Promise<void> => {
       if (batch.length === 0) return;
-      const eslintConfig = createEslintConfig({
+      const eslintConfig = await createEslintConfigAsync({
         policy,
         registry,
         cwd: absCwd,
@@ -457,7 +473,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
 
   // 2. Stylelint gate (ignoreDisables: true so raw stylelint-disable cannot silence errors)
   if (styleFiles.length > 0) {
-    const stylelintConfig = createStylelintConfig({
+    const stylelintConfig = await createStylelintConfigAsync({
       policy,
       registry,
       cwd: absCwd,
@@ -502,7 +518,17 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
   // 4. Untracked Truecanvas routeDir check
   violations.push(...checkUntrackedRouteDir(absCwd, policy));
 
-  // 5. TypeScript tsc --noEmit gate
+  // 5. Optional bundler module-to-chunk report check for `loading: "route"` entries
+  if (options.bundleReportPath) {
+    violations.push(
+      ...checkRouteLoadingBundleReport(absCwd, policy, options.bundleReportPath, {
+        stagedManifests,
+        stagedFiles,
+      }),
+    );
+  }
+
+  // 6. TypeScript tsc --noEmit gate
   if (shouldTypecheck) {
     violations.push(...runTypecheckGate(absCwd, undefined, getTsProject()));
   }
@@ -516,7 +542,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
     command: 'check',
     ok: errorCount === 0,
     policyPath: path.relative(absCwd, resolvedPolicyPath).replace(/\\/g, '/'),
-    checkedFileCount: files.length + deniedSpecifierOnlyFiles.length,
+    checkedFileCount: files.length + excludedScopeOnlyFiles.length,
     errorCount,
     warningCount,
     violations: finalViolations,

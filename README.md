@@ -55,6 +55,15 @@ Both packages are published to **npmjs** (via OIDC Trusted Publishing with prove
 npm install --save-dev @pixelinfinito/gravity-ui-compliance
 ```
 
+**Default mode vs. `--boundary-only` (ESLint 10 / Stylelint 17+ / TypeScript):**
+
+- `@gravity-ui/eslint-config` (ESLint 9) and `@gravity-ui/stylelint-config` (Stylelint 16) are **optional peer dependencies**, loaded only in default mode (`extendGravityConfig: true`). Install them alongside `@pixelinfinito/gravity-ui-compliance` if you want the full shared Gravity ESLint/Stylelint ruleset:
+  ```sh
+  npm install --save-dev @gravity-ui/eslint-config @gravity-ui/stylelint-config
+  ```
+- **ESLint 10 and Stylelint 17+ require `--boundary-only`** (CLI), `boundary-only: 'true'` (GitHub Action), or `extendGravityConfig: false` (programmatic API). In boundary-only mode, neither `@gravity-ui/eslint-config` nor `@gravity-ui/stylelint-config` needs to be installed, keeping ESLint 9 and Stylelint 16 out of your lockfile.
+- **TypeScript** is supported on `>=5.0.0 <6.1.0` (aligned with `@typescript-eslint/parser` v8 and the JavaScript compiler API; TypeScript 7 is not yet supported).
+
 *(Optional)* For Truecanvas prototyping (requires Node.js `>=22` and React `>=19`):
 
 ```sh
@@ -93,12 +102,13 @@ Additional supported policy fields include `noRestyle`, `allowedThemeRoots`, `re
 ### 3. Run the CLI
 
 ```sh
-npx gravity-ui-lint check                 # Full policy scope (includes tsc --noEmit)
-npx gravity-ui-lint check --boundary-only # Boundary rules only (skip Gravity ESLint/Stylelint style configs)
-npx gravity-ui-lint check --staged        # Staged Git index snapshot (pre-commit)
-npx gravity-ui-lint check --changed       # Modified & untracked files (agent stop hook)
+npx gravity-ui-lint check                              # Full policy scope (includes tsc --noEmit)
+npx gravity-ui-lint check --boundary-only              # Boundary rules only (required for ESLint 10 / Stylelint 17+)
+npx gravity-ui-lint check --bundle-report stats.json   # Also verify `loading: "route"` entries are absent from initial chunks
+npx gravity-ui-lint check --staged                     # Staged Git index snapshot (pre-commit)
+npx gravity-ui-lint check --changed                    # Modified & untracked files (agent stop hook)
 npx gravity-ui-lint check --format json --no-typecheck
-npx gravity-ui-lint sync-registry         # Force rebuild of the lockfile-hashed registry cache
+npx gravity-ui-lint sync-registry                      # Force rebuild of the lockfile-hashed registry cache
 ```
 
 `check`, `sync-registry`, `audit-build`, and invalid-argument errors write a compact **3-line summary footer** to `stderr` (violation count, primary location, and a command hint such as a reproduction command or `--help`) for tight hook and Truecanvas Git panel output. (`watch --with-truecanvas` may instead print a child-exit diagnostic and return the Truecanvas child process's exit code directly.)
@@ -133,6 +143,7 @@ jobs:
           policy: gravity-ui-compliance.policy.json
           typecheck: 'true'
           # boundary-only: 'true'
+          # bundle-report: dist/stats.json
           # audit-build: 'true'
 ```
 
@@ -142,15 +153,15 @@ jobs:
 
 ### ESLint Rules (`@pixelinfinito/gravity-ui-compliance/eslint`)
 
-Layered on top of `@gravity-ui/eslint-config`, `@gravity-ui/eslint-config/react`, and `@gravity-ui/eslint-config/a11y`:
+In default mode, layered on top of optional peer `@gravity-ui/eslint-config` (plus `/react` and `/a11y`); in `--boundary-only` mode (`extendGravityConfig: false`), runs standalone with `@typescript-eslint/parser`:
 
 | Rule | What It Enforces |
 | --- | --- |
-| `no-denied-import-specifiers` | Blocks `deniedImportSpecifiers` (and subpaths below them) across `sources.include` minus `node_modules`—including `designSystem.path` and files in `sources.exclude`—and reports non-literal `import()` / `require()` as unanalysable. |
+| `no-denied-import-specifiers` | Blocks `deniedImportSpecifiers` (and subpaths below them) across `sources.include` minus `node_modules`—including `designSystem.path` and files in `sources.exclude`—and reports non-literal `import()` / `require()` (including ambient `declare` `require`) as unanalysable. |
 | `no-direct-gravity-import` | Blocks direct `@gravity-ui/*` imports outside `designSystem.path` and suggests the matching wrapper export (or adding it to the wrapper). |
-| `restricted-entry-points` | Enforces per-app allow/deny rules, `loading: "route"` dynamic-import-only loading, and entry-scoped `package` ownership on design-system entry points. |
+| `restricted-entry-points` | Enforces per-app allow/deny rules, `loading: "route"` dynamic-import-only loading (optionally verified in built output with `--bundle-report`), and entry-scoped `package` ownership across `sources.include` minus `node_modules` (independent of `sources.exclude`). |
 | `no-forbidden-intrinsic-elements` | Flags policy-configured raw HTML elements/selectors (e.g. `button`, `input[type="date"]`) with suggest-only wrapper replacements. |
-| `no-forbidden-intrinsic-props` | Flags forbidden interactive/intrinsic props (e.g. `on*`) on raw HTML elements outside `designSystem.path` (and inside `designSystem.path` when `designSystem.enforceIntrinsicProps` is `true`); inside `accessibilityException.path` (file or directory), omitting `allowedIntrinsicProps` or setting it to `[]` exempts all forbidden intrinsic props, while a non-empty list exempts only matching props. |
+| `no-forbidden-intrinsic-props` | Flags forbidden interactive/intrinsic props (e.g. `on*`) on raw HTML elements outside `designSystem.path`, and inside `designSystem.path` (within `sources.include` minus `node_modules`, even when `sources.exclude` lists `designSystem.path`) when `designSystem.enforceIntrinsicProps` is `true`; inside `accessibilityException.path` (file or directory), omitting `allowedIntrinsicProps` or setting it to `[]` exempts all forbidden intrinsic props, while a non-empty list exempts only matching props. |
 | `no-restyle` | Prevents restyling wrapped design-system components via forbidden props (such as `className` or `style`) when enabled in policy. |
 | `valid-component-props` | Checks named JSX props and statically known inline spread keys against extracted component prop contracts, and flags explicit `as any` casts on named prop values and spreads (when `tsc --noEmit` runs, it checks assignability for opaque `{...props}` spreads, though TypeScript may still accept extra keys). |
 | `no-hardcoded-colors` | Flags policy-configured color literals (`hex`, `rgb`, `rgba`, `hsl`, `hsla`, `named`, `hwb`, `lab`, `lch`, `oklab`, `oklch`, `color`) in static JSX/inline styles; suggest-only, never auto-fixed. |
@@ -160,7 +171,7 @@ Layered on top of `@gravity-ui/eslint-config`, `@gravity-ui/eslint-config/react`
 
 ### Stylelint Rules (`@pixelinfinito/gravity-ui-compliance/stylelint`)
 
-Layered on top of `@gravity-ui/stylelint-config`:
+In default mode, layered on top of optional peer `@gravity-ui/stylelint-config`; in `--boundary-only` mode (`extendGravityConfig: false`), runs standalone with `postcss-scss`:
 
 | Rule | What It Enforces |
 | --- | --- |

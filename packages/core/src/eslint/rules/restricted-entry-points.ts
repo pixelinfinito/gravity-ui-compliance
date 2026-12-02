@@ -21,7 +21,7 @@ type AnyNode = Record<string, any>;
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 const INDEX_FILE_RE = /^index\.[cm]?[jt]sx?$/i;
 
-interface ResolvedEntryModule {
+export interface ResolvedEntryModule {
   exactFiles: string[];
   directories: string[];
 }
@@ -34,7 +34,7 @@ interface ParsedPackageManifest {
   main?: unknown;
 }
 
-interface ManifestCache {
+export interface ManifestCache {
   loaded: boolean;
   manifest: ParsedPackageManifest | null;
 }
@@ -569,7 +569,7 @@ function loadDesignSystemManifest(
   return cache.manifest;
 }
 
-function resolveEntryPointModule(
+export function resolveEntryPointModule(
   cwd: string,
   policy: NormalizedPolicy,
   entryPoint: string,
@@ -646,7 +646,7 @@ function resolveEntryPointModule(
   return { exactFiles: [...exactFiles], directories: [...directories] };
 }
 
-function isFileInEntryModule(relPath: string, resolved: ResolvedEntryModule): boolean {
+export function isFileInEntryModule(relPath: string, resolved: ResolvedEntryModule): boolean {
   if (resolved.exactFiles.includes(relPath)) return true;
   return resolved.directories.some((dir) => relPath.startsWith(`${dir}/`));
 }
@@ -709,6 +709,10 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
     const { policy, cwd, stagedManifests, stagedFiles } = settings;
     if (policy.restrictedEntryPoints.length === 0) return {};
 
+    const optionScope = (context.options?.[0] as { scope?: 'all' | 'package-only' } | undefined)
+      ?.scope;
+    const packageOnly = optionScope === 'package-only';
+
     const relPath = getRelativeFilePath(context, cwd);
     const manifestCache: ManifestCache = { loaded: false, manifest: null };
     const resolvedEntryCache = new Map<string, ResolvedEntryModule>();
@@ -737,6 +741,7 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
       list.push(restriction);
       packageOwners.set(restriction.package, list);
     }
+    if (packageOnly && packageOwners.size === 0) return {};
 
     function isPackageAllowedHere(owners: RestrictedEntryPointPolicy[]): boolean {
       return owners.some((r) => isFileInEntryModule(relPath, getResolvedEntry(r.entryPoint)));
@@ -811,28 +816,30 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
       opts: { isDynamicImport: boolean; isTypeOnly: boolean },
     ): void {
       // 1. Entry-point restrictions (allowedApps, deniedApps, loading: "route")
-      for (const restriction of policy.restrictedEntryPoints) {
-        const matchesEntry =
-          specifier === restriction.entryPoint ||
-          specifier.startsWith(`${restriction.entryPoint}/`);
+      if (!packageOnly) {
+        for (const restriction of policy.restrictedEntryPoints) {
+          const matchesEntry =
+            specifier === restriction.entryPoint ||
+            specifier.startsWith(`${restriction.entryPoint}/`);
 
-        if (matchesEntry) {
-          checkSingleEntryRestriction(node, restriction, opts);
-          continue;
-        }
+          if (matchesEntry) {
+            checkSingleEntryRestriction(node, restriction, opts);
+            continue;
+          }
 
-        // Prevent bypassing entry-point restrictions or route-only loading via a relative path
-        // from ANY file outside the entry's own module (whether inside designSystem.path or an app).
-        if (specifier.startsWith('.')) {
-          const resolved = getResolvedEntry(restriction.entryPoint);
-          if (
-            !isFileInEntryModule(relPath, resolved) &&
-            relativeSpecifierTargetsEntryModule(relPath, specifier, resolved)
-          ) {
-            checkSingleEntryRestriction(node, restriction, {
-              ...opts,
-              viaRelativePath: true,
-            });
+          // Prevent bypassing entry-point restrictions or route-only loading via a relative path
+          // from ANY file outside the entry's own module (whether inside designSystem.path or an app).
+          if (specifier.startsWith('.')) {
+            const resolved = getResolvedEntry(restriction.entryPoint);
+            if (
+              !isFileInEntryModule(relPath, resolved) &&
+              relativeSpecifierTargetsEntryModule(relPath, specifier, resolved)
+            ) {
+              checkSingleEntryRestriction(node, restriction, {
+                ...opts,
+                viaRelativePath: true,
+              });
+            }
           }
         }
       }
@@ -860,17 +867,19 @@ export const restrictedEntryPointsRule: Rule.RuleModule = {
       const leadingText = leading.text;
       if (!leadingText) return;
 
-      for (const restriction of policy.restrictedEntryPoints) {
-        if (leadingText.startsWith(`${restriction.entryPoint}/`)) {
-          // Definite subpath match (known slash boundary): evaluate ONLY this restriction once.
-          checkSingleEntryRestriction(reportNode, restriction, opts);
-        } else if (leadingText === restriction.entryPoint) {
-          // Incomplete prefix without a slash boundary may continue the name (e.g. `editor-lite`)
-          // or target the entry itself; report as unanalysable rather than a confirmed import.
-          checkSingleEntryRestriction(reportNode, restriction, {
-            ...opts,
-            ambiguousPrefix: leadingText,
-          });
+      if (!packageOnly) {
+        for (const restriction of policy.restrictedEntryPoints) {
+          if (leadingText.startsWith(`${restriction.entryPoint}/`)) {
+            // Definite subpath match (known slash boundary): evaluate ONLY this restriction once.
+            checkSingleEntryRestriction(reportNode, restriction, opts);
+          } else if (leadingText === restriction.entryPoint) {
+            // Incomplete prefix without a slash boundary may continue the name (e.g. `editor-lite`)
+            // or target the entry itself; report as unanalysable rather than a confirmed import.
+            checkSingleEntryRestriction(reportNode, restriction, {
+              ...opts,
+              ambiguousPrefix: leadingText,
+            });
+          }
         }
       }
 

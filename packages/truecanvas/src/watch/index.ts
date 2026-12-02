@@ -12,6 +12,7 @@ import {
 } from '@pixelinfinito/gravity-ui-compliance';
 import {
   createEslintConfig,
+  isInsideDesignSystem,
   type ComplianceViolation,
   type ViolationReplacement,
 } from '@pixelinfinito/gravity-ui-compliance/eslint';
@@ -238,6 +239,13 @@ export function createFastAstLinter(options: {
   const isExcluded =
     excludeGlobs.length > 0 ? picomatch(excludeGlobs, { dot: true }) : () => false;
   const hasDeniedSpecifiers = (watchPolicy.deniedImportSpecifiers?.length ?? 0) > 0;
+  const hasPackageOwnership = (watchPolicy.restrictedEntryPoints ?? []).some((r) =>
+    Boolean(r.package),
+  );
+  const hasDsIntrinsicProps = Boolean(
+    watchPolicy.designSystem.enforceIntrinsicProps &&
+      (watchPolicy.forbiddenIntrinsicProps?.length ?? 0) > 0,
+  );
 
   const eslintConfig = createEslintConfig({
     policy: watchPolicy,
@@ -269,7 +277,12 @@ export function createFastAstLinter(options: {
     if (!JS_TS_EXT_RE.test(rel) && !STYLE_EXT_RE.test(rel)) return false;
     if (!isIncluded(rel)) return false;
     if (!isExcluded(rel)) return true;
-    return hasDeniedSpecifiers && JS_TS_EXT_RE.test(rel);
+    if (!JS_TS_EXT_RE.test(rel)) return false;
+    return (
+      hasDeniedSpecifiers ||
+      hasPackageOwnership ||
+      (hasDsIntrinsicProps && isInsideDesignSystem(rel, watchPolicy))
+    );
   };
 
   const checkFile = async (filePath: string, codeOverride?: string): Promise<WatchFileResult> => {
