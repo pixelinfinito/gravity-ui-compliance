@@ -353,9 +353,15 @@ function staticContainingDir(normGlob: string): string {
  * Brace alternatives in the canvas glob must each be covered.
  */
 function isCanvasGlobCoveredByIncludes(canvasGlob: string, includeGlobs: string[]): boolean {
-  const normCanvas = canvasGlob.replace(/\\/g, '/').replace(/^\.\//, '');
-  const cleanedIncludes = includeGlobs.map((g) => g.replace(/\\/g, '/').replace(/^\.\//, ''));
-  // Identical patterns cover each other regardless of their syntax.
+  // Identical raw patterns cover each other regardless of their syntax.
+  if (includeGlobs.includes(canvasGlob)) return true;
+  // Backslashes are ambiguous between Windows separators and POSIX glob escapes — fail closed.
+  if (canvasGlob.includes('\\')) return false;
+
+  const normCanvas = canvasGlob.replace(/^(?:\.\/)+/, '');
+  const cleanedIncludes = includeGlobs
+    .filter((g) => !g.includes('\\'))
+    .map((g) => g.replace(/^(?:\.\/)+/, ''));
   if (cleanedIncludes.includes(normCanvas)) return true;
   const canvasAlternatives = expandSupportedBraces(normCanvas);
   if (canvasAlternatives === null) return false;
@@ -363,6 +369,9 @@ function isCanvasGlobCoveredByIncludes(canvasGlob: string, includeGlobs: string[
 }
 
 function isSingleCanvasGlobCovered(normCanvas: string, cleanedIncludes: string[]): boolean {
+  if (hasDotOrDotDotSegment(normCanvas)) {
+    return cleanedIncludes.includes(normCanvas);
+  }
   const canvasDir = staticContainingDir(normCanvas);
   const canvasSuffix = fixedTrailingSuffix(normCanvas);
   const canvasRemainder = canvasDir ? normCanvas.slice(canvasDir.length + 1) : normCanvas;
@@ -637,6 +646,24 @@ function pickNeutralTokens(avoidA: string, avoidB: string, count: number): strin
   return tokens;
 }
 
+function pickSingleCharWitnesses(avoid: string, count: number): string[] {
+  const alphabet = 'xyzabc0123456789defghijklmnopqrstuvw';
+  const picked: string[] = [];
+  for (const ch of alphabet) {
+    if (!avoid.includes(ch)) {
+      picked.push(ch);
+      if (picked.length >= count) return picked;
+    }
+  }
+  for (const ch of alphabet) {
+    if (!picked.includes(ch)) {
+      picked.push(ch);
+      if (picked.length >= count) return picked;
+    }
+  }
+  return picked;
+}
+
 /**
  * Synthesizes verified concrete relative file paths matched by a simple wildcard `normCanvas`
  * (using only `*`, `**`, `?`, and literal path characters) that lie outside `normRouteDir`.
@@ -669,12 +696,12 @@ function synthesizeWildcardWitnesses(
   }
 
   const tokens = pickNeutralTokens(rawExclude, normRouteDir, 2);
-  const singleChars = ['x', 'y'];
+  const singleChars = pickSingleCharWitnesses(rawExclude, 4);
   const witnesses = new Set<string>();
 
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i]!;
-    const ch = singleChars[i]!;
+  for (let i = 0; i < Math.max(tokens.length, singleChars.length); i++) {
+    const tok = tokens[i % tokens.length]!;
+    const ch = singleChars[i % singleChars.length]!;
 
     const shallow = normCanvas
       .replace(/\/\*\*\//g, '/')
@@ -834,16 +861,23 @@ function classifyExcludeSingleCanvasGlob(
   const canvasRemainder = canvasDir ? normCanvas.slice(canvasDir.length + 1) : normCanvas;
   const canvasIsSingleLevel = !canvasRemainder.includes('/') && !canvasRemainder.includes('**');
 
+  const staticDirHit =
+    candidateMatchers !== null &&
+    Boolean(canvasDir) &&
+    !hasDotOrDotDotSegment(canvasDir) &&
+    matchersHitAny(candidateMatchers, dirAndAncestorCandidates(canvasDir));
+
   // Check whether every remaining branch is proven disjoint by an incompatible file extension
   // suffix. When `canvasIsSingleLevel` is true, every possible parent directory is statically
-  // known in `canvasDir` and verified against `candidateMatchers`. When wildcard directory
-  // segments exist (`!canvasIsSingleLevel`), only allow the suffix shortcut for wildcard
-  // file-extension globs (e.g. `**/*.test.ts`, which cannot match a `.canvas.tsx` file under
-  // per-config ESLint/picomatch/micromatch ignores), never bare segment names like `**/cache.tmp`
-  // or `**/generated` that can match a directory segment under global ignore semantics.
+  // known in `canvasDir` and verified against `candidateMatchers` (no witness needed, so
+  // single-level patterns like `apps/[ab]*.tsx` + `**/*.css` are proven disjoint). When wildcard
+  // directory segments exist (`!canvasIsSingleLevel`), only allow the suffix shortcut for
+  // wildcard file-extension globs (e.g. `**/*.test.ts`, which cannot match a `.canvas.tsx` file
+  // under per-config ESLint/picomatch/micromatch ignores), never bare segment names like
+  // `**/cache.tmp` or `**/generated`.
   if (
     candidateMatchers !== null &&
-    witnesses.length > 0 &&
+    (canvasIsSingleLevel || witnesses.length > 0) &&
     !preparedExclude.rawHasBackslash &&
     canvasSuffix !== null
   ) {
@@ -856,10 +890,6 @@ function classifyExcludeSingleCanvasGlob(
         !b.exSuffix.endsWith(canvasSuffix),
     );
     if (allSuffixDisjoint) {
-      const staticDirHit =
-        Boolean(canvasDir) &&
-        !hasDotOrDotDotSegment(canvasDir) &&
-        matchersHitAny(candidateMatchers, dirAndAncestorCandidates(canvasDir));
       const witnessAncestorHit = witnesses.some((w) => {
         const ancestors = literalPathAndAncestorCandidates(w).slice(1);
         return ancestors.length > 0 && matchersHitAny(candidateMatchers, ancestors);
@@ -870,27 +900,28 @@ function classifyExcludeSingleCanvasGlob(
     }
   }
 
-  // Not proven disjoint. To classify as acknowledgeable `'partial'`, we MUST constructively
-  // prove that at least one concrete non-routeDir witness file matching `normCanvas` is NOT
-  // excluded (neither directly nor via any ancestor directory). Failure to prove partial
-  // coverage fails closed (`'total'` or `'unanalysable'`).
-  if (candidateMatchers === null || witnesses.length === 0) {
-    return 'unanalysable';
-  }
-
+  // Not proven disjoint. Check formal total-containment proofs first (`isSingleCanvasGlobCovered`
+  // or `staticDirHit`), then require a verified non-excluded witness to classify as acknowledgeable
+  // `'partial'`. If all sampled witnesses are excluded without a formal containment proof, return
+  // `'unanalysable'` rather than asserting `'total'`.
   if (
     isSingleCanvasGlobCovered(
       normCanvas,
       candidateBranches.map((b) => b.ex),
-    )
+    ) ||
+    staticDirHit
   ) {
     return 'total';
+  }
+
+  if (candidateMatchers === null || witnesses.length === 0) {
+    return 'unanalysable';
   }
 
   const hasNonExcludedWitness = witnesses.some(
     (w) => !matchersHitAny(candidateMatchers, literalPathAndAncestorCandidates(w)),
   );
-  return hasNonExcludedWitness ? 'partial' : 'total';
+  return hasNonExcludedWitness ? 'partial' : 'unanalysable';
 }
 
 export function validatePolicy(input: unknown): NormalizedPolicy {

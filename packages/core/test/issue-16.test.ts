@@ -901,4 +901,80 @@ describe('Issue #16: Rio round 2 review regressions', () => {
       ),
     ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
   });
+
+  it('ee6e5c49: include coverage proof fails closed on ambiguous backslash escapes', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: [] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/start\\.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_UNCOVERED_CANVAS_GLOB');
+
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps\\**'], exclude: [] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/demo/canvas/start.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_UNCOVERED_CANVAS_GLOB');
+  });
+
+  it('516b0c68: proves single-level character-class canvas globs disjoint from incompatible suffixes without requiring witnesses', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/*.css'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/[ab]*.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('6a0bb445: finds surviving ? witnesses outside [xy] and reports unanalysable (not total) when witness exhaustion occurs without containment proof', () => {
+    // apps/?.tsx with acknowledged apps/[xy].tsx finds apps/z.tsx as a surviving witness
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['apps/[xy].tsx'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/?.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['apps/[xy].tsx'],
+          },
+        }),
+      ),
+    ).toEqual([]);
+
+    // When all sampled witnesses are excluded without a formal containment proof (e.g. apps/*/canvas/**),
+    // validation still refuses acknowledgement and reports unanalysable rather than unproven total coverage
+    const issues = getIssues(
+      makePolicy({
+        sources: { include: ['apps/**'], exclude: ['apps/*/canvas/**'] },
+        truecanvas: {
+          enabled: true,
+          canvasGlobs: ['apps/*/canvas/*.tsx'],
+          routeDir: 'apps/demo/.truecanvas',
+          acknowledgedExcludes: ['apps/*/canvas/**'],
+        },
+      }),
+    );
+    expect(issues.map((i) => i.code)).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+    expect(issues.some((i) => i.message.includes('cannot be statically analysed'))).toBe(true);
+  });
 });
