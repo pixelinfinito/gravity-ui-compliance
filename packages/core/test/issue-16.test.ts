@@ -495,7 +495,15 @@ describe('Issue #16: truecanvas.acknowledgedExcludes for wildcard canvas globs',
     const badShapes: unknown[] = [
       '**/*.test.*',
       [''],
+      [' '],
+      ['\t'],
+      ['!docs/**'],
+      ['./!docs/**'],
+      ['  !docs/**'],
+      ['a\nb'],
       [{ reason: 'missing pattern' }],
+      [{ pattern: ' ' }],
+      [{ pattern: '!docs/**' }],
       [{ pattern: '**/*.test.*', extra: true }],
       [{ pattern: '**/*.test.*', reason: 123 }],
     ];
@@ -562,7 +570,13 @@ describe('Issue #16: end-to-end CLI check with truecanvas literal path and ackno
       violations: Array<{ file: string; ruleId: string }>;
     };
     expect(report.ok).toBe(false);
-    expect(report.violations.some((v) => v.file === 'apps/demo/canvas/start.canvas.tsx')).toBe(true);
+    expect(
+      report.violations.some(
+        (v) =>
+          v.file === 'apps/demo/canvas/start.canvas.tsx' &&
+          v.ruleId === 'gravity-compliance/no-forbidden-intrinsic-elements',
+      ),
+    ).toBe(true);
     expect(report.violations.some((v) => v.file === 'apps/demo/src/app.test.tsx')).toBe(false);
   });
 
@@ -598,7 +612,170 @@ describe('Issue #16: end-to-end CLI check with truecanvas literal path and ackno
       violations: Array<{ file: string; ruleId: string }>;
     };
     expect(report.ok).toBe(false);
-    expect(report.violations.some((v) => v.file === 'apps/demo/canvas/start.canvas.tsx')).toBe(true);
+    expect(
+      report.violations.some(
+        (v) =>
+          v.file === 'apps/demo/canvas/start.canvas.tsx' &&
+          v.ruleId === 'gravity-compliance/no-forbidden-intrinsic-elements',
+      ),
+    ).toBe(true);
     expect(report.violations.some((v) => v.file === 'apps/demo/src/app.test.tsx')).toBe(false);
+  });
+});
+
+describe('Issue #16: Rio round 1 review regressions', () => {
+  it('d10981f2: refuses acknowledging excludes that swallow wildcard directory segments or unprovable canvas globs', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['apps/*/canvas/**'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/*/canvas/*.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['apps/*/canvas/**'],
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+
+    // Wildcard suffix exclude that covers every canvas match cannot be acknowledged
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/*.canvas.*'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/demo/canvas/**/*.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['**/*.canvas.*'],
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+
+    // Complex character-class canvas glob cannot be proven partial -> fails closed even when acknowledged
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/*.test.*'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/demo/canvas/[a-z]*.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['**/*.test.*'],
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+  });
+
+  it('28fe30de: does not expand comma-separated braces inside character classes', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['apps/[{a,b}].tsx'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/,.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+  });
+
+  it('b67ecff1: compares acknowledgement keys by exact pattern string without slash collision', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/test\\.tsx'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/**/*.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['**/test/.tsx'],
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+  });
+
+  it('47ad0cd8: fails closed when canvasGlob contains backslash escapes instead of trusting slash-normalized prefix', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['apps/start.canvas.tsx'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/start\\.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+  });
+
+  it('89c9cbe8: catches directory excludes matching directories after the first canvas wildcard', () => {
+    // Unacknowledged
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/generated'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/*/generated/*.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+
+    // Also cannot be acknowledged because every match under apps/*/generated/*.tsx is excluded
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/generated'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/*/generated/*.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['**/generated'],
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+
+    // Bare directory exclude without trailing /** still intersects wildcard canvas glob
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/node_modules'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/demo/canvas/**/*.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+  });
+
+  it('fdd02155: treats literal @ and + without extglob parens as literal canvas path characters', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: {
+            include: ['apps/**'],
+            exclude: ['**/*.test.*', '**/*.spec.*', '**/node_modules/**'],
+          },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/@team/start.canvas.tsx', 'apps/+demo/start.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toEqual([]);
   });
 });
