@@ -1,0 +1,604 @@
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runCli } from '../src/cli/index.js';
+import {
+  hashPolicy,
+  POLICY_JSON_SCHEMA,
+  PolicyValidationError,
+  validatePolicy,
+} from '../src/policy/index.js';
+
+const require = createRequire(import.meta.url);
+const tmpDirs: string[] = [];
+
+afterEach(() => {
+  while (tmpDirs.length > 0) {
+    const dir = tmpDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function makePolicy(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    schemaVersion: 1,
+    designSystem: {
+      package: '@example/ui',
+      path: 'packages/ui',
+    },
+    gravityAllowlist: {
+      '@gravity-ui/uikit': '7.51.1',
+    },
+    sources: {
+      include: ['apps/**'],
+      exclude: ['**/*.test.*', '**/*.spec.*', '**/node_modules/**'],
+    },
+    forbiddenIntrinsicElements: [{ selector: 'button', replacement: 'Button' }],
+    forbiddenIntrinsicProps: ['on*'],
+    forbiddenClassPrefixes: ['.g-'],
+    forbiddenColorLiterals: ['hex'],
+    truecanvas: {
+      enabled: true,
+      canvasGlobs: ['apps/demo/canvas/start.canvas.tsx'],
+      routeDir: 'apps/demo/.truecanvas',
+    },
+    ...overrides,
+  };
+}
+
+function getIssues(input: Record<string, unknown>) {
+  try {
+    validatePolicy(input);
+    return [];
+  } catch (err) {
+    if (err instanceof PolicyValidationError) {
+      return err.issues;
+    }
+    throw err;
+  }
+}
+
+function issueCodes(input: Record<string, unknown>): string[] {
+  return getIssues(input).map((i) => i.code);
+}
+
+function compilePublishedSchema(): (data: unknown) => boolean {
+  const eslintPkgDir = path.dirname(require.resolve('eslint/package.json'));
+  const ajvPath = require.resolve('ajv', { paths: [eslintPkgDir] });
+  const AjvCtor = require(ajvPath) as new (opts: Record<string, unknown>) => {
+    compile: (schema: Record<string, unknown>) => (data: unknown) => boolean;
+  };
+  const ajv = new AjvCtor({ allErrors: true, strict: false });
+  const { $schema: _ignored, ...schema } = POLICY_JSON_SCHEMA as Record<string, unknown>;
+  return ajv.compile(schema);
+}
+
+function createFixtureProject(
+  policyObj: Record<string, unknown>,
+  files: Record<string, string>,
+): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guc-issue16-'));
+  tmpDirs.push(root);
+
+  fs.writeFileSync(
+    path.join(root, 'package.json'),
+    JSON.stringify(
+      {
+        name: 'issue16-fixture',
+        private: true,
+        dependencies: {
+          '@gravity-ui/uikit': '7.51.1',
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  fs.writeFileSync(
+    path.join(root, 'package-lock.json'),
+    JSON.stringify({ name: 'issue16-fixture', lockfileVersion: 3 }, null, 2),
+  );
+
+  const uikitDir = path.join(root, 'node_modules', '@gravity-ui', 'uikit');
+  fs.mkdirSync(path.join(uikitDir, 'build', 'esm'), { recursive: true });
+  fs.mkdirSync(path.join(uikitDir, 'styles'), { recursive: true });
+  fs.writeFileSync(
+    path.join(uikitDir, 'package.json'),
+    JSON.stringify({
+      name: '@gravity-ui/uikit',
+      version: '7.51.1',
+      exports: { '.': './build/esm/index.js', './styles/styles.css': './styles/styles.css' },
+    }),
+  );
+  fs.writeFileSync(path.join(uikitDir, 'build', 'esm', 'index.d.ts'), 'export const Button: any;\n');
+  fs.writeFileSync(
+    path.join(uikitDir, 'styles', 'styles.css'),
+    ':root { --g-color-text-primary: #111; }\n.g-button { color: var(--g-color-text-primary); }\n',
+  );
+
+  const uiDir = path.join(root, 'packages', 'ui');
+  fs.mkdirSync(path.join(uiDir, 'src'), { recursive: true });
+  fs.writeFileSync(
+    path.join(uiDir, 'package.json'),
+    JSON.stringify({ name: '@example/ui', version: '1.0.0', main: './src/index.ts' }),
+  );
+  fs.writeFileSync(
+    path.join(uiDir, 'src', 'index.ts'),
+    "export { Button } from '@gravity-ui/uikit';\n",
+  );
+
+  fs.writeFileSync(
+    path.join(root, 'gravity-ui-compliance.policy.json'),
+    JSON.stringify(policyObj, null, 2),
+  );
+
+  for (const [rel, content] of Object.entries(files)) {
+    const abs = path.join(root, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content);
+  }
+
+  return root;
+}
+
+function createBufferIo() {
+  const stdoutChunks: string[] = [];
+  const stderrChunks: string[] = [];
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  stdout.on('data', (c) => stdoutChunks.push(c.toString('utf8')));
+  stderr.on('data', (c) => stderrChunks.push(c.toString('utf8')));
+  return {
+    io: { stdout, stderr },
+    getStdout: () => stdoutChunks.join(''),
+    getStderr: () => stderrChunks.join(''),
+  };
+}
+
+describe('Issue #16: literal canvas path matching against sources.exclude', () => {
+  it('accepts a literal canvas path next to non-matching test and node_modules excludes', () => {
+    const policy = validatePolicy(makePolicy());
+    expect(policy.truecanvas).toEqual({
+      enabled: true,
+      canvasGlobs: ['apps/demo/canvas/start.canvas.tsx'],
+      routeDir: 'apps/demo/.truecanvas',
+    });
+  });
+
+  it('accepts brace-alternated literal canvas paths and brace-alternated excludes when none match', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: {
+            include: ['apps/**'],
+            exclude: ['**/*.{test,spec}.*', '**/node_modules/**', '**/dist', '**/dist/', '*.test.tsx'],
+          },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: [
+              './apps/demo/canvas/start.canvas.tsx',
+              'apps/demo/canvas/{home,settings}.canvas.tsx',
+            ],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('still refuses a literal canvas path when an exclude directly matches it', () => {
+    const matchingExcludes = [
+      'apps/demo/canvas/start.canvas.tsx',
+      './apps/demo/canvas/start.canvas.tsx',
+      '/apps/demo/canvas/start.canvas.tsx',
+      'apps/demo/canvas/*.tsx',
+      'apps/demo/canvas/**',
+      '**/*.canvas.tsx',
+      'apps/demo/canvas/start.canvas.ts?',
+      'apps/demo/canvas/[!x]tart.canvas.tsx',
+      'apps//demo/canvas/start.canvas.tsx',
+      'apps/demo/canvas/start\\.canvas\\.tsx',
+      'apps\\demo\\canvas\\start.canvas.tsx',
+      '**/*.{test,canvas}.*',
+      'apps/demo/canvas/!(other).canvas.tsx',
+    ];
+
+    for (const ex of matchingExcludes) {
+      expect(
+        issueCodes(
+          makePolicy({
+            sources: { include: ['apps/**'], exclude: [ex] },
+          }),
+        ),
+        `expected exclude "${ex}" to be refused`,
+      ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+    }
+
+    // Matching a test-named literal canvas path or node_modules literal canvas path
+    expect(
+      issueCodes(
+        makePolicy({
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/demo/canvas/start.test.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+
+    expect(
+      issueCodes(
+        makePolicy({
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/demo/node_modules/start.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+
+    // One matching literal alternative inside brace alternation is refused
+    expect(
+      issueCodes(
+        makePolicy({
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/demo/canvas/{start,x.test}.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+  });
+
+  it('refuses a literal canvas path when an exclude matches any ancestor directory (ESLint global ignores)', () => {
+    const ancestorExcludes = [
+      'apps/demo/canvas',
+      'apps/demo/canvas/',
+      'apps/demo',
+      'apps/demo/',
+      'apps',
+      'apps/',
+      '**/canvas',
+      '**/canvas/',
+      'apps/*/canvas',
+      'apps/*/canvas/',
+      'apps/demo/*',
+      '*',
+    ];
+
+    for (const ex of ancestorExcludes) {
+      expect(
+        issueCodes(
+          makePolicy({
+            sources: { include: ['apps/**'], exclude: [ex] },
+          }),
+        ),
+        `expected ancestor exclude "${ex}" to be refused`,
+      ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+    }
+
+    // Ancestor directory matching **/*.test.* or **/.*
+    expect(
+      issueCodes(
+        makePolicy({
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/foo.test.bar/canvas/start.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/.*'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/demo/.canvas/start.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+  });
+
+  it('fails closed on negated, range-brace, exploding-brace, or traversal patterns for literal canvas paths', () => {
+    for (const ex of [
+      '!docs/**',
+      '!(docs)/**',
+      'apps/demo/canvas/start.canvas.ts{x..z}',
+      `${'{a,b}/'.repeat(8)}**/*.tsx`,
+      'apps/other/../demo/canvas/start.canvas.tsx',
+    ]) {
+      expect(
+        issueCodes(
+          makePolicy({
+            sources: { include: ['apps/**'], exclude: [ex] },
+          }),
+        ),
+        `expected unanalysable/negated exclude "${ex}" to fail closed`,
+      ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+    }
+
+    // Traversal inside canvasGlob escaping routeDir must NOT be skipped as inside routeDir
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/*.test.*'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/demo/.truecanvas/../canvas/start.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+  });
+
+  it('preserves the conservative check for wildcard canvas globs without acknowledgement', () => {
+    for (const canvasGlob of ['apps/demo/canvas/**/*.canvas.tsx', 'apps/demo/canvas/*.canvas.tsx']) {
+      const issues = getIssues(
+        makePolicy({
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: [canvasGlob],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      );
+      const excludedIssues = issues.filter((i) => i.code === 'TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+      expect(excludedIssues).toHaveLength(3);
+    }
+  });
+});
+
+describe('Issue #16: truecanvas.acknowledgedExcludes for wildcard canvas globs', () => {
+  it('accepts acknowledged partial intersections with string and object entries', () => {
+    const policy = validatePolicy(
+      makePolicy({
+        truecanvas: {
+          enabled: true,
+          canvasGlobs: ['apps/demo/canvas/**/*.canvas.tsx'],
+          routeDir: 'apps/demo/.truecanvas',
+          acknowledgedExcludes: [
+            {
+              pattern: '**/*.test.*',
+              reason: 'Separate CI check rejects test-named files in the canvas directory.',
+            },
+            '**/*.spec.*',
+            { pattern: '**/node_modules/**' },
+          ],
+        },
+      }),
+    );
+
+    expect(policy.truecanvas?.acknowledgedExcludes).toEqual([
+      {
+        pattern: '**/*.test.*',
+        reason: 'Separate CI check rejects test-named files in the canvas directory.',
+      },
+      { pattern: '**/*.spec.*' },
+      { pattern: '**/node_modules/**' },
+    ]);
+  });
+
+  it('still refuses unacknowledged intersecting excludes', () => {
+    const issues = getIssues(
+      makePolicy({
+        truecanvas: {
+          enabled: true,
+          canvasGlobs: ['apps/demo/canvas/**/*.canvas.tsx'],
+          routeDir: 'apps/demo/.truecanvas',
+          acknowledgedExcludes: ['**/*.test.*'],
+        },
+      }),
+    );
+    expect(issues.filter((i) => i.code === 'TRUECANVAS_EXCLUDED_CANVAS_GLOB')).toHaveLength(2);
+    expect(issues.map((i) => i.message).join('\n')).not.toContain('**/*.test.*');
+    expect(issues.map((i) => i.message).join('\n')).toContain('**/*.spec.*');
+    expect(issues.map((i) => i.message).join('\n')).toContain('**/node_modules/**');
+  });
+
+  it('refuses to acknowledge exclusions that swallow the entire canvas glob or a literal canvas path', () => {
+    // Literal canvas path directly excluded cannot be acknowledged
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/*.test.*'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/demo/canvas/start.test.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['**/*.test.*'],
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+
+    // Wildcard canvas glob completely covered by exclude cannot be acknowledged
+    const totalExcludes = [
+      'apps/demo/canvas/**',
+      'apps/demo/canvas/',
+      'apps/demo/canvas',
+      'apps/demo/canvas/*',
+      '**/*.tsx',
+      '**/*.canvas.tsx',
+      '**/canvas/**',
+      '**/canvas/**/*',
+      '**/canvas/**/*.tsx',
+      'apps/demo/**',
+      '**',
+      '*',
+    ];
+    for (const ex of totalExcludes) {
+      const issues = getIssues(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: [ex] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/demo/canvas/**/*.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: [ex],
+          },
+        }),
+      );
+      expect(
+        issues.map((i) => i.code),
+        `expected total exclude "${ex}" to remain refused even when acknowledged`,
+      ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+      expect(issues.some((i) => i.message.includes('cannot be acknowledged'))).toBe(true);
+    }
+
+    // Ancestor directory of wildcard canvas glob matching **/*.test.* cannot be acknowledged
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/*.test.*'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/foo.test.bar/canvas/**/*.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['**/*.test.*'],
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+  });
+
+  it('validates acknowledgedExcludes types, rejects negated patterns, and matches POLICY_JSON_SCHEMA', () => {
+    const validateSchema = compilePublishedSchema();
+
+    const validWithAck = makePolicy({
+      truecanvas: {
+        enabled: true,
+        canvasGlobs: ['apps/demo/canvas/**/*.canvas.tsx'],
+        routeDir: 'apps/demo/.truecanvas',
+        acknowledgedExcludes: [
+          '**/*.test.*',
+          { pattern: '**/*.spec.*', reason: 'Enforced externally' },
+          '**/node_modules/**',
+        ],
+      },
+    });
+    expect(validateSchema(validWithAck)).toBe(true);
+    expect(issueCodes(validWithAck)).toEqual([]);
+
+    // Invalid shapes rejected by both schema and runtime validator
+    const badShapes: unknown[] = [
+      '**/*.test.*',
+      [''],
+      [{ reason: 'missing pattern' }],
+      [{ pattern: '**/*.test.*', extra: true }],
+      [{ pattern: '**/*.test.*', reason: 123 }],
+    ];
+    for (const bad of badShapes) {
+      const input = makePolicy({
+        truecanvas: {
+          enabled: false,
+          canvasGlobs: ['apps/demo/canvas/start.canvas.tsx'],
+          routeDir: 'apps/demo/.truecanvas',
+          acknowledgedExcludes: bad,
+        },
+      });
+      expect(validateSchema(input)).toBe(false);
+      expect(issueCodes(input).length).toBeGreaterThan(0);
+    }
+
+    // Negated patterns in acknowledgedExcludes rejected at runtime
+    expect(
+      issueCodes(
+        makePolicy({
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/demo/canvas/**/*.canvas.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['!docs/**'],
+          },
+        }),
+      ),
+    ).toContain('INVALID_PATTERN');
+
+    // Omitting acknowledgedExcludes keeps normalized policy hash stable (no extra key added)
+    const pWithout = validatePolicy(makePolicy());
+    const pEmpty = validatePolicy(
+      makePolicy({
+        truecanvas: {
+          enabled: true,
+          canvasGlobs: ['apps/demo/canvas/start.canvas.tsx'],
+          routeDir: 'apps/demo/.truecanvas',
+          acknowledgedExcludes: [],
+        },
+      }),
+    );
+    expect(pWithout.truecanvas).not.toHaveProperty('acknowledgedExcludes');
+    expect(hashPolicy(pWithout)).toBe(hashPolicy(pEmpty));
+  });
+});
+
+describe('Issue #16: end-to-end CLI check with truecanvas literal path and acknowledgedExcludes', () => {
+  it('lints literal canvas file while keeping test excludes active in gravity-ui-lint check', async () => {
+    const root = createFixtureProject(makePolicy(), {
+      'apps/demo/canvas/start.canvas.tsx': 'export function StartCanvas() { return <button>Bad</button>; }\n',
+      'apps/demo/src/app.test.tsx': 'export function TestHelper() { return <button>Ignored</button>; }\n',
+    });
+
+    const { io, getStdout } = createBufferIo();
+    const exitCode = await runCli(
+      ['check', '--cwd', root, '--boundary-only', '--no-typecheck', '--format', 'json'],
+      { io, skipCompanionDiscovery: true },
+    );
+
+    expect(exitCode).toBe(1);
+    const report = JSON.parse(getStdout()) as {
+      ok: boolean;
+      violations: Array<{ file: string; ruleId: string }>;
+    };
+    expect(report.ok).toBe(false);
+    expect(report.violations.some((v) => v.file === 'apps/demo/canvas/start.canvas.tsx')).toBe(true);
+    expect(report.violations.some((v) => v.file === 'apps/demo/src/app.test.tsx')).toBe(false);
+  });
+
+  it('lints wildcard canvas files with acknowledgedExcludes while keeping test excludes active', async () => {
+    const root = createFixtureProject(
+      makePolicy({
+        truecanvas: {
+          enabled: true,
+          canvasGlobs: ['apps/demo/canvas/**/*.canvas.tsx'],
+          routeDir: 'apps/demo/.truecanvas',
+          acknowledgedExcludes: [
+            { pattern: '**/*.test.*', reason: 'External check bans test-named canvas files.' },
+            '**/*.spec.*',
+            '**/node_modules/**',
+          ],
+        },
+      }),
+      {
+        'apps/demo/canvas/start.canvas.tsx': 'export function StartCanvas() { return <button>Bad</button>; }\n',
+        'apps/demo/src/app.test.tsx': 'export function TestHelper() { return <button>Ignored</button>; }\n',
+      },
+    );
+
+    const { io, getStdout } = createBufferIo();
+    const exitCode = await runCli(
+      ['check', '--cwd', root, '--boundary-only', '--no-typecheck', '--format', 'json'],
+      { io, skipCompanionDiscovery: true },
+    );
+
+    expect(exitCode).toBe(1);
+    const report = JSON.parse(getStdout()) as {
+      ok: boolean;
+      violations: Array<{ file: string; ruleId: string }>;
+    };
+    expect(report.ok).toBe(false);
+    expect(report.violations.some((v) => v.file === 'apps/demo/canvas/start.canvas.tsx')).toBe(true);
+    expect(report.violations.some((v) => v.file === 'apps/demo/src/app.test.tsx')).toBe(false);
+  });
+});

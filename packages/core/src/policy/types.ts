@@ -71,10 +71,16 @@ export interface AccessibilityExceptionPolicy {
   reason?: string;
 }
 
+export interface TruecanvasAcknowledgedExcludePolicy {
+  pattern: string;
+  reason?: string;
+}
+
 export interface TruecanvasPolicy {
   enabled: boolean;
   canvasGlobs: string[];
   routeDir: string;
+  acknowledgedExcludes?: TruecanvasAcknowledgedExcludePolicy[];
 }
 
 export interface RawCompliancePolicy {
@@ -119,6 +125,7 @@ export interface RawCompliancePolicy {
     enabled: boolean;
     canvasGlobs?: string[];
     routeDir: string;
+    acknowledgedExcludes?: Array<string | { pattern: string; reason?: string }>;
   };
 }
 
