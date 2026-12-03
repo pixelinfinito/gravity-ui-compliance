@@ -224,6 +224,22 @@ function findInnermostBraceGroup(
       continue;
     }
     if (inBracket) {
+      // POSIX bracket classes (`[:alpha:]`), equivalence classes (`[=a=]`), and collating
+      // symbols (`[.ch.]`) contain an inner `]` that does NOT close the outer `[...]`.
+      if (
+        ch === '[' &&
+        i + 1 < str.length &&
+        (str[i + 1] === ':' || str[i + 1] === '=' || str[i + 1] === '.')
+      ) {
+        const delim = str[i + 1]!;
+        const closeIdx = str.indexOf(`${delim}]`, i + 2);
+        if (closeIdx !== -1) {
+          i = closeIdx + 1;
+          continue;
+        }
+        // Unclosed POSIX bracket class consumes the rest of the pattern.
+        break;
+      }
       const isFirstBracketChar =
         i === bracketStart + 1 ||
         (i === bracketStart + 2 && (str[bracketStart + 1] === '!' || str[bracketStart + 1] === '^'));
@@ -465,6 +481,10 @@ interface PreparedExcludeBranch {
   exPrefix: string;
   exHasNonCanonicalSlashes: boolean;
   exSuffix: string | null;
+  /** True when the basename has a wildcard file-extension suffix (e.g. `*.test.ts`). */
+  hasWildcardExtensionSuffix: boolean;
+  /** Compiled matchers for this branch alone, or null if this branch is unanalysable. */
+  matchers: Array<(input: string) => boolean> | null;
 }
 
 type PreparedExclude =
@@ -474,13 +494,38 @@ type PreparedExclude =
       raw: string;
       rawHasBackslash: boolean;
       branches: PreparedExcludeBranch[];
-      /** Pre-compiled matchers across all normalized + raw variants, or null if unanalysable. */
-      matchers: Array<(input: string) => boolean> | null;
+      /** Compiled matchers for raw backslash-preserving branches when `rawHasBackslash`, or null if unanalysable. */
+      rawMatchers: Array<(input: string) => boolean> | null;
     };
+
+function compilePatternVariants(pattern: string): Array<(input: string) => boolean> | null {
+  if (/[{}]/.test(pattern) || hasDotOrDotDotSegment(pattern)) {
+    return null;
+  }
+  const variants = new Set<string>();
+  addExcludeVariants(variants, pattern);
+  const compiled: Array<(input: string) => boolean> = [];
+  for (const variant of variants) {
+    try {
+      compiled.push(picomatch(variant, { dot: true }));
+    } catch {
+      return null;
+    }
+  }
+  return compiled;
+}
+
+function hasWildcardFileExtension(ex: string, exSuffix: string | null): boolean {
+  if (!exSuffix || !exSuffix.startsWith('.')) return false;
+  const base = ex.split('/').pop() ?? '';
+  return base.includes('*') && base.endsWith(exSuffix);
+}
 
 /**
  * Expands and compiles a `sources.exclude` pattern once so it can be reused across all
  * `canvasGlobs` and brace alternatives without repeated expansion or matcher compilation.
+ * Matcher validity is tracked per branch so an unsupported branch under a disjoint directory
+ * (e.g. `{docs/{1..3}/**,apps/canvas/*.test.tsx}`) does not poison unrelated branches.
  */
 function prepareExclude(rawExcludeGlob: string): PreparedExclude {
   const cleaned = normalizeGlobForComparison(rawExcludeGlob);
@@ -494,58 +539,47 @@ function prepareExclude(rawExcludeGlob: string): PreparedExclude {
   }
 
   const branches: PreparedExcludeBranch[] = [];
-  const variants = new Set<string>();
-  let matchersValid = true;
-
   for (const ex of expanded) {
     if (ex.startsWith('!')) {
       return { kind: 'unanalysable', raw: rawExcludeGlob };
     }
+    const exSuffix = fixedTrailingSuffix(ex);
     branches.push({
       ex,
       exPrefix: staticDirPrefix(ex),
       exHasNonCanonicalSlashes: ex.startsWith('/') || ex.includes('//'),
-      exSuffix: fixedTrailingSuffix(ex),
+      exSuffix,
+      hasWildcardExtensionSuffix: hasWildcardFileExtension(ex, exSuffix),
+      matchers: compilePatternVariants(ex),
     });
-    if (/[{}]/.test(ex) || hasDotOrDotDotSegment(ex)) {
-      matchersValid = false;
-    } else {
-      addExcludeVariants(variants, ex);
-    }
   }
 
   const rawHasBackslash = rawExcludeGlob.includes('\\');
-  if (rawHasBackslash && matchersValid) {
+  let rawMatchers: Array<(input: string) => boolean> | null = [];
+  if (rawHasBackslash) {
     const rawTrimmed = rawExcludeGlob.replace(/^(?:\.\/)+/, '');
     const rawExpanded = expandSupportedBraces(rawTrimmed, MAX_BRACE_EXPANSIONS, {
       respectEscapes: true,
     });
     if (rawExpanded === null) {
-      matchersValid = false;
+      rawMatchers = null;
     } else {
+      const compiledRaw: Array<(input: string) => boolean> = [];
       for (const rawEx of rawExpanded) {
-        if (rawEx.startsWith('!') || /[{}]/.test(rawEx) || hasDotOrDotDotSegment(rawEx)) {
-          matchersValid = false;
+        if (rawEx.startsWith('!')) {
+          rawMatchers = null;
           break;
         }
-        addExcludeVariants(variants, rawEx);
+        const rawBranchMatchers = compilePatternVariants(rawEx);
+        if (rawBranchMatchers === null) {
+          rawMatchers = null;
+          break;
+        }
+        compiledRaw.push(...rawBranchMatchers);
       }
-    }
-  }
-
-  let matchers: Array<(input: string) => boolean> | null = null;
-  if (matchersValid) {
-    const compiled: Array<(input: string) => boolean> = [];
-    for (const variant of variants) {
-      try {
-        compiled.push(picomatch(variant, { dot: true }));
-      } catch {
-        matchersValid = false;
-        break;
+      if (rawMatchers !== null) {
+        rawMatchers = compiledRaw;
       }
-    }
-    if (matchersValid) {
-      matchers = compiled;
     }
   }
 
@@ -554,8 +588,28 @@ function prepareExclude(rawExcludeGlob: string): PreparedExclude {
     raw: rawExcludeGlob,
     rawHasBackslash,
     branches,
-    matchers,
+    rawMatchers,
   };
+}
+
+function collectCandidateMatchers(
+  preparedExclude: Extract<PreparedExclude, { kind: 'ready' }>,
+  candidateBranches: PreparedExcludeBranch[],
+): Array<(input: string) => boolean> | null {
+  if (preparedExclude.rawHasBackslash && preparedExclude.rawMatchers === null) {
+    return null;
+  }
+  const matchers: Array<(input: string) => boolean> = [];
+  for (const branch of candidateBranches) {
+    if (branch.matchers === null) {
+      return null;
+    }
+    matchers.push(...branch.matchers);
+  }
+  if (preparedExclude.rawHasBackslash && preparedExclude.rawMatchers) {
+    matchers.push(...preparedExclude.rawMatchers);
+  }
+  return matchers;
 }
 
 function matchersHitAny(
@@ -765,24 +819,30 @@ function classifyExcludeSingleCanvasGlob(
     return 'none';
   }
 
+  const candidateMatchers = collectCandidateMatchers(preparedExclude, candidateBranches);
+
   if (isLiteral) {
-    if (preparedExclude.matchers === null) {
+    if (candidateMatchers === null) {
       return 'unanalysable';
     }
     const candidates = literalPathAndAncestorCandidates(normCanvas);
-    return matchersHitAny(preparedExclude.matchers, candidates) ? 'total' : 'none';
+    return matchersHitAny(candidateMatchers, candidates) ? 'total' : 'none';
   }
 
   // Wildcard canvas glob: synthesize verified concrete non-routeDir witnesses.
   const witnesses = synthesizeWildcardWitnesses(normCanvas, normRouteDir, preparedExclude.raw);
+  const canvasRemainder = canvasDir ? normCanvas.slice(canvasDir.length + 1) : normCanvas;
+  const canvasIsSingleLevel = !canvasRemainder.includes('/') && !canvasRemainder.includes('**');
 
   // Check whether every remaining branch is proven disjoint by an incompatible file extension
-  // suffix. Only trust filename-suffix disjointness once we have verified the exclude does not
-  // match `canvasDir` or any ancestor directory of the synthesized witnesses (covering literal
-  // directory segments both before and after wildcards, e.g. `apps/*/generated/*.tsx` + `**/generated`),
-  // and only for file-extension suffixes containing `.` (not bare directory names like `node_modules`).
+  // suffix. When `canvasIsSingleLevel` is true, every possible parent directory is statically
+  // known in `canvasDir` and verified against `candidateMatchers`. When wildcard directory
+  // segments exist (`!canvasIsSingleLevel`), only allow the suffix shortcut for wildcard
+  // file-extension globs (e.g. `**/*.test.ts`, which cannot match a `.canvas.tsx` file under
+  // per-config ESLint/picomatch/micromatch ignores), never bare segment names like `**/cache.tmp`
+  // or `**/generated` that can match a directory segment under global ignore semantics.
   if (
-    preparedExclude.matchers !== null &&
+    candidateMatchers !== null &&
     witnesses.length > 0 &&
     !preparedExclude.rawHasBackslash &&
     canvasSuffix !== null
@@ -791,7 +851,7 @@ function classifyExcludeSingleCanvasGlob(
       (b) =>
         !b.exHasNonCanonicalSlashes &&
         b.exSuffix !== null &&
-        b.exSuffix.includes('.') &&
+        (canvasIsSingleLevel ? b.exSuffix.includes('.') : b.hasWildcardExtensionSuffix) &&
         !canvasSuffix.endsWith(b.exSuffix) &&
         !b.exSuffix.endsWith(canvasSuffix),
     );
@@ -799,10 +859,10 @@ function classifyExcludeSingleCanvasGlob(
       const staticDirHit =
         Boolean(canvasDir) &&
         !hasDotOrDotDotSegment(canvasDir) &&
-        matchersHitAny(preparedExclude.matchers, dirAndAncestorCandidates(canvasDir));
+        matchersHitAny(candidateMatchers, dirAndAncestorCandidates(canvasDir));
       const witnessAncestorHit = witnesses.some((w) => {
         const ancestors = literalPathAndAncestorCandidates(w).slice(1);
-        return ancestors.length > 0 && matchersHitAny(preparedExclude.matchers!, ancestors);
+        return ancestors.length > 0 && matchersHitAny(candidateMatchers, ancestors);
       });
       if (!staticDirHit && !witnessAncestorHit) {
         return 'none';
@@ -814,7 +874,7 @@ function classifyExcludeSingleCanvasGlob(
   // prove that at least one concrete non-routeDir witness file matching `normCanvas` is NOT
   // excluded (neither directly nor via any ancestor directory). Failure to prove partial
   // coverage fails closed (`'total'` or `'unanalysable'`).
-  if (preparedExclude.matchers === null || witnesses.length === 0) {
+  if (candidateMatchers === null || witnesses.length === 0) {
     return 'unanalysable';
   }
 
@@ -828,7 +888,7 @@ function classifyExcludeSingleCanvasGlob(
   }
 
   const hasNonExcludedWitness = witnesses.some(
-    (w) => !matchersHitAny(preparedExclude.matchers!, literalPathAndAncestorCandidates(w)),
+    (w) => !matchersHitAny(candidateMatchers, literalPathAndAncestorCandidates(w)),
   );
   return hasNonExcludedWitness ? 'partial' : 'total';
 }

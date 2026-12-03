@@ -779,3 +779,126 @@ describe('Issue #16: Rio round 1 review regressions', () => {
     ).toEqual([]);
   });
 });
+
+describe('Issue #16: Rio round 2 review regressions', () => {
+  it('ad102893: preserves POSIX character-class boundaries so {a,b} after [:alpha:] inside [...] is not expanded', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['apps/[[:alpha:]{a,b}].tsx'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/,.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+  });
+
+  it('27749264: does not treat dotted directory exclude (**/cache.tmp) as disjoint from wildcard-directory canvas glob', () => {
+    // Unacknowledged: refused as partial intersection
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/cache.tmp'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/*/*.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+
+    // Acknowledged: allowed because a concrete witness (e.g. apps/gucwitness0/gucwitness0.tsx) survives
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/cache.tmp'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/*/*.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['**/cache.tmp'],
+          },
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('27749264: ESLint per-config ignores do not silently ignore canvas files inside a dotted directory matching **/*.test.ts', async () => {
+    const root = createFixtureProject(
+      makePolicy({
+        sources: {
+          include: ['apps/**', 'canvas/**/*.canvas.tsx'],
+          exclude: ['**/*.test.ts'],
+        },
+        truecanvas: {
+          enabled: true,
+          canvasGlobs: ['canvas/**/*.canvas.tsx'],
+          routeDir: 'apps/demo/.truecanvas',
+        },
+      }),
+      {
+        'canvas/foo.test.ts/main.canvas.tsx': 'export function Main() { return <button>Bad</button>; }\n',
+        'apps/demo/src/app.test.ts': 'export const ignored = 1;\n',
+      },
+    );
+
+    const { io, getStdout } = createBufferIo();
+    const exitCode = await runCli(
+      ['check', '--cwd', root, '--boundary-only', '--no-typecheck', '--format', 'json'],
+      { io, skipCompanionDiscovery: true },
+    );
+
+    expect(exitCode).toBe(1);
+    const report = JSON.parse(getStdout()) as {
+      ok: boolean;
+      violations: Array<{ file: string; ruleId: string }>;
+    };
+    expect(
+      report.violations.some(
+        (v) =>
+          v.file === 'canvas/foo.test.ts/main.canvas.tsx' &&
+          v.ruleId === 'gravity-compliance/no-forbidden-intrinsic-elements',
+      ),
+    ).toBe(true);
+    expect(report.violations.some((v) => v.file === 'apps/demo/src/app.test.ts')).toBe(false);
+  });
+
+  it('ba45e81b: an unsupported exclude branch under a disjoint prefix does not invalidate supported branches', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: {
+            include: ['apps/**'],
+            exclude: ['{docs/{1..3}/**,apps/canvas/*.test.tsx}'],
+          },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/canvas/start.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toEqual([]);
+
+    // When the canvas path IS under docs/, the unsupported docs/{1..3}/** branch still fails closed
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: {
+            include: ['docs/**'],
+            exclude: ['{docs/{1..3}/**,apps/canvas/*.test.tsx}'],
+          },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['docs/1/start.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+  });
+});

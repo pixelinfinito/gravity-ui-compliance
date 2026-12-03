@@ -263,12 +263,14 @@ function buildEslintConfig(
     hasDeniedSpecifiers || hasPackageOwnership || hasDsIntrinsicProps;
   const extendGravity = options.extendGravityConfig !== false;
 
-  // When deniedImportSpecifiers, restrictedEntryPoints[n].package, or designSystem.enforceIntrinsicProps
-  // is configured, those rules apply to sources.include minus node_modules/.git independent of
-  // sources.exclude, so sources.exclude is attached per-config on baseConfigs + complianceConfig
-  // rather than as a global ignore.
+  // Attach sources.exclude per-config on baseConfigs + complianceConfig rather than as an
+  // ESLint global ignore so file-path exclusions (e.g. `**/*.test.ts`) never silently swallow
+  // nested files under a matching directory name (matching picomatch/micromatch semantics) and
+  // excluded-scope rules (`deniedImportSpecifiers`, `restrictedEntryPoints[n].package`,
+  // `designSystem.enforceIntrinsicProps`) continue to run across sources.include minus
+  // node_modules/.git.
   const baseConfigs: Linter.Config[] =
-    needsExcludedScopeRules && ignores.length > 0
+    ignores.length > 0
       ? rawBaseConfigs.map((cfg) =>
           isGlobalIgnoreOnlyConfig(cfg)
             ? cfg
@@ -279,9 +281,13 @@ function buildEslintConfig(
         )
       : rawBaseConfigs;
 
+  const globalIgnores: string[] = [...EXCLUDED_SCOPE_IGNORES];
+  if (!needsExcludedScopeRules && policy.truecanvas?.enabled && policy.truecanvas.routeDir) {
+    globalIgnores.push(`${policy.truecanvas.routeDir}/**`);
+  }
   const ignoresConfig: Linter.Config = {
     name: 'gravity-compliance/ignores',
-    ignores: needsExcludedScopeRules ? [...EXCLUDED_SCOPE_IGNORES] : ignores,
+    ignores: globalIgnores,
   };
 
   // Do NOT broaden ESLint scope to the entire repo if policy.sources.include has zero JS/TS globs
