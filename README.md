@@ -40,8 +40,8 @@ flowchart LR
 
 | Package | Version | Node | Description | Module Exports | CLI Bin |
 | --- | --- | --- | --- | --- | --- |
-| [`@pixelinfinito/gravity-ui-compliance`](./packages/core/README.md) | `0.1.4` | `^20.9.0 \|\| >=21.1.0` | Core policy-driven compliance engine (ESLint, Stylelint, lazy registry, CLI) | `.`, `./eslint`, `./stylelint`, `./registry`, `./package.json` | `gravity-ui-lint` |
-| [`@pixelinfinito/gravity-ui-compliance-truecanvas`](./packages/truecanvas/README.md) | `0.1.4` | `>=22.0.0` | Slim Truecanvas (`0.7.2`) companion: live watch, attribute-synced Gravity provider, dev overlay, starter bundle, and production-build isolation audit | `.`, `./watch`, `./audit`, `./provider`, `./overlay`, `./starter`, `./cli`, `./version`, `./package.json` | — *(extends `gravity-ui-lint`)* |
+| [`@pixelinfinito/gravity-ui-compliance`](./packages/core/README.md) | `0.1.5` | `^20.9.0 \|\| >=21.1.0` | Core policy-driven compliance engine (ESLint, Stylelint, lazy registry, CLI) | `.`, `./eslint`, `./stylelint`, `./registry`, `./package.json` | `gravity-ui-lint` |
+| [`@pixelinfinito/gravity-ui-compliance-truecanvas`](./packages/truecanvas/README.md) | `0.1.5` | `>=22.0.0` | Slim Truecanvas (`0.7.2`) companion: live watch, attribute-synced Gravity provider, dev overlay, starter bundle, and production-build isolation audit | `.`, `./watch`, `./audit`, `./provider`, `./overlay`, `./starter`, `./cli`, `./version`, `./package.json` | — *(extends `gravity-ui-lint`)* |
 
 Both packages are published to **npmjs** (via OIDC Trusted Publishing with provenance) and **GitHub Packages** (via `GITHUB_TOKEN`; see [Releasing & Registry Installation](./docs/releasing.md)).
 
@@ -241,7 +241,7 @@ npm run test:release  # Clean build + full test suite
 
 ## Roadmap & Documentation
 
-- **Completed & archived:** Phase 0 (verification spikes & ADRs), Phase 1 (policy-driven gate core), and Phase 1b (slim Truecanvas companion) are implemented, tested, released (`v0.1.4`), and archived under [`openspec/changes/archive/`](./openspec/changes/archive/).
+- **Completed & archived:** Phase 0 (verification spikes & ADRs), Phase 1 (policy-driven gate core), and Phase 1b (slim Truecanvas companion) are implemented, tested, released (`v0.1.5`), and archived under [`openspec/changes/archive/`](./openspec/changes/archive/).
 - **Next ([`phase-2-token-depth-and-rollout`](./openspec/changes/phase-2-token-depth-and-rollout/proposal.md)):** Evidence-driven **pilot feedback**—adding policy-driven rules only for concrete violations observed escaping during pilot adoption.
 - **Deferred ([`openspec/backlog.md`](./openspec/backlog.md)):** Legacy baseline ceilings, time-limited waiver manifests, speculative token-depth/advisory rules, Tailwind token bridge, and Truecanvas MCP proxy remain documented with explicit revival triggers.
 - **Architecture decisions:** [`docs/adr/0001`–`0008`](./docs/adr/) · [Phase 0 Findings](./docs/phase-0-findings.md) · [Truecanvas Guide](./docs/truecanvas-prototyping.md) · [Releasing Guide](./docs/releasing.md)
