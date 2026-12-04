@@ -150,7 +150,7 @@ function withCanvasIncludes(policy: NormalizedPolicy): {
       '**/node_modules/**',
       '**/.git/**',
       ...(policy.truecanvas?.enabled && policy.truecanvas.routeDir
-        ? [`${policy.truecanvas.routeDir}/**`]
+        ? [`${policy.truecanvas.routeDir.replace(/[\\*?[\]{}()!+@]/g, '\\$&')}/**`]
         : []),
     ]),
   ];

@@ -3,8 +3,10 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
+import { ESLint } from 'eslint';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runCli } from '../src/cli/index.js';
+import createEslintConfig from '../src/eslint/index.js';
 import {
   hashPolicy,
   POLICY_JSON_SCHEMA,
@@ -683,6 +685,20 @@ describe('Issue #16: Rio round 1 review regressions', () => {
         }),
       ),
     ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+
+    // Non-matching literal under the same prefix passes (proving the class compiled, not unanalysable)
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['apps/[{a,b}].tsx'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/9.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toEqual([]);
   });
 
   it('b67ecff1: compares acknowledgement keys by exact pattern string without slash collision', () => {
@@ -780,8 +796,9 @@ describe('Issue #16: Rio round 1 review regressions', () => {
   });
 });
 
-describe('Issue #16: Rio round 2 review regressions', () => {
-  it('ad102893: preserves POSIX character-class boundaries so {a,b} after [:alpha:] inside [...] is not expanded', () => {
+describe('Issue #16: Rio round 2 & round 3 review regressions', () => {
+  it('ad102893/00660b0f/24d6d4b1: preserves POSIX character-class boundaries and compiles braces inside character classes', () => {
+    // Comma is matched by the preserved character class -> refused
     expect(
       issueCodes(
         makePolicy({
@@ -794,6 +811,20 @@ describe('Issue #16: Rio round 2 review regressions', () => {
         }),
       ),
     ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+
+    // Digit `9` is outside `[:alpha:]{a,b}` -> accepted (proves the class compiled instead of failing as unanalysable)
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['apps/[[:alpha:]{a,b}].tsx'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/9.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toEqual([]);
   });
 
   it('27749264: does not treat dotted directory exclude (**/cache.tmp) as disjoint from wildcard-directory canvas glob', () => {
@@ -827,44 +858,140 @@ describe('Issue #16: Rio round 2 review regressions', () => {
     ).toEqual([]);
   });
 
-  it('27749264: ESLint per-config ignores do not silently ignore canvas files inside a dotted directory matching **/*.test.ts', async () => {
-    const root = createFixtureProject(
-      makePolicy({
-        sources: {
-          include: ['apps/**', 'canvas/**/*.canvas.tsx'],
-          exclude: ['**/*.test.ts'],
-        },
-        truecanvas: {
-          enabled: true,
-          canvasGlobs: ['canvas/**/*.canvas.tsx'],
-          routeDir: 'apps/demo/.truecanvas',
-        },
-      }),
-      {
-        'canvas/foo.test.ts/main.canvas.tsx': 'export function Main() { return <button>Bad</button>; }\n',
-        'apps/demo/src/app.test.ts': 'export const ignored = 1;\n',
+  it('95940378/100faee4: direct ESLint flat-config runs skip globally excluded JS and test files with real violations/syntax errors', async () => {
+    const policyObj = makePolicy({
+      sources: {
+        include: ['apps/**'],
+        exclude: ['generated/**', '**/*.test.ts'],
       },
+      truecanvas: {
+        enabled: true,
+        canvasGlobs: ['apps/demo/canvas/start.canvas.tsx'],
+        routeDir: 'apps/demo/.truecanvas',
+      },
+    });
+    const root = createFixtureProject(policyObj, {
+      'apps/demo/canvas/start.canvas.tsx': 'export function Start() { return <button>Bad</button>; }\n',
+      'apps/demo/src/app.test.ts': "import { Button } from '@gravity-ui/uikit';\nexport const b = Button;\n",
+      'generated/bundle.js': 'const syntaxError = {{{;\n',
+    });
+
+    const eslintConfig = createEslintConfig({
+      cwd: root,
+      policy: validatePolicy(policyObj),
+      extendGravityConfig: false,
+    });
+    const eslint = new ESLint({
+      cwd: root,
+      overrideConfigFile: true,
+      overrideConfig: eslintConfig,
+    });
+    const results = await eslint.lintFiles(['.']);
+    const messagesByFile = new Map(
+      results.map((r) => [path.relative(root, r.filePath).replace(/\\/g, '/'), r.messages]),
     );
 
+    expect(
+      messagesByFile
+        .get('apps/demo/canvas/start.canvas.tsx')
+        ?.some((m) => m.ruleId === 'gravity-compliance/no-forbidden-intrinsic-elements'),
+    ).toBe(true);
+    expect(messagesByFile.has('generated/bundle.js')).toBe(false);
+    expect(messagesByFile.has('apps/demo/src/app.test.ts')).toBe(false);
+  });
+
+  it('295c6f0a: escapes glob metacharacters in truecanvas.routeDir across ESLint and CLI', async () => {
+    const policyObj = makePolicy({
+      sources: {
+        include: ['apps/**'],
+        exclude: [],
+      },
+      truecanvas: {
+        enabled: true,
+        canvasGlobs: ['apps/d/routes/page.tsx'],
+        routeDir: 'apps/[demo]/routes',
+      },
+    });
+    const root = createFixtureProject(policyObj, {
+      'apps/[demo]/routes/page.tsx': 'export function GeneratedRoute() { return <button>Ignored</button>; }\n',
+      'apps/d/routes/page.tsx': 'export function HandwrittenPage() { return <button>Bad</button>; }\n',
+    });
+
+    // Direct ESLint check
+    const eslint = new ESLint({
+      cwd: root,
+      overrideConfigFile: true,
+      overrideConfig: createEslintConfig({
+        cwd: root,
+        policy: validatePolicy(policyObj),
+        extendGravityConfig: false,
+      }),
+    });
+    expect(await eslint.isPathIgnored('apps/[demo]/routes/page.tsx')).toBe(true);
+    expect(await eslint.isPathIgnored('apps/d/routes/page.tsx')).toBe(false);
+
+    // End-to-end CLI check
     const { io, getStdout } = createBufferIo();
     const exitCode = await runCli(
       ['check', '--cwd', root, '--boundary-only', '--no-typecheck', '--format', 'json'],
       { io, skipCompanionDiscovery: true },
     );
-
     expect(exitCode).toBe(1);
     const report = JSON.parse(getStdout()) as {
-      ok: boolean;
       violations: Array<{ file: string; ruleId: string }>;
     };
     expect(
       report.violations.some(
         (v) =>
-          v.file === 'canvas/foo.test.ts/main.canvas.tsx' &&
+          v.file === 'apps/d/routes/page.tsx' &&
           v.ruleId === 'gravity-compliance/no-forbidden-intrinsic-elements',
       ),
     ).toBe(true);
-    expect(report.violations.some((v) => v.file === 'apps/demo/src/app.test.ts')).toBe(false);
+    expect(report.violations.some((v) => v.file === 'apps/[demo]/routes/page.tsx')).toBe(false);
+  });
+
+  it('87e719bf: does not strip repeated leading ./ segments in include coverage proof', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['./apps/**'], exclude: [] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/start.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toEqual([]);
+
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['././././apps/**'], exclude: [] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/start.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_UNCOVERED_CANVAS_GLOB');
+  });
+
+  it('e3c66790: refuses canvas glob under a static directory matched by global ESLint ignore', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: { include: ['apps/**'], exclude: ['**/*.test.ts'] },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/foo.test.ts/*.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['**/*.test.ts'],
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
   });
 
   it('ba45e81b: an unsupported exclude branch under a disjoint prefix does not invalidate supported branches', () => {

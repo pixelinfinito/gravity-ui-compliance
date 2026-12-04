@@ -358,10 +358,12 @@ function isCanvasGlobCoveredByIncludes(canvasGlob: string, includeGlobs: string[
   // Backslashes are ambiguous between Windows separators and POSIX glob escapes — fail closed.
   if (canvasGlob.includes('\\')) return false;
 
-  const normCanvas = canvasGlob.replace(/^(?:\.\/)+/, '');
+  // Strip at most one leading `./` to match ESLint flat config (which does not strip `././`).
+  const normCanvas = canvasGlob.replace(/^\.\//, '');
   const cleanedIncludes = includeGlobs
     .filter((g) => !g.includes('\\'))
-    .map((g) => g.replace(/^(?:\.\/)+/, ''));
+    .map((g) => g.replace(/^\.\//, ''))
+    .filter((g) => !hasDotOrDotDotSegment(g));
   if (cleanedIncludes.includes(normCanvas)) return true;
   const canvasAlternatives = expandSupportedBraces(normCanvas);
   if (canvasAlternatives === null) return false;
@@ -507,8 +509,63 @@ type PreparedExclude =
       rawMatchers: Array<(input: string) => boolean> | null;
     };
 
-function compilePatternVariants(pattern: string): Array<(input: string) => boolean> | null {
-  if (/[{}]/.test(pattern) || hasDotOrDotDotSegment(pattern)) {
+/**
+ * Returns true if `pattern` contains `{` or `}` outside a valid `[...]` character class
+ * (including POSIX classes like `[:alpha:]`), or contains an unclosed `[...]`.
+ * Braces inside a character class are literal characters, whereas braces outside a class
+ * (e.g. `{a..z}` range expressions) are rejected as unanalysable.
+ */
+function hasBracesOutsideBrackets(pattern: string, respectEscapes = false): boolean {
+  let inBracket = false;
+  let bracketStart = -1;
+
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (respectEscapes && ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (inBracket) {
+      if (
+        ch === '[' &&
+        i + 1 < pattern.length &&
+        (pattern[i + 1] === ':' || pattern[i + 1] === '=' || pattern[i + 1] === '.')
+      ) {
+        const delim = pattern[i + 1]!;
+        const closeIdx = pattern.indexOf(`${delim}]`, i + 2);
+        if (closeIdx !== -1) {
+          i = closeIdx + 1;
+          continue;
+        }
+        // Unclosed POSIX bracket class — fail closed
+        return true;
+      }
+      const isFirstBracketChar =
+        i === bracketStart + 1 ||
+        (i === bracketStart + 2 &&
+          (pattern[bracketStart + 1] === '!' || pattern[bracketStart + 1] === '^'));
+      if (ch === ']' && !isFirstBracketChar) {
+        inBracket = false;
+      }
+      continue;
+    }
+    if (ch === '[') {
+      inBracket = true;
+      bracketStart = i;
+      continue;
+    }
+    if (ch === '{' || ch === '}') {
+      return true;
+    }
+  }
+  return inBracket;
+}
+
+function compilePatternVariants(
+  pattern: string,
+  { respectEscapes = false } = {},
+): Array<(input: string) => boolean> | null {
+  if (hasBracesOutsideBrackets(pattern, respectEscapes) || hasDotOrDotDotSegment(pattern)) {
     return null;
   }
   const variants = new Set<string>();
@@ -579,7 +636,7 @@ function prepareExclude(rawExcludeGlob: string): PreparedExclude {
           rawMatchers = null;
           break;
         }
-        const rawBranchMatchers = compilePatternVariants(rawEx);
+        const rawBranchMatchers = compilePatternVariants(rawEx, { respectEscapes: true });
         if (rawBranchMatchers === null) {
           rawMatchers = null;
           break;
@@ -764,10 +821,11 @@ function branchIsInsideRouteDir(
  * - `'none'`: proven disjoint (literal canvas paths are tested directly against the exclude).
  * - `'partial'`: wildcard canvas glob has a verified non-routeDir witness not excluded by `ex`
  *   (acknowledgeable via `truecanvas.acknowledgedExcludes`).
- * - `'total'`: exclude directly matches a literal canvas path or excludes every witness of the
- *   wildcard canvas glob (cannot be acknowledged).
- * - `'unanalysable'`: negated exclude, brace explosion, ambiguous escapes, or unprovable syntax
- *   (fail closed; cannot be acknowledged).
+ * - `'total'`: exclude directly matches a literal canvas path or is formally proven to cover
+ *   the canvas glob or its static containing directory (cannot be acknowledged).
+ * - `'unanalysable'`: negated exclude, brace explosion, ambiguous escapes, unprovable syntax,
+ *   or no surviving witness found without a formal containment proof (fail closed; cannot be
+ *   acknowledged).
  */
 function classifyExcludeCanvasIntersection(
   preparedExclude: PreparedExclude,
@@ -790,7 +848,8 @@ function classifyExcludeCanvasIntersection(
     return 'unanalysable';
   }
 
-  const normCanvasGlob = canvasGlob.replace(/^(?:\.\/)+/, '');
+  // Strip at most one leading `./` to match ESLint flat config semantics.
+  const normCanvasGlob = canvasGlob.replace(/^\.\//, '');
   const canvasAlternatives = expandSupportedBraces(normCanvasGlob);
   if (canvasAlternatives === null) return 'unanalysable';
 

@@ -249,9 +249,13 @@ function buildEslintConfig(
   };
 
   const files = toJsTsGlobs(policy.sources.include);
+  const routeDirGlob =
+    policy.truecanvas?.enabled && policy.truecanvas.routeDir
+      ? `${escapeGlobLiteral(policy.truecanvas.routeDir)}/**`
+      : null;
   const ignores = [...policy.sources.exclude];
-  if (policy.truecanvas?.enabled && policy.truecanvas.routeDir) {
-    ignores.push(`${policy.truecanvas.routeDir}/**`);
+  if (routeDirGlob) {
+    ignores.push(routeDirGlob);
   }
 
   const hasDeniedSpecifiers = policy.deniedImportSpecifiers.length > 0;
@@ -263,14 +267,13 @@ function buildEslintConfig(
     hasDeniedSpecifiers || hasPackageOwnership || hasDsIntrinsicProps;
   const extendGravity = options.extendGravityConfig !== false;
 
-  // Attach sources.exclude per-config on baseConfigs + complianceConfig rather than as an
-  // ESLint global ignore so file-path exclusions (e.g. `**/*.test.ts`) never silently swallow
-  // nested files under a matching directory name (matching picomatch/micromatch semantics) and
-  // excluded-scope rules (`deniedImportSpecifiers`, `restrictedEntryPoints[n].package`,
-  // `designSystem.enforceIntrinsicProps`) continue to run across sources.include minus
-  // node_modules/.git.
+  // When deniedImportSpecifiers, restrictedEntryPoints[n].package, or designSystem.enforceIntrinsicProps
+  // is configured, those rules apply to sources.include minus node_modules/.git independent of
+  // sources.exclude, so sources.exclude is attached per-config on baseConfigs + complianceConfig
+  // rather than as a global ignore. Otherwise keep ignores in globalIgnores so direct `eslint .`
+  // runs skip excluded directories and JS files without parsing them with ESLint's default config.
   const baseConfigs: Linter.Config[] =
-    ignores.length > 0
+    needsExcludedScopeRules && ignores.length > 0
       ? rawBaseConfigs.map((cfg) =>
           isGlobalIgnoreOnlyConfig(cfg)
             ? cfg
@@ -281,13 +284,9 @@ function buildEslintConfig(
         )
       : rawBaseConfigs;
 
-  const globalIgnores: string[] = [...EXCLUDED_SCOPE_IGNORES];
-  if (!needsExcludedScopeRules && policy.truecanvas?.enabled && policy.truecanvas.routeDir) {
-    globalIgnores.push(`${policy.truecanvas.routeDir}/**`);
-  }
   const ignoresConfig: Linter.Config = {
     name: 'gravity-compliance/ignores',
-    ignores: globalIgnores,
+    ignores: needsExcludedScopeRules ? [...EXCLUDED_SCOPE_IGNORES] : ignores,
   };
 
   // Do NOT broaden ESLint scope to the entire repo if policy.sources.include has zero JS/TS globs

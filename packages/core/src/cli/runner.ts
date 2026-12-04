@@ -241,7 +241,8 @@ function collectCandidateFiles(
   const isIncluded = picomatch(policy.sources.include, { dot: true });
   const excludePatterns = [...policy.sources.exclude];
   if (policy.truecanvas?.enabled && policy.truecanvas.routeDir) {
-    excludePatterns.push(`${policy.truecanvas.routeDir}/**`);
+    const escapedRouteDir = policy.truecanvas.routeDir.replace(/[\\*?[\]{}()!+@]/g, '\\$&');
+    excludePatterns.push(`${escapedRouteDir}/**`);
   }
   const isExcluded =
     excludePatterns.length > 0 ? picomatch(excludePatterns, { dot: true }) : () => false;
