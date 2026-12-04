@@ -1,5 +1,5 @@
-import fs from 'node:fs';
 import path from 'node:path';
+import type { AtRule, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import stylelint from 'stylelint';
 
@@ -41,30 +41,21 @@ const SELECTOR_ARGUMENT_PSEUDOS = new Set([
   ':host',
   ':host-context',
   '::slotted',
+  '::cue',
+  ':cue',
+  '::cue-region',
   ':global',
   ':local',
 ]);
 
 const NTH_OF_SELECTOR_PSEUDOS = new Set([':nth-child', ':nth-last-child']);
 
-function normalizeClassToken(token: string): string {
-  return token.startsWith('.') ? token.slice(1) : token;
+function rawSelectorTokenValue(node: { value: string; raws?: { value?: string } }): string {
+  return node.raws?.value ?? node.value;
 }
 
-function realpathOfExistingPrefix(p: string): string {
-  let current = path.resolve(p);
-  const rest: string[] = [];
-  while (!fs.existsSync(current)) {
-    const parent = path.dirname(current);
-    if (parent === current) return path.resolve(p);
-    rest.unshift(path.basename(current));
-    current = parent;
-  }
-  try {
-    return path.join(fs.realpathSync(current), ...rest);
-  } catch {
-    return path.resolve(p);
-  }
+function normalizeClassToken(token: string): string {
+  return token.startsWith('.') ? token.slice(1) : token;
 }
 
 /** Decodes CSS Syntax Level 3 escape sequences in an identifier (e.g. `--\67 -foo` -> `--g-foo`). */
@@ -85,6 +76,12 @@ function decodeCssIdent(raw: string): string {
   );
 }
 
+/**
+ * Compares stylesheet path and `designSystemPath` strictly in the lexical workspace path space
+ * (matching ESLint's `getRelativeFilePath` + `isInsideDesignSystem`), without consulting working-tree
+ * symlinks so `--staged` checks stay isolated from unstaged filesystem state and symlinked
+ * design-system directories match their configured path.
+ */
 function isStylesheetInsideDesignSystem(
   filePath: string | undefined,
   cwd: string | undefined,
@@ -94,9 +91,7 @@ function isStylesheetInsideDesignSystem(
   if (filePath === '<input>' || filePath === '<text>') return false;
   const absCwd = path.resolve(cwd);
   const absFile = path.isAbsolute(filePath) ? filePath : path.resolve(absCwd, filePath);
-  const compareCwd = realpathOfExistingPrefix(absCwd);
-  const compareFile = realpathOfExistingPrefix(absFile);
-  const rawRel = path.relative(compareCwd, compareFile);
+  const rawRel = path.relative(absCwd, absFile);
   const rel = path.sep === '\\' ? rawRel.replace(/\\/g, '/') : rawRel;
   if (rel === '..' || rel.startsWith('../')) return false;
   const dsPath = designSystemPath.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -106,7 +101,11 @@ function isStylesheetInsideDesignSystem(
 function isInsideKeyframes(ruleNode: { parent?: any }): boolean {
   let cur = ruleNode.parent;
   while (cur) {
-    if (cur.type === 'atrule' && typeof cur.name === 'string' && /^(?:-[a-z]+-)?keyframes$/i.test(cur.name)) {
+    if (
+      cur.type === 'atrule' &&
+      typeof cur.name === 'string' &&
+      /^(?:-[a-z]+-)?keyframes$/i.test(cur.name)
+    ) {
       return true;
     }
     cur = cur.parent;
@@ -115,9 +114,76 @@ function isInsideKeyframes(ruleNode: { parent?: any }): boolean {
 }
 
 /**
+ * Extracts parenthesized selector clauses from a CSS `@scope` prelude, e.g.:
+ * `@scope (.card) to (:is(button, input))` -> `['.card', ':is(button, input)']`.
+ */
+function extractScopePreludeSelectors(params: string): Array<{ text: string; offset: number }> {
+  const results: Array<{ text: string; offset: number }> = [];
+  let i = 0;
+  while (i < params.length) {
+    const ch = params[i]!;
+    if (ch === '/' && params[i + 1] === '*') {
+      const end = params.indexOf('*/', i + 2);
+      if (end === -1) break;
+      i = end + 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i++;
+      while (i < params.length && params[i] !== ch) {
+        i += params[i] === '\\' ? 2 : 1;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '(') {
+      const start = i + 1;
+      let depth = 1;
+      i++;
+      while (i < params.length && depth > 0) {
+        const c = params[i]!;
+        if (c === '/' && params[i + 1] === '*') {
+          const end = params.indexOf('*/', i + 2);
+          if (end === -1) {
+            i = params.length;
+            break;
+          }
+          i = end + 2;
+          continue;
+        }
+        if (c === '"' || c === "'") {
+          i++;
+          while (i < params.length && params[i] !== c) {
+            i += params[i] === '\\' ? 2 : 1;
+          }
+          i++;
+          continue;
+        }
+        if (c === '\\') {
+          i += 2;
+          continue;
+        }
+        if (c === '(') depth++;
+        else if (c === ')') depth--;
+        i++;
+      }
+      const end = depth === 0 ? i - 1 : i;
+      const text = params.slice(start, end);
+      if (text.trim().length > 0) {
+        results.push({ text, offset: start });
+      }
+      continue;
+    }
+    i++;
+  }
+  return results;
+}
+
+/**
  * Walks only real CSS type selector tag nodes (including inside selector-taking pseudo-classes
- * such as `:is(...)`, `:where(...)`, `:has(...)`, `:not(...)`, and `:nth-child(An+B of S)`),
- * without descending into non-selector functional pseudos like `:lang(a)` or `::part(button)`.
+ * such as `:is(...)`, `:where(...)`, `:has(...)`, `:not(...)`, `::cue(...)`, and
+ * `:nth-child(An+B of S)`), without descending into non-selector functional pseudos such as
+ * `:lang(a)` or `::part(button)`.
  */
 function walkSelectorTypeTags(
   rootNode: selectorParser.Root,
@@ -169,17 +235,23 @@ function checkCustomPropertyName(
   forbiddenPrefixes: string[],
 ): { kind: 'forbidden'; prefix: string } | { kind: 'unanalysable' } | null {
   const propName = decodeCssIdent(rawPropName);
+  const interpIdx = propName.indexOf('#{');
+  if (interpIdx !== -1) {
+    const leading = propName.slice(0, interpIdx);
+    const matchedExact = forbiddenPrefixes.find((prefix) => leading.startsWith(prefix));
+    if (matchedExact) {
+      return { kind: 'forbidden', prefix: matchedExact };
+    }
+    if (forbiddenPrefixes.some((prefix) => prefix.startsWith(leading))) {
+      return { kind: 'unanalysable' };
+    }
+    return null;
+  }
+
   if (!propName.startsWith('--')) return null;
   const matchedPrefix = forbiddenPrefixes.find((prefix) => propName.startsWith(prefix));
   if (matchedPrefix) {
     return { kind: 'forbidden', prefix: matchedPrefix };
-  }
-  const interpIdx = propName.indexOf('#{');
-  if (interpIdx !== -1) {
-    const leading = propName.slice(0, interpIdx);
-    if (forbiddenPrefixes.some((prefix) => prefix.startsWith(leading) || leading.startsWith(prefix))) {
-      return { kind: 'unanalysable' };
-    }
   }
   return null;
 }
@@ -195,11 +267,15 @@ const ruleFunction: stylelint.Rule = (primaryOption, secondaryOptions?: RuleOpti
       (secondaryOptions?.forbiddenCssTypeSelectors ?? []).map((t) => t.toLowerCase()),
     );
 
-    const isInsideDs = isStylesheetInsideDesignSystem(
-      root.source?.input?.file,
-      secondaryOptions?.cwd,
-      secondaryOptions?.designSystemPath,
-    );
+    const hasAppOnlyChecks =
+      forbiddenCustomPropertyPrefixes.length > 0 || forbiddenTypeSelectors.size > 0;
+    const isInsideDs = hasAppOnlyChecks
+      ? isStylesheetInsideDesignSystem(
+          root.source?.input?.file,
+          secondaryOptions?.cwd,
+          secondaryOptions?.designSystemPath,
+        )
+      : false;
 
     const checkClasses = forbiddenPrefixes.length > 0;
     const checkCustomProps = !isInsideDs && forbiddenCustomPropertyPrefixes.length > 0;
@@ -248,18 +324,22 @@ const ruleFunction: stylelint.Rule = (primaryOption, secondaryOptions?: RuleOpti
 
     const processor = selectorParser();
 
-    root.walkRules((ruleNode) => {
-      if (isInsideKeyframes(ruleNode)) return;
-
+    const checkSelectorText = (
+      reportNode: Rule | AtRule,
+      selectorText: string,
+      baseOffset: number,
+    ): void => {
       let ast: selectorParser.Root;
       try {
-        ast = processor.astSync(ruleNode.selector);
+        ast = processor.astSync(selectorText);
       } catch {
         stylelint.utils.report({
           ruleName: NO_UNSAFE_OVERRIDES_RULE,
           result,
-          node: ruleNode,
-          message: messages.unanalysableSelector(ruleNode.selector),
+          node: reportNode,
+          index: baseOffset,
+          endIndex: baseOffset + selectorText.length,
+          message: messages.unanalysableSelector(selectorText),
         });
         return;
       }
@@ -270,11 +350,14 @@ const ruleFunction: stylelint.Rule = (primaryOption, secondaryOptions?: RuleOpti
           if (allowedThemeRoots.has(clsName)) return;
           const matchedPrefix = forbiddenPrefixes.find((prefix) => clsName.startsWith(prefix));
           if (matchedPrefix) {
+            const rawCls = rawSelectorTokenValue(clsNode as { value: string; raws?: { value?: string } });
+            const start = baseOffset + clsNode.sourceIndex;
             stylelint.utils.report({
               ruleName: NO_UNSAFE_OVERRIDES_RULE,
               result,
-              node: ruleNode,
-              word: `.${clsName}`,
+              node: reportNode,
+              index: start,
+              endIndex: start + 1 + rawCls.length,
               message: messages.forbiddenClass(clsName, matchedPrefix),
             });
           }
@@ -295,12 +378,15 @@ const ruleFunction: stylelint.Rule = (primaryOption, secondaryOptions?: RuleOpti
               (attrNode.operator === '|=' && `${unquoted}-` === prefix),
           );
           if (matchedPrefix) {
+            const rawAttr = attrNode.toString().trim();
+            const start = baseOffset + attrNode.sourceIndex;
             stylelint.utils.report({
               ruleName: NO_UNSAFE_OVERRIDES_RULE,
               result,
-              node: ruleNode,
-              word: attrNode.toString(),
-              message: messages.forbiddenAttr(attrNode.toString(), matchedPrefix),
+              node: reportNode,
+              index: start,
+              endIndex: start + rawAttr.length,
+              message: messages.forbiddenAttr(rawAttr, matchedPrefix),
             });
           }
         });
@@ -310,15 +396,32 @@ const ruleFunction: stylelint.Rule = (primaryOption, secondaryOptions?: RuleOpti
         walkSelectorTypeTags(ast, (tagNode) => {
           const normalized = tagNode.value.toLowerCase();
           if (forbiddenTypeSelectors.has(normalized)) {
+            const rawTag = rawSelectorTokenValue(tagNode as { value: string; raws?: { value?: string } });
+            const start = baseOffset + tagNode.sourceIndex;
             stylelint.utils.report({
               ruleName: NO_UNSAFE_OVERRIDES_RULE,
               result,
-              node: ruleNode,
-              word: tagNode.value,
+              node: reportNode,
+              index: start,
+              endIndex: start + rawTag.length,
               message: messages.forbiddenTypeSelector(tagNode.value),
             });
           }
         });
+      }
+    };
+
+    root.walkRules((ruleNode) => {
+      if (isInsideKeyframes(ruleNode)) return;
+      checkSelectorText(ruleNode, ruleNode.selector, 0);
+    });
+
+    root.walkAtRules(/^scope$/i, (atRule) => {
+      const clauses = extractScopePreludeSelectors(atRule.params);
+      if (clauses.length === 0) return;
+      const paramsOffset = 1 + atRule.name.length + (atRule.raws.afterName ?? ' ').length;
+      for (const clause of clauses) {
+        checkSelectorText(atRule, clause.text, paramsOffset + clause.offset);
       }
     });
   };

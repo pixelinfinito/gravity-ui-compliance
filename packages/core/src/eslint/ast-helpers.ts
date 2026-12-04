@@ -254,14 +254,15 @@ export function isUnshadowedUndefined(
 }
 
 /**
- * Resolves a lexical `const` variable binding at `referenceNode` if and only if the binding
- * has a single simple-identifier `const` declarator initialized to a static string literal.
+ * Resolves a lexical single-definition simple-identifier `const` VariableDeclarator for
+ * `identName` at `referenceNode`. Returns `null` for non-const, destructured, multi-def,
+ * or unbound identifiers.
  */
-export function resolveConstStringBinding(
+export function resolveSingleConstDeclarator(
   context: Rule.RuleContext,
   referenceNode: AnyNode,
   identName: string,
-): string | null {
+): AnyNode | null {
   const scope = getScopeForNode(context, referenceNode);
   if (!scope) return null;
   const variable = findVariableInScope(scope, identName);
@@ -279,6 +280,20 @@ export function resolveConstStringBinding(
   ) {
     return null;
   }
+  return declarator;
+}
+
+/**
+ * Resolves a lexical `const` variable binding at `referenceNode` if and only if the binding
+ * has a single simple-identifier `const` declarator initialized to a static string literal.
+ */
+export function resolveConstStringBinding(
+  context: Rule.RuleContext,
+  referenceNode: AnyNode,
+  identName: string,
+): string | null {
+  const declarator = resolveSingleConstDeclarator(context, referenceNode, identName);
+  if (!declarator) return null;
   // Follow constant aliases (`const a = 'x'; const b = a;`) with a guard against cyclic bindings.
   if (resolvingDeclarators.has(declarator)) return null;
   resolvingDeclarators.add(declarator);
@@ -530,14 +545,17 @@ function isReactMemberCall(
     return isBindingToReactMember(context, callee, node, memberName);
   }
 
-  if (callee.type === 'MemberExpression' && callee.object?.type === 'Identifier') {
-    const propName = callee.computed
-      ? getStaticString(callee.property, context)
-      : callee.property?.type === 'Identifier'
-        ? (callee.property.name as string)
-        : null;
-    if (propName === memberName) {
-      return isBindingToReactNamespace(context, callee.object, node);
+  if (callee.type === 'MemberExpression') {
+    const obj = unwrapTsExpression(callee.object);
+    if (obj?.type === 'Identifier') {
+      const propName = callee.computed
+        ? getStaticString(callee.property, context)
+        : callee.property?.type === 'Identifier'
+          ? (callee.property.name as string)
+          : null;
+      if (propName === memberName) {
+        return isBindingToReactNamespace(context, obj, node);
+      }
     }
   }
 

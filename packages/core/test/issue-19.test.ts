@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -97,13 +98,18 @@ describe('Issue #19: policy schema & validation', () => {
     expect(normalizedMin.forbiddenCssTypeSelectors).toEqual([]);
 
     const configured = makeRawPolicy({
-      forbiddenCustomPropertyPrefixes: ['--g-', '--ds_'],
-      forbiddenCssTypeSelectors: ['BUTTON', 'input', 'my-widget'],
+      forbiddenCustomPropertyPrefixes: ['--g-', '--ds_', '--thème-'],
+      forbiddenCssTypeSelectors: ['BUTTON', 'input', 'my-widget', 'my-widget_v2'],
     });
     expect(ajvValidate(configured)).toBe(true);
     const normalizedCfg = validatePolicy(configured);
-    expect(normalizedCfg.forbiddenCustomPropertyPrefixes).toEqual(['--g-', '--ds_']);
-    expect(normalizedCfg.forbiddenCssTypeSelectors).toEqual(['button', 'input', 'my-widget']);
+    expect(normalizedCfg.forbiddenCustomPropertyPrefixes).toEqual(['--g-', '--ds_', '--thème-']);
+    expect(normalizedCfg.forbiddenCssTypeSelectors).toEqual([
+      'button',
+      'input',
+      'my-widget',
+      'my-widget_v2',
+    ]);
 
     // Invalid custom-property prefixes
     for (const badPrefix of ['', 'g-', '--', '--g -', '-g-']) {
@@ -117,6 +123,40 @@ describe('Issue #19: policy schema & validation', () => {
       const bad = makeRawPolicy({ forbiddenCssTypeSelectors: [badTag] });
       expect(ajvValidate(bad)).toBe(false);
       expect(() => validatePolicy(bad)).toThrow(PolicyValidationError);
+    }
+
+    // Preserves original input array index even when earlier items are null or empty
+    try {
+      validatePolicy(
+        makeRawPolicy({
+          forbiddenCustomPropertyPrefixes: [null, 'g-'],
+          forbiddenCssTypeSelectors: ['', '.button'],
+        }),
+      );
+      expect.unreachable('Expected PolicyValidationError');
+    } catch (err) {
+      expect(err).toBeInstanceOf(PolicyValidationError);
+      const issues = (err as PolicyValidationError).issues;
+      expect(issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: 'forbiddenCustomPropertyPrefixes[0]',
+            code: 'INVALID_STRING_ITEM',
+          }),
+          expect.objectContaining({
+            path: 'forbiddenCustomPropertyPrefixes[1]',
+            code: 'INVALID_CUSTOM_PROPERTY_PREFIX',
+          }),
+          expect.objectContaining({
+            path: 'forbiddenCssTypeSelectors[0]',
+            code: 'INVALID_STRING_ITEM',
+          }),
+          expect.objectContaining({
+            path: 'forbiddenCssTypeSelectors[1]',
+            code: 'INVALID_CSS_TYPE_SELECTOR',
+          }),
+        ]),
+      );
     }
   });
 });
@@ -144,9 +184,9 @@ describe('Issue #19.1: forbiddenCustomPropertyPrefixes', () => {
         '@property --g-spacing-base { syntax: "<length>"; inherits: true; initial-value: 4px; }',
         '@keyframes hack { to { --g-color-base-brand: var(--brand); } }',
         '.escaped { --\\67 -color-base-brand: var(--brand); }',
-        '.interp-bad { --#{$name}: 1px; --g#{$rest}: 2px; }',
-        // Allowed rules: reads, app-owned custom props, layout composition
-        '.action-bar { display: flex; justify-content: flex-end; padding-block: 0.75rem; color: var(--g-color-text-primary); }',
+        '.interp-bad { --#{$name}: 1px; --g#{$rest}: 2px; #{$prefix}color: red; -#{$other}: 3px; }',
+        // Allowed rules: reads, app-owned custom props, layout composition, unrelated interpolations
+        '.action-bar { display: flex; justify-content: flex-end; padding-block: 0.75rem; color: var(--g-color-text-primary); border-#{$side}: 1px; }',
         '.app-theme { --brand: var(--g-color-base-brand); --app-#{$size}: 1rem; }',
       ].join('\n');
 
@@ -159,9 +199,10 @@ describe('Issue #19.1: forbiddenCustomPropertyPrefixes', () => {
       const overrideWarnings = (appRes.results[0]?.warnings ?? []).filter(
         (w) => w.rule === 'gravity-compliance/no-unsafe-overrides',
       );
-      expect(overrideWarnings).toHaveLength(9);
+      expect(overrideWarnings).toHaveLength(11);
       expect(overrideWarnings.some((w) => w.text.includes('--brand'))).toBe(false);
       expect(overrideWarnings.some((w) => w.text.includes('--app-'))).toBe(false);
+      expect(overrideWarnings.some((w) => w.text.includes('border-'))).toBe(false);
 
       // Inside designSystem.path: custom-property declarations are allowed
       const dsRes = await stylelint.lint({
@@ -214,6 +255,7 @@ describe('Issue #19.1: forbiddenCustomPropertyPrefixes', () => {
           '      <div style={{ [`--g-${name}`]: value } as React.CSSProperties} />',
           "      <div style={{ ...{ '--g-spacing-1': '4px' } } as React.CSSProperties} />",
           "      <div style={cond ? ({ '--g-radius': '2px' } as React.CSSProperties) : layoutVar} />",
+          "      <div {...(cond && { style: { '--g-cond-spread': '1px' } as React.CSSProperties })} />",
           "      {createElement('div', { style: { '--g-color-base-brand': 'var(--brand)' } })}",
           "      {cloneElement(<div />, { style: { '--g-color-base-brand': 'var(--brand)' } })}",
           '    </div>',
@@ -226,19 +268,20 @@ describe('Issue #19.1: forbiddenCustomPropertyPrefixes', () => {
       const badOverrides = (badRes?.messages ?? []).filter(
         (m) => m.ruleId === 'gravity-compliance/no-unsafe-overrides',
       );
-      expect(badOverrides).toHaveLength(9);
+      expect(badOverrides).toHaveLength(10);
       expect(badOverrides.filter((m) => /Unanalysable computed key/.test(m.message))).toHaveLength(2);
 
-      // Allowed patterns outside designSystem.path
+      // Allowed patterns outside designSystem.path (including later unconditional safe style overriding a conditional spread)
       const [okRes] = await eslint.lintText(
         [
           "import { Button } from '@example/ui';",
-          'export function Layout({ layoutVar }: { layoutVar: React.CSSProperties }) {',
+          'export function Layout({ layoutVar, active }: { layoutVar: React.CSSProperties; active?: boolean }) {',
           '  return (',
           "    <section style={{ display: 'flex', gap: '1rem' }}>",
           '      <div style={layoutVar} />',
           "      <div style={{ ...layoutVar, gap: '0.5rem' }} />",
           "      <div style={{ color: 'var(--g-color-text-primary)', '--app-gap': '1rem' } as React.CSSProperties} />",
+          "      <div {...(active && { style: { '--g-color': 'red' } as React.CSSProperties })} style={{ display: 'flex' }} />",
           '      <Button />',
           '    </section>',
           '  );',
@@ -296,6 +339,9 @@ describe('Issue #19.2: forbiddenCssTypeSelectors', () => {
         '.upper BUTTON { font-weight: 700; }',
         '.escaped b\\75 tton { opacity: 0.5; }',
         '.nested { & > iframe { width: 100%; } }',
+        'video::cue(a) { color: inherit; }',
+        '@scope (button) to (input) { :scope { padding: 0; } }',
+        '.button button { margin: 0; }',
         // Legitimate layout & non-selector functional pseudos that MUST pass
         '.stack > * { min-width: 0; }',
         '.action-bar { display: flex; justify-content: flex-end; padding-block: 0.75rem; }',
@@ -315,10 +361,13 @@ describe('Issue #19.2: forbiddenCssTypeSelectors', () => {
       const warnings = (res.results[0]?.warnings ?? []).filter(
         (w) => w.rule === 'gravity-compliance/no-unsafe-overrides',
       );
-      // button, button, input, a, select, textarea, label, details, BUTTON, b\75tton, iframe = 11
-      expect(warnings).toHaveLength(11);
+      // 11 original + ::cue(a) + @scope (button) + @scope to (input) + `.button button` = 15
+      expect(warnings).toHaveLength(15);
       expect(warnings.some((w) => w.text.includes('*'))).toBe(false);
       expect(warnings.some((w) => w.text.includes('div'))).toBe(false);
+      // `.button button` warning points to the `button` tag at column 9, not `.button` at column 1/2
+      const dotButtonWarning = warnings.find((w) => w.line === 12);
+      expect(dotButtonWarning?.column).toBe(9);
 
       // Exempt inside designSystem.path
       const dsRes = await stylelint.lint({
@@ -359,14 +408,18 @@ describe('Issue #19.3: no-restyle covers React.cloneElement and intrinsic <style
       const [badRes] = await eslint.lintText(
         [
           "import React, { cloneElement, cloneElement as ce, createElement } from 'react';",
+          "import * as UI from '@example/ui';",
           "import { Button } from '@example/ui';",
           'export function Bypass({ extra, keyName, cond }: any) {',
           '  const btnEl = <Button />;',
           '  const ceBtn = createElement(Button, null);',
           "  const styleTag = 'style';",
+          "  const StyleAlias = 'style' as const;",
           '  return (',
           '    <div>',
           "      {React.cloneElement(<Button />, { className: 'override' })}",
+          "      {React!.cloneElement(<Button />, { className: 'wrapped-receiver' })}",
+          "      {cloneElement(createElement(UI['Button']), { className: 'computed-ns' })}",
           "      {cloneElement(<Button />, { style: { display: 'block' } })}",
           '      {ce(<Button />, { ...extra })}',
           '      {React.cloneElement(<Button />, extra)}',
@@ -376,6 +429,7 @@ describe('Issue #19.3: no-restyle covers React.cloneElement and intrinsic <style
           "      {cloneElement(cloneElement(<Button />, { view: 'action' }), { className: 'nested' })}",
           "      {cloneElement(cond ? <Button /> : <div />, { className: 'branch' })}",
           "      <style>{'.g-button { color: red; }'}</style>",
+          "      <StyleAlias>{'.g-button { color: red; }'}</StyleAlias>",
           "      <style dangerouslySetInnerHTML={{ __html: '.g-button {}' }} />",
           "      {React.createElement('style', null, '.g-button {}')}",
           "      {createElement('STYLE', null, '.g-button {}')}",
@@ -390,7 +444,7 @@ describe('Issue #19.3: no-restyle covers React.cloneElement and intrinsic <style
       const badRestyle = (badRes?.messages ?? []).filter(
         (m) => m.ruleId === 'gravity-compliance/no-restyle',
       );
-      expect(badRestyle).toHaveLength(14);
+      expect(badRestyle).toHaveLength(17);
 
       // CommonJS require('react') cloneElement is also caught
       const [cjsRes] = await eslint.lintText(
@@ -510,4 +564,72 @@ describe('Issue #19: end-to-end CLI check integration', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'classifies CSS designSystem.path lexically so unstaged symlinks cannot exempt staged CSS and symlinked DS directories stay exempt',
+    async () => {
+      const rawPolicy = makeRawPolicy();
+      const root = createFixtureProject(rawPolicy, {
+        'packages/ui/src/theme.css': ':root { --g-color-base-brand: var(--brand); }\n.ds button { margin: 0; }\n',
+        'apps/app/src/App.css': ':root { --g-color-base-brand: var(--brand); }\n.toolbar button { padding: 4px; }\n',
+      });
+      try {
+        execFileSync('git', ['init'], { cwd: root, stdio: 'ignore' });
+        execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root, stdio: 'ignore' });
+        execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: root, stdio: 'ignore' });
+        execFileSync('git', ['add', '.'], { cwd: root, stdio: 'ignore' });
+        execFileSync('git', ['commit', '-m', 'init'], { cwd: root, stdio: 'ignore' });
+
+        // Stage a violating application stylesheet, then replace its working-tree copy with an unstaged symlink into packages/ui
+        fs.writeFileSync(
+          path.join(root, 'apps/app/src/App.css'),
+          ':root { --g-color-base-brand: var(--brand); }\n.toolbar button { padding: 8px; }\n',
+        );
+        execFileSync('git', ['add', 'apps/app/src/App.css'], { cwd: root, stdio: 'ignore' });
+        fs.unlinkSync(path.join(root, 'apps/app/src/App.css'));
+        fs.symlinkSync('../../../packages/ui/src/theme.css', path.join(root, 'apps/app/src/App.css'));
+
+        const stagedRes = await runComplianceCheck({
+          cwd: root,
+          mode: 'staged',
+          boundaryOnly: true,
+          typecheck: false,
+        });
+        expect(stagedRes.ok).toBe(false);
+        expect(
+          stagedRes.violations.filter(
+            (v) => v.file === 'apps/app/src/App.css' && v.ruleId === 'gravity-compliance/no-unsafe-overrides',
+          ),
+        ).toHaveLength(2);
+
+        // Symlinked designSystem.path (`packages/ui` -> `libs/ui`) still exempts `packages/ui/src/theme.css`
+        const libsUi = path.join(root, 'libs/ui');
+        fs.mkdirSync(path.dirname(libsUi), { recursive: true });
+        fs.renameSync(path.join(root, 'packages/ui'), libsUi);
+        fs.symlinkSync('../libs/ui', path.join(root, 'packages/ui'));
+
+        const policy = validatePolicy(rawPolicy);
+        const { registry } = loadRegistry(root, policy);
+        const slConfig = createStylelintConfig({
+          policy,
+          registry,
+          cwd: root,
+          extendGravityConfig: false,
+        });
+        const dsRes = await stylelint.lint({
+          code: ':root { --g-color-base-brand: var(--brand); }\n.ds button { margin: 0; }\n',
+          codeFilename: path.join(root, 'packages/ui/src/theme.css'),
+          config: slConfig,
+          ignoreDisables: true,
+        });
+        expect(
+          (dsRes.results[0]?.warnings ?? []).filter(
+            (w) => w.rule === 'gravity-compliance/no-unsafe-overrides',
+          ),
+        ).toEqual([]);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

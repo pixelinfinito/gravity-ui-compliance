@@ -186,68 +186,145 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
       }
     }
 
+    interface PropsWriteState {
+      classes: Map<string, Set<AnyNode>>;
+      styles: Set<AnyNode>;
+    }
+
+    function createEmptyPropsState(): PropsWriteState {
+      return {
+        classes: new Map(),
+        styles: new Set(),
+      };
+    }
+
+    function clonePropsState(state: PropsWriteState): PropsWriteState {
+      const classes = new Map<string, Set<AnyNode>>();
+      for (const [k, v] of state.classes.entries()) {
+        classes.set(k, new Set(v));
+      }
+      return {
+        classes,
+        styles: new Set(state.styles),
+      };
+    }
+
+    function mergePropsStates(a: PropsWriteState, b: PropsWriteState): PropsWriteState {
+      const merged = clonePropsState(a);
+      for (const [k, vals] of b.classes.entries()) {
+        let bucket = merged.classes.get(k);
+        if (!bucket) {
+          bucket = new Set();
+          merged.classes.set(k, bucket);
+        }
+        for (const expr of vals) bucket.add(expr);
+      }
+      for (const expr of b.styles) merged.styles.add(expr);
+      return merged;
+    }
+
+    function replaceState(target: PropsWriteState, next: PropsWriteState): void {
+      target.classes = next.classes;
+      target.styles = next.styles;
+    }
+
     /**
-     * Applies statically known `className` / `class` / `style` writes from an inline object literal
-     * (including nested inline spread objects) in source order so later writes replace earlier ones.
+     * Applies statically known `className` / `class` / `style` writes from an inline props
+     * expression (including nested spreads and conditional/logical branches) in source order
+     * so unconditional later writes overwrite all earlier branch outcomes.
      */
     function applyPropsObjectWrites(
       rawObj: AnyNode | null | undefined,
-      effectiveClasses: Map<string, AnyNode>,
-      effectiveStyle: { expr: AnyNode | null },
+      state: PropsWriteState,
     ): void {
       const objNode = unwrapTsExpression(rawObj);
-      if (!objNode || objNode.type !== 'ObjectExpression') return;
+      if (!objNode) return;
+
+      if (objNode.type === 'ConditionalExpression') {
+        const leftState = clonePropsState(state);
+        const rightState = clonePropsState(state);
+        applyPropsObjectWrites(objNode.consequent, leftState);
+        applyPropsObjectWrites(objNode.alternate, rightState);
+        replaceState(state, mergePropsStates(leftState, rightState));
+        return;
+      }
+
+      if (objNode.type === 'LogicalExpression') {
+        if (objNode.operator === '&&') {
+          const truthyState = clonePropsState(state);
+          applyPropsObjectWrites(objNode.right, truthyState);
+          replaceState(state, mergePropsStates(state, truthyState));
+        } else {
+          const leftState = clonePropsState(state);
+          const rightState = clonePropsState(state);
+          applyPropsObjectWrites(objNode.left, leftState);
+          applyPropsObjectWrites(objNode.right, rightState);
+          replaceState(state, mergePropsStates(leftState, rightState));
+        }
+        return;
+      }
+
+      if (objNode.type !== 'ObjectExpression') return;
+
       for (const prop of objNode.properties ?? []) {
         if (prop.type === 'SpreadElement') {
-          applyPropsObjectWrites(prop.argument, effectiveClasses, effectiveStyle);
+          applyPropsObjectWrites(prop.argument, state);
           continue;
         }
         if (prop.type !== 'Property') continue;
         const propName = resolveObjectPropertyKey(context, prop);
         if (propName === 'className' || propName === 'class') {
-          effectiveClasses.set(propName, prop.value);
+          state.classes.set(propName, new Set([prop.value]));
         } else if (propName === 'style') {
-          effectiveStyle.expr = prop.value;
+          state.styles = new Set([prop.value]);
         }
+      }
+    }
+
+    function reportPropsState(state: PropsWriteState): void {
+      if (forbiddenPrefixes.length > 0) {
+        const reportedClassExprs = new Set<AnyNode>();
+        for (const exprSet of state.classes.values()) {
+          for (const expr of exprSet) {
+            if (reportedClassExprs.has(expr)) continue;
+            reportedClassExprs.add(expr);
+            checkClassExpression(expr, expr);
+          }
+        }
+      }
+      for (const expr of state.styles) {
+        checkStyleExpression(expr);
       }
     }
 
     return {
       JSXOpeningElement(node: AnyNode) {
-        const effectiveClasses = new Map<string, AnyNode>();
-        const effectiveStyle: { expr: AnyNode | null } = { expr: null };
+        const state = createEmptyPropsState();
         for (const attr of node.attributes ?? []) {
           if (attr.type === 'JSXSpreadAttribute') {
-            applyPropsObjectWrites(attr.argument, effectiveClasses, effectiveStyle);
+            applyPropsObjectWrites(attr.argument, state);
           } else if (attr.type === 'JSXAttribute' && attr.name?.type === 'JSXIdentifier') {
             const attrName = attr.name.name as string;
             if (attrName === 'className' || attrName === 'class') {
               if (!attr.value) {
-                effectiveClasses.delete(attrName);
+                state.classes.delete(attrName);
               } else if (attr.value.type === 'Literal' && typeof attr.value.value === 'string') {
-                effectiveClasses.set(attrName, attr.value);
+                state.classes.set(attrName, new Set([attr.value]));
               } else if (attr.value.type === 'JSXExpressionContainer') {
-                effectiveClasses.set(attrName, attr.value.expression);
+                state.classes.set(attrName, new Set([attr.value.expression]));
               } else {
-                effectiveClasses.delete(attrName);
+                state.classes.delete(attrName);
               }
             } else if (attrName === 'style') {
               if (attr.value?.type === 'JSXExpressionContainer') {
-                effectiveStyle.expr = attr.value.expression;
+                state.styles = new Set([attr.value.expression]);
               } else {
-                effectiveStyle.expr = null;
+                state.styles = new Set();
               }
             }
           }
         }
-        if (forbiddenPrefixes.length > 0) {
-          for (const expr of effectiveClasses.values()) {
-            checkClassExpression(expr, expr);
-          }
-        }
-        if (effectiveStyle.expr) {
-          checkStyleExpression(effectiveStyle.expr);
-        }
+        reportPropsState(state);
       },
 
       CallExpression(node: AnyNode) {
@@ -257,17 +334,9 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
         ) {
           return;
         }
-        const effectiveClasses = new Map<string, AnyNode>();
-        const effectiveStyle: { expr: AnyNode | null } = { expr: null };
-        applyPropsObjectWrites(node.arguments?.[1], effectiveClasses, effectiveStyle);
-        if (forbiddenPrefixes.length > 0) {
-          for (const expr of effectiveClasses.values()) {
-            checkClassExpression(expr, expr);
-          }
-        }
-        if (effectiveStyle.expr) {
-          checkStyleExpression(effectiveStyle.expr);
-        }
+        const state = createEmptyPropsState();
+        applyPropsObjectWrites(node.arguments?.[1], state);
+        reportPropsState(state);
       },
     };
   },

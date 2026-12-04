@@ -1,10 +1,12 @@
-import type { Rule, Scope } from 'eslint';
+import type { Rule } from 'eslint';
 import {
   createReactFactoryTracker,
   extractStaticStringExpression,
   isUnshadowedUndefined,
+  resolveConstStringBinding,
   resolveImportBinding,
   resolveObjectPropertyKey,
+  resolveSingleConstDeclarator,
   unwrapTsExpression,
 } from '../ast-helpers.js';
 import { getRelativeFilePath, getRuleSettings, isInsideDesignSystem } from '../context.js';
@@ -13,16 +15,6 @@ type AnyNode = Record<string, any>;
 
 function matchesDesignSystemSpecifier(specifier: string, dsPackage: string): boolean {
   return specifier === dsPackage || specifier.startsWith(`${dsPackage}/`);
-}
-
-function findVariableInScope(scope: Scope.Scope | null, name: string): Scope.Variable | null {
-  let cur: Scope.Scope | null = scope;
-  while (cur) {
-    const found = cur.set.get(name);
-    if (found) return found;
-    cur = cur.upper;
-  }
-  return null;
 }
 
 export const noRestyleRule: Rule.RuleModule = {
@@ -65,16 +57,26 @@ export const noRestyleRule: Rule.RuleModule = {
         if (!binding || binding.kind === 'namespace') return null;
         return binding.kind === 'default' ? binding.localName : binding.importedName;
       }
-      const isMember =
-        (nameNode.type === 'JSXMemberExpression' &&
-          nameNode.object?.type === 'JSXIdentifier' &&
-          nameNode.property?.type === 'JSXIdentifier') ||
-        (nameNode.type === 'MemberExpression' &&
-          !nameNode.computed &&
-          nameNode.object?.type === 'Identifier' &&
-          nameNode.property?.type === 'Identifier');
-      if (isMember && resolveDsBinding(nameNode.object)?.kind === 'namespace') {
-        return nameNode.property.name as string;
+      if (
+        nameNode.type === 'JSXMemberExpression' &&
+        nameNode.object?.type === 'JSXIdentifier' &&
+        nameNode.property?.type === 'JSXIdentifier'
+      ) {
+        if (resolveDsBinding(nameNode.object)?.kind === 'namespace') {
+          return nameNode.property.name as string;
+        }
+        return null;
+      }
+      if (nameNode.type === 'MemberExpression') {
+        const obj = unwrapTsExpression(nameNode.object);
+        if (obj?.type === 'Identifier' && resolveDsBinding(obj)?.kind === 'namespace') {
+          const propName = nameNode.computed
+            ? extractStaticStringExpression(nameNode.property, context)
+            : nameNode.property?.type === 'Identifier'
+              ? (nameNode.property.name as string)
+              : null;
+          if (propName) return propName;
+        }
       }
       return null;
     }
@@ -124,28 +126,8 @@ export const noRestyleRule: Rule.RuleModule = {
       }
 
       if (node.type === 'Identifier') {
-        let scope: Scope.Scope | null = null;
-        try {
-          scope = context.sourceCode.getScope(node as any);
-        } catch {
-          scope = null;
-        }
-        const variable = findVariableInScope(scope, node.name as string);
-        if (!variable || variable.defs.length !== 1) return null;
-        const def = variable.defs[0]!;
-        if (def.type !== 'Variable') return null;
-        const parentDecl = def.parent as AnyNode | undefined;
-        if (parentDecl?.kind !== 'const') return null;
-        const declarator = def.node as AnyNode | undefined;
-        if (
-          !declarator ||
-          declarator.type !== 'VariableDeclarator' ||
-          declarator.id?.type !== 'Identifier' ||
-          declarator.id.name !== node.name ||
-          visitedDeclarators.has(declarator)
-        ) {
-          return null;
-        }
+        const declarator = resolveSingleConstDeclarator(context, node, node.name as string);
+        if (!declarator || visitedDeclarators.has(declarator)) return null;
         visitedDeclarators.add(declarator);
         return resolveDsElementName(declarator.init, visitedDeclarators);
       }
@@ -181,7 +163,7 @@ export const noRestyleRule: Rule.RuleModule = {
         if (propName === null) {
           context.report({
             node: prop as any,
-            message: `Unanalysable computed property key on design-system component <${compName}> bypasses no-restyle enforcement.`,
+            message: `Unanalysable computed property key on design-system component <${compName}> bypass no-restyle enforcement.`,
           });
         } else if (forbiddenProps.has(propName)) {
           context.report({
@@ -194,12 +176,25 @@ export const noRestyleRule: Rule.RuleModule = {
 
     return {
       JSXOpeningElement(node: AnyNode) {
-        if (node.name?.type === 'JSXIdentifier' && node.name.name === 'style') {
-          context.report({
-            node: node as any,
-            message: `Intrinsic <style> elements are forbidden outside "${policy.designSystem.path}" because inline stylesheets bypass Stylelint compliance rules.`,
-          });
-          return;
+        if (node.name?.type === 'JSXIdentifier') {
+          const tagName = node.name.name as string;
+          if (tagName === 'style') {
+            context.report({
+              node: node as any,
+              message: `Intrinsic <style> elements are forbidden outside "${policy.designSystem.path}" because inline stylesheets bypass Stylelint compliance rules.`,
+            });
+            return;
+          }
+          if (/^[A-Z_$]/.test(tagName)) {
+            const resolvedTag = resolveConstStringBinding(context, node.name, tagName);
+            if (resolvedTag?.toLowerCase() === 'style') {
+              context.report({
+                node: node as any,
+                message: `Intrinsic <style> elements (via "${tagName}") are forbidden outside "${policy.designSystem.path}" because inline stylesheets bypass Stylelint compliance rules.`,
+              });
+              return;
+            }
+          }
         }
 
         const compName = resolveDsComponentName(node.name);

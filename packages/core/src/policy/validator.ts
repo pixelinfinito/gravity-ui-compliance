@@ -28,9 +28,9 @@ const BARE_PACKAGE_NAME_PATTERN =
   '^(?:@(?:[a-zA-Z0-9-_~][a-zA-Z0-9-._~]*|\\.[a-zA-Z0-9-_~][a-zA-Z0-9-._~]*|\\.\\.[a-zA-Z0-9-._~]+)/[a-zA-Z0-9-_~][a-zA-Z0-9-._~]*|[a-zA-Z0-9-~][a-zA-Z0-9-._~]*)$';
 const BARE_PACKAGE_NAME_RE = new RegExp(BARE_PACKAGE_NAME_PATTERN);
 const CLASS_PREFIX_RE = /^\.?[a-zA-Z_-][a-zA-Z0-9_-]*$/;
-const CUSTOM_PROPERTY_PREFIX_PATTERN = '^--[a-zA-Z0-9_-]+$';
+const CUSTOM_PROPERTY_PREFIX_PATTERN = '^--(?:[a-zA-Z0-9_-]|[^\\u0000-\\u007F\\s])+$';
 const CUSTOM_PROPERTY_PREFIX_RE = new RegExp(CUSTOM_PROPERTY_PREFIX_PATTERN);
-const CSS_TYPE_SELECTOR_PATTERN = '^[a-zA-Z][a-zA-Z0-9-]*$';
+const CSS_TYPE_SELECTOR_PATTERN = '^[a-zA-Z](?:[a-zA-Z0-9_-]|[^\\u0000-\\u007F\\s])*$';
 const CSS_TYPE_SELECTOR_RE = new RegExp(CSS_TYPE_SELECTOR_PATTERN);
 const THEME_ROOT_RE = /^\.[a-zA-Z_][a-zA-Z0-9_-]*$/;
 const PROP_PATTERN_RE = /^[a-zA-Z_$][a-zA-Z0-9_$-]*\*?$/;
@@ -1371,45 +1371,65 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
     }
   });
 
-  // forbiddenCustomPropertyPrefixes
-  const rawCustomPropertyPrefixes = validateStringArray(
-    input.forbiddenCustomPropertyPrefixes,
-    'forbiddenCustomPropertyPrefixes',
-    issues,
-    { required: false, allowEmpty: true },
-  );
+  // forbiddenCustomPropertyPrefixes (preserve original input array indices in issues)
   const forbiddenCustomPropertyPrefixes: string[] = [];
-  rawCustomPropertyPrefixes.forEach((prefix, idx) => {
-    if (!CUSTOM_PROPERTY_PREFIX_RE.test(prefix)) {
+  if (input.forbiddenCustomPropertyPrefixes !== undefined) {
+    if (!Array.isArray(input.forbiddenCustomPropertyPrefixes)) {
       issues.push({
-        path: `forbiddenCustomPropertyPrefixes[${idx}]`,
-        code: 'INVALID_CUSTOM_PROPERTY_PREFIX',
-        message: `Invalid forbiddenCustomPropertyPrefixes entry "${prefix}". Expected a CSS custom-property prefix starting with "--" (for example "--g-").`,
+        path: 'forbiddenCustomPropertyPrefixes',
+        code: 'INVALID_TYPE',
+        message: 'Field "forbiddenCustomPropertyPrefixes" must be an array of strings.',
       });
     } else {
-      forbiddenCustomPropertyPrefixes.push(prefix);
+      input.forbiddenCustomPropertyPrefixes.forEach((item, idx) => {
+        if (typeof item !== 'string' || item.trim().length === 0) {
+          issues.push({
+            path: `forbiddenCustomPropertyPrefixes[${idx}]`,
+            code: 'INVALID_STRING_ITEM',
+            message: `Field "forbiddenCustomPropertyPrefixes[${idx}]" must be a non-empty string.`,
+          });
+        } else if (!CUSTOM_PROPERTY_PREFIX_RE.test(item)) {
+          issues.push({
+            path: `forbiddenCustomPropertyPrefixes[${idx}]`,
+            code: 'INVALID_CUSTOM_PROPERTY_PREFIX',
+            message: `Invalid forbiddenCustomPropertyPrefixes entry "${item}". Expected a CSS custom-property prefix starting with "--" (for example "--g-").`,
+          });
+        } else {
+          forbiddenCustomPropertyPrefixes.push(item);
+        }
+      });
     }
-  });
+  }
 
-  // forbiddenCssTypeSelectors
-  const rawCssTypeSelectors = validateStringArray(
-    input.forbiddenCssTypeSelectors,
-    'forbiddenCssTypeSelectors',
-    issues,
-    { required: false, allowEmpty: true },
-  );
+  // forbiddenCssTypeSelectors (preserve original input array indices in issues)
   const forbiddenCssTypeSelectors: string[] = [];
-  rawCssTypeSelectors.forEach((selector, idx) => {
-    if (!CSS_TYPE_SELECTOR_RE.test(selector)) {
+  if (input.forbiddenCssTypeSelectors !== undefined) {
+    if (!Array.isArray(input.forbiddenCssTypeSelectors)) {
       issues.push({
-        path: `forbiddenCssTypeSelectors[${idx}]`,
-        code: 'INVALID_CSS_TYPE_SELECTOR',
-        message: `Invalid forbiddenCssTypeSelectors entry "${selector}". Expected an HTML element tag name such as "button" or "input" (universal "*" is not allowed).`,
+        path: 'forbiddenCssTypeSelectors',
+        code: 'INVALID_TYPE',
+        message: 'Field "forbiddenCssTypeSelectors" must be an array of strings.',
       });
     } else {
-      forbiddenCssTypeSelectors.push(selector.toLowerCase());
+      input.forbiddenCssTypeSelectors.forEach((item, idx) => {
+        if (typeof item !== 'string' || item.trim().length === 0) {
+          issues.push({
+            path: `forbiddenCssTypeSelectors[${idx}]`,
+            code: 'INVALID_STRING_ITEM',
+            message: `Field "forbiddenCssTypeSelectors[${idx}]" must be a non-empty string.`,
+          });
+        } else if (!CSS_TYPE_SELECTOR_RE.test(item)) {
+          issues.push({
+            path: `forbiddenCssTypeSelectors[${idx}]`,
+            code: 'INVALID_CSS_TYPE_SELECTOR',
+            message: `Invalid forbiddenCssTypeSelectors entry "${item}". Expected an HTML element tag name such as "button" or "input" (universal "*" is not allowed).`,
+          });
+        } else {
+          forbiddenCssTypeSelectors.push(item.toLowerCase());
+        }
+      });
     }
-  });
+  }
 
   // allowedThemeRoots
   const rawThemeRoots = validateStringArray(input.allowedThemeRoots, 'allowedThemeRoots', issues, {
