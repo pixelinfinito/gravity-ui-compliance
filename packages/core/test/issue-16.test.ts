@@ -1008,7 +1008,7 @@ describe('Issue #16: Rio round 2 & round 3 review regressions', () => {
     }
   });
 
-  it('487188bc: refuses complementary acknowledged excludes that leave no common surviving witness', () => {
+  it('487188bc/8916a0af: refuses complementary acknowledged excludes without a common witness, accepts when deeper paths survive', () => {
     expect(
       issueCodes(
         makePolicy({
@@ -1025,6 +1025,43 @@ describe('Issue #16: Rio round 2 & round 3 review regressions', () => {
         }),
       ),
     ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
+
+    // Positive counterpart: apps/*.tsx + apps/*/*.tsx still leaves apps/a/b/page.tsx in scope
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: {
+            include: ['apps/**'],
+            exclude: ['apps/*.tsx', 'apps/*/*.tsx'],
+          },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/**/*.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['apps/*.tsx', 'apps/*/*.tsx'],
+          },
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('e9fb4302: skips disjoint brace alternatives when checking common surviving witnesses', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: {
+            include: ['**'],
+            exclude: ['apps/first.tsx', 'apps/second.tsx'],
+          },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['{docs/[ab]*.tsx,apps/*.tsx}'],
+            routeDir: 'generated',
+            acknowledgedExcludes: ['apps/first.tsx', 'apps/second.tsx'],
+          },
+        }),
+      ),
+    ).toEqual([]);
   });
 
   it('87e719bf: does not strip repeated leading ./ segments in include coverage proof', () => {

@@ -773,7 +773,12 @@ function synthesizeWildcardWitnesses(
       .replace(/\*/g, tok)
       .replace(/\?/g, ch);
 
-    for (const candidate of [shallow, nested]) {
+    const deep = normCanvas
+      .replace(/\*\*/g, `${tok}dir/${tok}sub`)
+      .replace(/\*/g, tok)
+      .replace(/\?/g, ch);
+
+    for (const candidate of [shallow, nested, deep]) {
       if (!isLiteralCanvasFilePath(candidate)) continue;
       if (normRouteDir && isDirPrefixOf(normRouteDir, candidate)) continue;
       if (canvasMatcher(candidate)) {
@@ -903,9 +908,10 @@ function hasCommonSurvivingWitness(
     }
     if (isLiteralCanvasFilePath(alt)) continue;
 
-    const witnesses = synthesizeWildcardWitnesses(alt, normRouteDir, combinedAvoid);
-    if (witnesses.length === 0) return false;
-
+    // Collect matchers from acknowledged excludes that can actually affect `alt` BEFORE
+    // demanding a synthetic witness; if every exclude is disjoint from `alt` (e.g.
+    // `{docs/[ab]*.tsx,apps/*.tsx}` with `apps/first.tsx` + `apps/second.tsx`), `alt` is
+    // unaffected and needs no witness.
     const combinedMatchers: Array<(input: string) => boolean> = [];
     for (const prepared of acknowledgedExcludes) {
       const nonRouteBranches = prepared.branches.filter(
@@ -928,6 +934,11 @@ function hasCommonSurvivingWitness(
       if (matchers === null) return false;
       combinedMatchers.push(...matchers);
     }
+
+    if (combinedMatchers.length === 0) continue;
+
+    const witnesses = synthesizeWildcardWitnesses(alt, normRouteDir, combinedAvoid);
+    if (witnesses.length === 0) return false;
 
     const surviving = witnesses.some(
       (w) => !matchersHitAny(combinedMatchers, literalPathAndAncestorCandidates(w)),
