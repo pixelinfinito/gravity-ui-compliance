@@ -102,6 +102,12 @@ export function resolveLockfile(
   };
 }
 
+function isDesignSystemSourceFile(fullPath: string, name: string): boolean {
+  if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(name)) return false;
+  if (fullPath.includes(`${path.sep}__tests__${path.sep}`)) return false;
+  return /\.(ts|tsx|jsx|d\.ts|d\.mts|d\.cts|mts|cts|js|mjs|cjs)$/.test(name);
+}
+
 /**
  * Hashes ALL source, declaration, built-entry, and manifest files under the design-system package
  * (including `dist/` declarations/JS when present, with zero file-count truncation).
@@ -115,63 +121,58 @@ export function computeDesignSystemHash(
 ): string {
   const absRoot = path.resolve(workspaceRoot);
   const dsDir = path.resolve(absRoot, dsRelativePath);
-  const dsDirExists = fs.existsSync(dsDir);
+  if (!fs.existsSync(dsDir)) {
+    return sha256Buffer(`missing:${dsRelativePath}`);
+  }
+
+  type HashEntry =
+    | { rel: string; kind: 'disk'; filePath: string }
+    | { rel: string; kind: 'memory'; content: string };
+
+  const entries: HashEntry[] = [];
+  const seenRels = new Set<string>();
+
+  const diskFiles = walkFilesSorted(dsDir, (fullPath, name) => {
+    if (stagedManifests === undefined && name === 'package.json') {
+      return !fullPath.includes(`${path.sep}__tests__${path.sep}`);
+    }
+    return isDesignSystemSourceFile(fullPath, name);
+  });
+  for (const filePath of diskFiles) {
+    const rel = path.relative(dsDir, filePath).replace(/\\/g, '/');
+    seenRels.add(rel);
+    entries.push({ rel, kind: 'disk', filePath });
+  }
 
   if (stagedManifests === undefined) {
-    if (!dsDirExists) {
-      return sha256Buffer(`missing:${dsRelativePath}`);
+    // walkFilesSorted skips symlinks, whereas findDesignSystemEntryFile follows a symlinked
+    // top-level package.json; hash it explicitly so the cache key matches the extracted input.
+    const rootPkgPath = path.join(dsDir, 'package.json');
+    if (!seenRels.has('package.json')) {
+      try {
+        if (fs.statSync(rootPkgPath).isFile()) {
+          seenRels.add('package.json');
+          entries.push({ rel: 'package.json', kind: 'disk', filePath: rootPkgPath });
+        }
+      } catch {
+        // Absent or broken symlink: extraction also treats it as absent
+      }
     }
-    const files = walkFilesSorted(dsDir, (fullPath, name) => {
-      if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(name)) return false;
-      if (fullPath.includes(`${path.sep}__tests__${path.sep}`)) return false;
-      return (
-        name === 'package.json' ||
-        /\.(ts|tsx|jsx|d\.ts|d\.mts|d\.cts|mts|cts|js|mjs|cjs)$/.test(name)
-      );
-    });
-
-    const hash = crypto.createHash('sha256');
-    for (const file of files) {
-      const rel = path.relative(dsDir, file).replace(/\\/g, '/');
-      hash.update(rel);
-      hash.update('\0');
-      hash.update(fs.readFileSync(file));
-      hash.update('\0');
+  } else {
+    for (const [manifestRel, content] of stagedManifests.entries()) {
+      const absManifest = path.resolve(absRoot, manifestRel);
+      const relFromDs = path.relative(dsDir, absManifest).replace(/\\/g, '/');
+      if (relFromDs === '' || relFromDs === '..' || relFromDs.startsWith('../')) continue;
+      const segments = relFromDs.split('/');
+      if (
+        segments.includes('node_modules') ||
+        segments.includes('.git') ||
+        segments.includes('__tests__')
+      ) {
+        continue;
+      }
+      entries.push({ rel: relFromDs, kind: 'memory', content });
     }
-    return hash.digest('hex');
-  }
-
-  const entries: Array<{ rel: string; content: Buffer | string }> = [];
-  if (dsDirExists) {
-    const files = walkFilesSorted(dsDir, (fullPath, name) => {
-      if (name === 'package.json') return false;
-      if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(name)) return false;
-      if (fullPath.includes(`${path.sep}__tests__${path.sep}`)) return false;
-      return /\.(ts|tsx|jsx|d\.ts|d\.mts|d\.cts|mts|cts|js|mjs|cjs)$/.test(name);
-    });
-    for (const file of files) {
-      const rel = path.relative(dsDir, file).replace(/\\/g, '/');
-      entries.push({ rel, content: fs.readFileSync(file) });
-    }
-  }
-
-  for (const [manifestRel, content] of stagedManifests.entries()) {
-    const absManifest = path.resolve(absRoot, manifestRel);
-    const relFromDs = path.relative(dsDir, absManifest).replace(/\\/g, '/');
-    if (relFromDs === '' || relFromDs === '..' || relFromDs.startsWith('../')) continue;
-    const segments = relFromDs.split('/');
-    if (
-      segments.includes('node_modules') ||
-      segments.includes('.git') ||
-      segments.includes('__tests__')
-    ) {
-      continue;
-    }
-    entries.push({ rel: relFromDs, content });
-  }
-
-  if (!dsDirExists && entries.length === 0) {
-    return sha256Buffer(`missing:${dsRelativePath}`);
   }
 
   entries.sort((a, b) => compareWalkPaths(a.rel, b.rel));
@@ -179,7 +180,7 @@ export function computeDesignSystemHash(
   for (const entry of entries) {
     hash.update(entry.rel);
     hash.update('\0');
-    hash.update(entry.content);
+    hash.update(entry.kind === 'disk' ? fs.readFileSync(entry.filePath) : entry.content);
     hash.update('\0');
   }
   return hash.digest('hex');

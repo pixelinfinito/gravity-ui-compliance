@@ -1,5 +1,5 @@
 export const REGISTRY_SCHEMA_VERSION = '1.0.0' as const;
-export const REGISTRY_EXTRACTOR_VERSION = '1.1.0' as const;
+export const REGISTRY_EXTRACTOR_VERSION = '1.2.0' as const;
 
 export interface CssVariableClassification {
   publicSemanticTokens: string[];

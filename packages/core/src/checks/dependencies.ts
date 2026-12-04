@@ -9,6 +9,7 @@ import {
   createPnpmCatalogResolver,
   parseCatalogProtocol,
   type PnpmCatalogResolution,
+  type StagedWorkspaceManifestValue,
 } from './pnpm-catalog.js';
 
 type DepSection = 'dependencies' | 'devDependencies' | 'peerDependencies' | 'optionalDependencies';
@@ -287,7 +288,7 @@ export interface CheckDependencyPolicyOptions {
    * inside the same Git repo) to their Git-indexed `pnpm-workspace.yaml` contents.
    * Working-tree `pnpm-workspace.yaml` files are never read in staged mode.
    */
-  stagedWorkspaceManifests?: ReadonlyMap<string, string>;
+  stagedWorkspaceManifests?: ReadonlyMap<string, StagedWorkspaceManifestValue>;
   /**
    * Whether to also inspect installed `node_modules/@gravity-ui/*` packages on disk.
    * Defaults to true when not in staged-only mode.
@@ -456,7 +457,9 @@ export function checkDependencyPolicy(
           if (
             catalogResolution &&
             !catalogResolution.ok &&
-            (catalogResolution.kind === 'parse-error' || catalogResolution.kind === 'read-error') &&
+            (catalogResolution.kind === 'parse-error' ||
+              catalogResolution.kind === 'read-error' ||
+              catalogResolution.kind === 'invalid-catalog') &&
             catalogResolution.workspaceRelPath
           ) {
             const errKey = `${catalogResolution.kind}\0${catalogResolution.workspaceRelPath}`;

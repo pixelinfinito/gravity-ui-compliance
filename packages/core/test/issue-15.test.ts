@@ -9,7 +9,7 @@ import { parseCatalogProtocol } from '../src/checks/pnpm-catalog.js';
 import { runCli } from '../src/cli/index.js';
 import { runComplianceCheck } from '../src/cli/runner.js';
 import { validatePolicy } from '../src/policy/index.js';
-import { loadRegistry } from '../src/registry/index.js';
+import { computeDesignSystemHash, loadRegistry } from '../src/registry/index.js';
 
 function createBufferIo() {
   const stdoutChunks: string[] = [];
@@ -148,6 +148,7 @@ describe('Issue #15A: pnpm catalog: protocol in gravity-version-pin', () => {
       expect(checkDependencyPolicy(root, policy, { checkInstalledNodeModules: false })).toEqual([]);
 
       // Defining both `catalog` and `catalogs.default` is invalid in pnpm and must fail closed
+      // even when dependencies only reference a named catalog (e.g. `catalog:next`) or non-Gravity dep
       fs.writeFileSync(
         path.join(root, 'pnpm-workspace.yaml'),
         [
@@ -156,15 +157,39 @@ describe('Issue #15A: pnpm catalog: protocol in gravity-version-pin', () => {
           'catalogs:',
           '  default:',
           "    '@gravity-ui/uikit': 8.3.0",
+          '  next:',
+          "    '@gravity-ui/uikit': 8.3.0",
+          '    react: 19.0.0',
           '',
         ].join('\n'),
+      );
+      fs.writeFileSync(
+        path.join(root, 'package.json'),
+        JSON.stringify({
+          name: 'app',
+          dependencies: {
+            '@gravity-ui/uikit': 'catalog:next',
+            react: 'catalog:next',
+          },
+        }),
       );
       const conflictViolations = checkDependencyPolicy(root, policy, {
         checkInstalledNodeModules: false,
       });
-      expect(conflictViolations).toHaveLength(1);
-      expect(conflictViolations[0]?.ruleId).toBe('gravity-compliance/gravity-version-pin');
-      expect(conflictViolations[0]?.message).toContain('defines both "catalog" and "catalogs.default"');
+      expect(
+        conflictViolations.some(
+          (v) =>
+            v.ruleId === 'gravity-compliance/gravity-version-pin' &&
+            v.message.includes('defines both "catalog" and "catalogs.default"'),
+        ),
+      ).toBe(true);
+      expect(
+        conflictViolations.some(
+          (v) =>
+            v.ruleId === 'gravity-compliance/manifest-parse-error' &&
+            v.file === 'pnpm-workspace.yaml',
+        ),
+      ).toBe(true);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -220,16 +245,22 @@ describe('Issue #15A: pnpm catalog: protocol in gravity-version-pin', () => {
   it('fails closed on missing workspace file, malformed YAML, duplicate keys, missing catalog/entry, non-string entry, and nested catalog:', () => {
     const policy = makePolicy();
 
-    // 1. Missing pnpm-workspace.yaml
+    // 1. Missing pnpm-workspace.yaml (isolated via empty staged snapshot so ambient TMPDIR ancestors cannot interfere)
     const missingRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'guc-issue15-cat-miss-'));
     try {
-      writeFiles(missingRoot, {
-        'package.json': JSON.stringify({
-          name: 'app',
-          dependencies: { '@gravity-ui/uikit': 'catalog:' },
-        }),
+      const v = checkDependencyPolicy(missingRoot, policy, {
+        stagedManifests: new Map([
+          [
+            'package.json',
+            JSON.stringify({
+              name: 'app',
+              dependencies: { '@gravity-ui/uikit': 'catalog:' },
+            }),
+          ],
+        ]),
+        stagedWorkspaceManifests: new Map(),
+        checkInstalledNodeModules: false,
       });
-      const v = checkDependencyPolicy(missingRoot, policy, { checkInstalledNodeModules: false });
       expect(v).toHaveLength(1);
       expect(v[0]?.ruleId).toBe('gravity-compliance/gravity-version-pin');
       expect(v[0]?.message).toContain('pnpm-workspace.yaml');
@@ -683,4 +714,160 @@ describe('Issue #15B: design-system manifest read from Git index under --staged'
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('gives a missing dsDir a distinct cache hash from an existing manifest-only dsDir even with stagedManifests', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guc-issue15-missing-ds-'));
+    try {
+      const manifestText = JSON.stringify({
+        name: '@example/ui',
+        exports: { '.': './src/index.ts' },
+      });
+      const stagedManifests = new Map([['packages/ui/package.json', manifestText]]);
+
+      // Manifest-only local directory present
+      writeFiles(root, { 'packages/ui/package.json': manifestText });
+      const hashWhenDirExists = computeDesignSystemHash(root, 'packages/ui', stagedManifests);
+
+      // Local directory deleted on disk while manifest stays in stagedManifests
+      fs.rmSync(path.join(root, 'packages/ui'), { recursive: true, force: true });
+      const hashWhenDirMissing = computeDesignSystemHash(root, 'packages/ui', stagedManifests);
+
+      expect(hashWhenDirMissing).not.toBe(hashWhenDirExists);
+      expect(hashWhenDirMissing).toBe(computeDesignSystemHash(root, 'packages/ui'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'handles symlinks (cwd ancestry, indexed pnpm-workspace.yaml symlink, symlinked DS manifest) and POSIX backslash filenames',
+    async () => {
+      const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'guc-issue15-posix-'));
+      try {
+        // 1. Disk catalog lookup resolves real ancestor pnpm-workspace.yaml when cwd is a symlink
+        const repoDir = path.join(outer, 'real-repo');
+        writeFiles(repoDir, {
+          'pnpm-workspace.yaml': "catalog:\n  '@gravity-ui/uikit': 8.3.0\n",
+          'apps/web/package.json': JSON.stringify({
+            name: '@example/web',
+            dependencies: { '@gravity-ui/uikit': 'catalog:' },
+          }),
+        });
+        const symlinkCwd = path.join(outer, 'web-link');
+        fs.symlinkSync(path.join(repoDir, 'apps/web'), symlinkCwd);
+        expect(
+          checkDependencyPolicy(symlinkCwd, makePolicy(), { checkInstalledNodeModules: false }),
+        ).toEqual([]);
+
+        // 2. Indexed in-repo symlink pnpm-workspace.yaml resolves in --staged, and out-of-repo symlink fails closed
+        const symRepo = setupGitWorkspace({
+          'config/workspace.yaml': "catalog:\n  '@gravity-ui/uikit': 8.3.0\n",
+          'package.json': JSON.stringify({
+            name: 'app',
+            dependencies: { '@gravity-ui/uikit': 'catalog:' },
+          }),
+          'packages/ui/package.json': JSON.stringify({
+            name: '@example/ui',
+            exports: { '.': './src/index.ts' },
+          }),
+          'packages/ui/src/index.ts': 'export const DiskButton = () => null;\n',
+          'packages/ui/src/alt.ts': 'export const AltButton = () => null;\n',
+          'src/ok.ts': 'export const ok = 1;\n',
+          'gravity-ui-compliance.policy.json': JSON.stringify(BASE_POLICY),
+        });
+        try {
+          fs.symlinkSync('config/workspace.yaml', path.join(symRepo, 'pnpm-workspace.yaml'));
+          git(symRepo, 'add', 'pnpm-workspace.yaml');
+          const resInRepoSym = await runComplianceCheck({
+            cwd: symRepo,
+            mode: 'staged',
+            boundaryOnly: true,
+            typecheck: false,
+          });
+          expect(resInRepoSym.ok).toBe(true);
+
+          // Out-of-repo symlink fails closed with explicit symlink error
+          fs.unlinkSync(path.join(symRepo, 'pnpm-workspace.yaml'));
+          fs.symlinkSync('../outside.yaml', path.join(symRepo, 'pnpm-workspace.yaml'));
+          git(symRepo, 'add', 'pnpm-workspace.yaml');
+          const resEscapeSym = await runComplianceCheck({
+            cwd: symRepo,
+            mode: 'staged',
+            boundaryOnly: true,
+            typecheck: false,
+          });
+          expect(resEscapeSym.ok).toBe(false);
+          expect(resEscapeSym.violations[0]?.ruleId).toBe('gravity-compliance/gravity-version-pin');
+          expect(resEscapeSym.violations[0]?.message).toContain('escapes the Git repository');
+
+          // Restore valid in-repo symlink
+          fs.unlinkSync(path.join(symRepo, 'pnpm-workspace.yaml'));
+          fs.symlinkSync('config/workspace.yaml', path.join(symRepo, 'pnpm-workspace.yaml'));
+          git(symRepo, 'add', 'pnpm-workspace.yaml');
+
+          // 3. Working-tree cache warmed with symlinked packages/ui/package.json does NOT collide with staged snapshot omitting it
+          writeFiles(symRepo, {
+            'alt-manifest.json': JSON.stringify({
+              name: '@example/ui',
+              exports: { '.': './src/alt.ts' },
+            }),
+          });
+          git(symRepo, 'rm', '--cached', '-f', 'packages/ui/package.json');
+          fs.unlinkSync(path.join(symRepo, 'packages/ui/package.json'));
+          fs.symlinkSync('../../alt-manifest.json', path.join(symRepo, 'packages/ui/package.json'));
+
+          const policy = validatePolicy(BASE_POLICY);
+          const warmedSym = loadRegistry(symRepo, policy);
+          expect(warmedSym.registry.designSystem.exports).toContain('AltButton');
+
+          const stagedWithoutManifest = await runComplianceCheck({
+            cwd: symRepo,
+            mode: 'staged',
+            boundaryOnly: true,
+            typecheck: false,
+          });
+          expect(stagedWithoutManifest.registry.designSystem.exports).toContain('DiskButton');
+          expect(stagedWithoutManifest.registry.designSystem.exports).not.toContain('AltButton');
+
+          // 4. POSIX filename with literal backslash works in both --changed and --staged
+          fs.writeFileSync(
+            path.join(symRepo, 'src/a\\b.tsx'),
+            'export const Bad = () => <button>Click</button>;\n',
+          );
+          const changedBackslash = await runComplianceCheck({
+            cwd: symRepo,
+            mode: 'changed',
+            boundaryOnly: true,
+            typecheck: false,
+          });
+          expect(
+            changedBackslash.violations.some(
+              (v) =>
+                v.file === 'src/a\\b.tsx' &&
+                v.ruleId === 'gravity-compliance/no-forbidden-intrinsic-elements',
+            ),
+          ).toBe(true);
+
+          git(symRepo, 'add', 'src/a\\b.tsx');
+          const stagedBackslash = await runComplianceCheck({
+            cwd: symRepo,
+            mode: 'staged',
+            boundaryOnly: true,
+            typecheck: false,
+          });
+          expect(
+            stagedBackslash.violations.some(
+              (v) =>
+                v.file === 'src/a\\b.tsx' &&
+                v.ruleId === 'gravity-compliance/no-forbidden-intrinsic-elements',
+            ),
+          ).toBe(true);
+        } finally {
+          fs.rmSync(symRepo, { recursive: true, force: true });
+        }
+      } finally {
+        fs.rmSync(outer, { recursive: true, force: true });
+      }
+    },
+  );
 });

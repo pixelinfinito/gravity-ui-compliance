@@ -4,6 +4,8 @@ import yaml from 'js-yaml';
 
 export const PNPM_WORKSPACE_FILENAME = 'pnpm-workspace.yaml';
 
+export type StagedWorkspaceManifestValue = string | { error: string };
+
 export type PnpmCatalogFailureKind =
   | 'missing-workspace'
   | 'read-error'
@@ -32,14 +34,12 @@ interface ParsedWorkspaceFileOk {
   ok: true;
   workspaceRelPath: string;
   defaultCatalog: Record<string, unknown> | null;
-  defaultCatalogError: string | null;
-  catalogs: Record<string, unknown> | null;
-  catalogsError: string | null;
+  catalogs: Record<string, Record<string, unknown>> | null;
 }
 
 interface ParsedWorkspaceFileError {
   ok: false;
-  kind: 'read-error' | 'parse-error';
+  kind: 'read-error' | 'parse-error' | 'invalid-catalog';
   workspaceRelPath: string;
   reason: string;
 }
@@ -48,6 +48,23 @@ type ParsedWorkspaceFile = ParsedWorkspaceFileOk | ParsedWorkspaceFileError;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function toPosixRel(nativeRel: string): string {
+  return path.sep === '\\' ? nativeRel.replace(/\\/g, '/') : nativeRel;
+}
+
+/** Realpath of the deepest existing ancestor, with any non-existent remainder re-appended. */
+function realpathOfExistingPrefix(p: string): string {
+  let current = path.resolve(p);
+  const rest: string[] = [];
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) return path.resolve(p);
+    rest.unshift(path.basename(current));
+    current = parent;
+  }
+  return path.join(fs.realpathSync(current), ...rest);
 }
 
 function formatCatalogLabel(catalogName: string): string {
@@ -83,9 +100,7 @@ function parseWorkspaceYamlText(rawText: string, workspaceRelPath: string): Pars
       ok: true,
       workspaceRelPath,
       defaultCatalog: null,
-      defaultCatalogError: null,
       catalogs: null,
-      catalogsError: null,
     };
   }
 
@@ -98,17 +113,32 @@ function parseWorkspaceYamlText(rawText: string, workspaceRelPath: string): Pars
     };
   }
 
-  let catalogs: Record<string, unknown> | null = null;
-  let catalogsError: string | null = null;
   const hasCatalogsField =
     Object.prototype.hasOwnProperty.call(doc, 'catalogs') &&
     doc.catalogs !== undefined &&
     doc.catalogs !== null;
+  let validatedCatalogs: Record<string, Record<string, unknown>> | null = null;
   if (hasCatalogsField) {
-    if (isPlainObject(doc.catalogs)) {
-      catalogs = doc.catalogs;
-    } else {
-      catalogsError = `invalid "catalogs" field in "${workspaceRelPath}": expected a YAML mapping`;
+    if (!isPlainObject(doc.catalogs)) {
+      return {
+        ok: false,
+        kind: 'invalid-catalog',
+        workspaceRelPath,
+        reason: `invalid "catalogs" field in "${workspaceRelPath}": expected a YAML mapping`,
+      };
+    }
+    validatedCatalogs = Object.create(null) as Record<string, Record<string, unknown>>;
+    for (const [name, value] of Object.entries(doc.catalogs)) {
+      if (value === undefined || value === null) continue;
+      if (!isPlainObject(value)) {
+        return {
+          ok: false,
+          kind: 'invalid-catalog',
+          workspaceRelPath,
+          reason: `invalid catalog "${name}" in "${workspaceRelPath}": expected a YAML mapping`,
+        };
+      }
+      validatedCatalogs[name] = value;
     }
   }
 
@@ -117,37 +147,38 @@ function parseWorkspaceYamlText(rawText: string, workspaceRelPath: string): Pars
     doc.catalog !== undefined &&
     doc.catalog !== null;
   const hasNamedDefaultCatalog =
-    catalogs !== null &&
-    Object.prototype.hasOwnProperty.call(catalogs, 'default') &&
-    catalogs.default !== undefined &&
-    catalogs.default !== null;
+    validatedCatalogs !== null &&
+    Object.prototype.hasOwnProperty.call(validatedCatalogs, 'default');
 
-  let defaultCatalog: Record<string, unknown> | null = null;
-  let defaultCatalogError: string | null = null;
+  if (hasTopCatalog && !isPlainObject(doc.catalog)) {
+    return {
+      ok: false,
+      kind: 'invalid-catalog',
+      workspaceRelPath,
+      reason: `invalid "catalog" field in "${workspaceRelPath}": expected a YAML mapping`,
+    };
+  }
 
   if (hasTopCatalog && hasNamedDefaultCatalog) {
-    defaultCatalogError = `"${workspaceRelPath}" defines both "catalog" and "catalogs.default"; use only one to define the default catalog`;
-  } else if (hasTopCatalog) {
-    if (isPlainObject(doc.catalog)) {
-      defaultCatalog = doc.catalog;
-    } else {
-      defaultCatalogError = `invalid "catalog" field in "${workspaceRelPath}": expected a YAML mapping`;
-    }
-  } else if (hasNamedDefaultCatalog && catalogs) {
-    if (isPlainObject(catalogs.default)) {
-      defaultCatalog = catalogs.default;
-    } else {
-      defaultCatalogError = `invalid "catalogs.default" field in "${workspaceRelPath}": expected a YAML mapping`;
-    }
+    return {
+      ok: false,
+      kind: 'invalid-catalog',
+      workspaceRelPath,
+      reason: `"${workspaceRelPath}" defines both "catalog" and "catalogs.default"; use only one to define the default catalog`,
+    };
   }
+
+  const defaultCatalog: Record<string, unknown> | null = hasTopCatalog
+    ? (doc.catalog as Record<string, unknown>)
+    : hasNamedDefaultCatalog && validatedCatalogs
+      ? validatedCatalogs.default!
+      : null;
 
   return {
     ok: true,
     workspaceRelPath,
     defaultCatalog,
-    defaultCatalogError,
-    catalogs,
-    catalogsError,
+    catalogs: validatedCatalogs,
   };
 }
 
@@ -162,78 +193,158 @@ export interface PnpmCatalogResolver {
  */
 export function createPnpmCatalogResolver(
   absRoot: string,
-  stagedWorkspaceManifests?: ReadonlyMap<string, string>,
+  stagedWorkspaceManifests?: ReadonlyMap<string, StagedWorkspaceManifestValue>,
 ): PnpmCatalogResolver {
   const parsedCache = new Map<string, ParsedWorkspaceFile>();
+  const dirOwnerCache = new Map<string, ParsedWorkspaceFile | null>();
+  let realAbsRoot: string | null = null;
 
-  let stagedByAbs: Map<string, { rel: string; content: string }> | null = null;
+  let stagedByRelDir: Map<string, { rel: string; value: StagedWorkspaceManifestValue }> | null =
+    null;
+  let maxStagedAncestorDepth = 0;
   if (stagedWorkspaceManifests !== undefined) {
-    stagedByAbs = new Map();
-    for (const [relKey, content] of stagedWorkspaceManifests.entries()) {
-      const normalizedRel = relKey.replace(/\\/g, '/');
-      const absPath = path.resolve(absRoot, normalizedRel);
-      stagedByAbs.set(absPath, { rel: normalizedRel, content });
+    stagedByRelDir = new Map();
+    for (const [relKey, value] of stagedWorkspaceManifests.entries()) {
+      const normalizedRel = path.posix.normalize(toPosixRel(relKey));
+      if (path.posix.basename(normalizedRel) !== PNPM_WORKSPACE_FILENAME) continue;
+      const dir = path.posix.dirname(normalizedRel);
+      const relDir = dir === '.' ? '' : dir;
+      if (relDir === '..' || relDir.startsWith('../')) {
+        const parts = relDir.split('/');
+        if (parts.every((seg) => seg === '..')) {
+          maxStagedAncestorDepth = Math.max(maxStagedAncestorDepth, parts.length);
+        }
+      }
+      stagedByRelDir.set(relDir, { rel: normalizedRel, value });
     }
   }
 
+  function cacheVisitedDirs(dirs: string[], result: ParsedWorkspaceFile | null): ParsedWorkspaceFile | null {
+    for (const d of dirs) {
+      dirOwnerCache.set(d, result);
+    }
+    return result;
+  }
+
+  function nextLogicalParentRelDir(relDir: string): string | null {
+    if (relDir === '') {
+      return maxStagedAncestorDepth >= 1 ? '..' : null;
+    }
+    if (relDir === '..' || relDir.startsWith('../')) {
+      const depth = relDir.split('/').length;
+      if (depth >= maxStagedAncestorDepth) return null;
+      return `${relDir}/..`;
+    }
+    const parent = path.posix.dirname(relDir);
+    return parent === '.' ? '' : parent;
+  }
+
   function loadWorkspaceForManifest(absManifestPath: string): ParsedWorkspaceFile | null {
-    let cur = path.dirname(path.resolve(absManifestPath));
+    if (stagedByRelDir !== null) {
+      const rawRelDir = toPosixRel(path.relative(absRoot, path.dirname(path.resolve(absManifestPath))));
+      const startRelDir = rawRelDir === '.' ? '' : rawRelDir;
+      if (dirOwnerCache.has(startRelDir)) {
+        return dirOwnerCache.get(startRelDir)!;
+      }
+
+      const visitedDirs: string[] = [];
+      let curRelDir: string | null = startRelDir;
+      while (curRelDir !== null) {
+        if (dirOwnerCache.has(curRelDir)) {
+          return cacheVisitedDirs(visitedDirs, dirOwnerCache.get(curRelDir)!);
+        }
+        visitedDirs.push(curRelDir);
+
+        const cached = parsedCache.get(curRelDir);
+        if (cached) {
+          return cacheVisitedDirs(visitedDirs, cached);
+        }
+
+        const hit = stagedByRelDir.get(curRelDir);
+        if (hit) {
+          const parsed: ParsedWorkspaceFile =
+            typeof hit.value === 'string'
+              ? parseWorkspaceYamlText(hit.value, hit.rel)
+              : {
+                  ok: false,
+                  kind: 'read-error',
+                  workspaceRelPath: hit.rel,
+                  reason: hit.value.error,
+                };
+          parsedCache.set(curRelDir, parsed);
+          return cacheVisitedDirs(visitedDirs, parsed);
+        }
+
+        curRelDir = nextLogicalParentRelDir(curRelDir);
+      }
+
+      return cacheVisitedDirs(visitedDirs, null);
+    }
+
+    const startDir = realpathOfExistingPrefix(path.dirname(path.resolve(absManifestPath)));
+    if (dirOwnerCache.has(startDir)) {
+      return dirOwnerCache.get(startDir)!;
+    }
+
+    const visitedDirs: string[] = [];
+    let cur = startDir;
     for (;;) {
+      if (dirOwnerCache.has(cur)) {
+        return cacheVisitedDirs(visitedDirs, dirOwnerCache.get(cur)!);
+      }
+      visitedDirs.push(cur);
+
       const candidate = path.join(cur, PNPM_WORKSPACE_FILENAME);
       const cached = parsedCache.get(candidate);
-      if (cached) return cached;
+      if (cached) {
+        return cacheVisitedDirs(visitedDirs, cached);
+      }
 
-      if (stagedByAbs !== null) {
-        const hit = stagedByAbs.get(candidate);
-        if (hit) {
-          const parsed = parseWorkspaceYamlText(hit.content, hit.rel);
+      let stat: fs.Stats | null = null;
+      try {
+        stat = fs.statSync(candidate);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+          const baseRoot = (realAbsRoot ??= realpathOfExistingPrefix(absRoot));
+          const rel = toPosixRel(path.relative(baseRoot, candidate)) || PNPM_WORKSPACE_FILENAME;
+          const parsed: ParsedWorkspaceFile = {
+            ok: false,
+            kind: 'read-error',
+            workspaceRelPath: rel,
+            reason: `failed to read "${rel}": ${(err as Error).message}`,
+          };
           parsedCache.set(candidate, parsed);
-          return parsed;
+          return cacheVisitedDirs(visitedDirs, parsed);
         }
-      } else {
-        let stat: fs.Stats | null = null;
+      }
+      if (stat?.isFile()) {
+        const baseRoot = (realAbsRoot ??= realpathOfExistingPrefix(absRoot));
+        const rel = toPosixRel(path.relative(baseRoot, candidate)) || PNPM_WORKSPACE_FILENAME;
+        let rawText: string;
         try {
-          stat = fs.statSync(candidate);
+          rawText = fs.readFileSync(candidate, 'utf8');
         } catch (err) {
-          const code = (err as NodeJS.ErrnoException)?.code;
-          if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-            const rel = path.relative(absRoot, candidate).replace(/\\/g, '/') || PNPM_WORKSPACE_FILENAME;
-            const parsed: ParsedWorkspaceFile = {
-              ok: false,
-              kind: 'read-error',
-              workspaceRelPath: rel,
-              reason: `failed to read "${rel}": ${(err as Error).message}`,
-            };
-            parsedCache.set(candidate, parsed);
-            return parsed;
-          }
-        }
-        if (stat?.isFile()) {
-          const rel = path.relative(absRoot, candidate).replace(/\\/g, '/') || PNPM_WORKSPACE_FILENAME;
-          let rawText: string;
-          try {
-            rawText = fs.readFileSync(candidate, 'utf8');
-          } catch (err) {
-            const parsed: ParsedWorkspaceFile = {
-              ok: false,
-              kind: 'read-error',
-              workspaceRelPath: rel,
-              reason: `failed to read "${rel}": ${(err as Error).message}`,
-            };
-            parsedCache.set(candidate, parsed);
-            return parsed;
-          }
-          const parsed = parseWorkspaceYamlText(rawText, rel);
+          const parsed: ParsedWorkspaceFile = {
+            ok: false,
+            kind: 'read-error',
+            workspaceRelPath: rel,
+            reason: `failed to read "${rel}": ${(err as Error).message}`,
+          };
           parsedCache.set(candidate, parsed);
-          return parsed;
+          return cacheVisitedDirs(visitedDirs, parsed);
         }
+        const parsed = parseWorkspaceYamlText(rawText, rel);
+        parsedCache.set(candidate, parsed);
+        return cacheVisitedDirs(visitedDirs, parsed);
       }
 
       const parent = path.dirname(cur);
       if (parent === cur) break;
       cur = parent;
     }
-    return null;
+
+    return cacheVisitedDirs(visitedDirs, null);
   }
 
   return {
@@ -246,7 +357,7 @@ export function createPnpmCatalogResolver(
           catalogName,
           workspaceRelPath: null,
           reason:
-            stagedByAbs !== null
+            stagedByRelDir !== null
               ? `no "${PNPM_WORKSPACE_FILENAME}" was found in the Git index for this workspace`
               : `no "${PNPM_WORKSPACE_FILENAME}" was found in this workspace or its ancestor directories`,
         };
@@ -267,25 +378,8 @@ export function createPnpmCatalogResolver(
       let catalogObj: Record<string, unknown> | null = null;
 
       if (catalogName === 'default') {
-        if (workspace.defaultCatalogError) {
-          return {
-            ok: false,
-            kind: 'invalid-catalog',
-            catalogName,
-            workspaceRelPath: rel,
-            reason: workspace.defaultCatalogError,
-          };
-        }
         if (workspace.defaultCatalog) {
           catalogObj = workspace.defaultCatalog;
-        } else if (workspace.catalogsError) {
-          return {
-            ok: false,
-            kind: 'invalid-catalog',
-            catalogName,
-            workspaceRelPath: rel,
-            reason: workspace.catalogsError,
-          };
         } else {
           return {
             ok: false,
@@ -296,20 +390,9 @@ export function createPnpmCatalogResolver(
           };
         }
       } else {
-        if (workspace.catalogsError) {
-          return {
-            ok: false,
-            kind: 'invalid-catalog',
-            catalogName,
-            workspaceRelPath: rel,
-            reason: workspace.catalogsError,
-          };
-        }
         if (
           !workspace.catalogs ||
-          !Object.prototype.hasOwnProperty.call(workspace.catalogs, catalogName) ||
-          workspace.catalogs[catalogName] === undefined ||
-          workspace.catalogs[catalogName] === null
+          !Object.prototype.hasOwnProperty.call(workspace.catalogs, catalogName)
         ) {
           return {
             ok: false,
@@ -319,17 +402,7 @@ export function createPnpmCatalogResolver(
             reason: `named catalog "${catalogName}" is not defined in "${rel}"`,
           };
         }
-        const named = workspace.catalogs[catalogName];
-        if (!isPlainObject(named)) {
-          return {
-            ok: false,
-            kind: 'invalid-catalog',
-            catalogName,
-            workspaceRelPath: rel,
-            reason: `invalid catalog "${catalogName}" in "${rel}": expected a YAML mapping`,
-          };
-        }
-        catalogObj = named;
+        catalogObj = workspace.catalogs[catalogName]!;
       }
 
       if (!Object.prototype.hasOwnProperty.call(catalogObj, packageName)) {
