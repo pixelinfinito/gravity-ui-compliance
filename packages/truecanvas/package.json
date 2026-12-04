@@ -1,6 +1,6 @@
 {
   "name": "@pixelinfinito/gravity-ui-compliance-truecanvas",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Slim Truecanvas prototyping companion for Gravity UI compliance (live watch, attribute-synced Gravity provider, starter bundle, and production-build isolation audit).",
   "repository": {
     "type": "git",
