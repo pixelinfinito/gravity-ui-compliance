@@ -50,8 +50,9 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
         ...registry.allInternalClassPrefixes.map(normalizeClassToken),
       ]),
     ].sort();
+    const forbiddenCustomPropertyPrefixes = policy.forbiddenCustomPropertyPrefixes;
 
-    if (forbiddenPrefixes.length === 0) return {};
+    if (forbiddenPrefixes.length === 0 && forbiddenCustomPropertyPrefixes.length === 0) return {};
 
     const allowedThemeRoots = new Set(policy.allowedThemeRoots.map(normalizeClassToken));
     const reactTracker = createReactFactoryTracker();
@@ -129,61 +130,143 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
     }
 
     /**
-     * Applies statically known `className` / `class` writes from an inline object literal
+     * Checks inline JSX / React.createElement / React.cloneElement `style` objects for
+     * custom-property declarations matching `policy.forbiddenCustomPropertyPrefixes` and
+     * rejects unanalysable computed keys. Non-object expressions such as `style={layoutVar}`
+     * on plain layout elements are allowed.
+     */
+    function checkStyleExpression(rawExpr: AnyNode | null | undefined): void {
+      if (forbiddenCustomPropertyPrefixes.length === 0) return;
+      const expr = unwrapTsExpression(rawExpr);
+      if (!expr) return;
+
+      if (expr.type === 'ConditionalExpression') {
+        checkStyleExpression(expr.consequent);
+        checkStyleExpression(expr.alternate);
+        return;
+      }
+
+      if (expr.type === 'LogicalExpression') {
+        if (expr.operator === '&&') {
+          checkStyleExpression(expr.right);
+        } else {
+          checkStyleExpression(expr.left);
+          checkStyleExpression(expr.right);
+        }
+        return;
+      }
+
+      if (expr.type !== 'ObjectExpression') return;
+
+      for (const prop of expr.properties ?? []) {
+        if (prop.type === 'SpreadElement') {
+          checkStyleExpression(prop.argument);
+          continue;
+        }
+        if (prop.type !== 'Property') continue;
+
+        const propName = resolveObjectPropertyKey(context, prop);
+        if (propName === null) {
+          context.report({
+            node: prop as any,
+            message: `Unanalysable computed key in inline style object cannot be verified against forbiddenCustomPropertyPrefixes (${forbiddenCustomPropertyPrefixes.join(', ')}). Use static property names instead.`,
+          });
+          continue;
+        }
+
+        const matchedPrefix = forbiddenCustomPropertyPrefixes.find((prefix) =>
+          propName.startsWith(prefix),
+        );
+        if (matchedPrefix) {
+          context.report({
+            node: prop as any,
+            message: `Inline style custom property "${propName}" matches forbidden prefix "${matchedPrefix}*" and is not allowed in application code.`,
+          });
+        }
+      }
+    }
+
+    /**
+     * Applies statically known `className` / `class` / `style` writes from an inline object literal
      * (including nested inline spread objects) in source order so later writes replace earlier ones.
      */
     function applyPropsObjectWrites(
       rawObj: AnyNode | null | undefined,
-      effective: Map<string, AnyNode>,
+      effectiveClasses: Map<string, AnyNode>,
+      effectiveStyle: { expr: AnyNode | null },
     ): void {
       const objNode = unwrapTsExpression(rawObj);
       if (!objNode || objNode.type !== 'ObjectExpression') return;
       for (const prop of objNode.properties ?? []) {
         if (prop.type === 'SpreadElement') {
-          applyPropsObjectWrites(prop.argument, effective);
+          applyPropsObjectWrites(prop.argument, effectiveClasses, effectiveStyle);
           continue;
         }
         if (prop.type !== 'Property') continue;
         const propName = resolveObjectPropertyKey(context, prop);
         if (propName === 'className' || propName === 'class') {
-          effective.set(propName, prop.value);
+          effectiveClasses.set(propName, prop.value);
+        } else if (propName === 'style') {
+          effectiveStyle.expr = prop.value;
         }
       }
     }
 
     return {
       JSXOpeningElement(node: AnyNode) {
-        const effective = new Map<string, AnyNode>();
+        const effectiveClasses = new Map<string, AnyNode>();
+        const effectiveStyle: { expr: AnyNode | null } = { expr: null };
         for (const attr of node.attributes ?? []) {
           if (attr.type === 'JSXSpreadAttribute') {
-            applyPropsObjectWrites(attr.argument, effective);
-          } else if (
-            attr.type === 'JSXAttribute' &&
-            attr.name?.type === 'JSXIdentifier' &&
-            (attr.name.name === 'className' || attr.name.name === 'class')
-          ) {
-            if (!attr.value) {
-              effective.delete(attr.name.name);
-            } else if (attr.value.type === 'Literal' && typeof attr.value.value === 'string') {
-              effective.set(attr.name.name, attr.value);
-            } else if (attr.value.type === 'JSXExpressionContainer') {
-              effective.set(attr.name.name, attr.value.expression);
-            } else {
-              effective.delete(attr.name.name);
+            applyPropsObjectWrites(attr.argument, effectiveClasses, effectiveStyle);
+          } else if (attr.type === 'JSXAttribute' && attr.name?.type === 'JSXIdentifier') {
+            const attrName = attr.name.name as string;
+            if (attrName === 'className' || attrName === 'class') {
+              if (!attr.value) {
+                effectiveClasses.delete(attrName);
+              } else if (attr.value.type === 'Literal' && typeof attr.value.value === 'string') {
+                effectiveClasses.set(attrName, attr.value);
+              } else if (attr.value.type === 'JSXExpressionContainer') {
+                effectiveClasses.set(attrName, attr.value.expression);
+              } else {
+                effectiveClasses.delete(attrName);
+              }
+            } else if (attrName === 'style') {
+              if (attr.value?.type === 'JSXExpressionContainer') {
+                effectiveStyle.expr = attr.value.expression;
+              } else {
+                effectiveStyle.expr = null;
+              }
             }
           }
         }
-        for (const expr of effective.values()) {
-          checkClassExpression(expr, expr);
+        if (forbiddenPrefixes.length > 0) {
+          for (const expr of effectiveClasses.values()) {
+            checkClassExpression(expr, expr);
+          }
+        }
+        if (effectiveStyle.expr) {
+          checkStyleExpression(effectiveStyle.expr);
         }
       },
 
       CallExpression(node: AnyNode) {
-        if (!reactTracker.isReactCreateElementCall(node, context)) return;
-        const effective = new Map<string, AnyNode>();
-        applyPropsObjectWrites(node.arguments?.[1], effective);
-        for (const expr of effective.values()) {
-          checkClassExpression(expr, expr);
+        if (
+          !reactTracker.isReactCreateElementCall(node, context) &&
+          !reactTracker.isReactCloneElementCall(node, context)
+        ) {
+          return;
+        }
+        const effectiveClasses = new Map<string, AnyNode>();
+        const effectiveStyle: { expr: AnyNode | null } = { expr: null };
+        applyPropsObjectWrites(node.arguments?.[1], effectiveClasses, effectiveStyle);
+        if (forbiddenPrefixes.length > 0) {
+          for (const expr of effectiveClasses.values()) {
+            checkClassExpression(expr, expr);
+          }
+        }
+        if (effectiveStyle.expr) {
+          checkStyleExpression(effectiveStyle.expr);
         }
       },
     };

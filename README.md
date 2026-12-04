@@ -162,11 +162,11 @@ In default mode, layered on top of optional peer `@gravity-ui/eslint-config` (pl
 | `restricted-entry-points` | Enforces per-app allow/deny rules, `loading: "route"` dynamic-import-only loading (optionally verified in built output with `--bundle-report`), and entry-scoped `package` ownership across `sources.include` minus `node_modules` (independent of `sources.exclude`). |
 | `no-forbidden-intrinsic-elements` | Flags policy-configured raw HTML elements/selectors (e.g. `button`, `input[type="date"]`) with suggest-only wrapper replacements. |
 | `no-forbidden-intrinsic-props` | Flags forbidden interactive/intrinsic props (e.g. `on*`) on raw HTML elements outside `designSystem.path`, and inside `designSystem.path` (within `sources.include` minus `node_modules`, even when `sources.exclude` lists `designSystem.path`) when `designSystem.enforceIntrinsicProps` is `true`; inside `accessibilityException.path` (file or directory), omitting `allowedIntrinsicProps` or setting it to `[]` exempts all forbidden intrinsic props, while a non-empty list exempts only matching props. |
-| `no-restyle` | Prevents restyling wrapped design-system components via forbidden props (such as `className` or `style`) when enabled in policy. |
+| `no-restyle` | Prevents restyling wrapped design-system components via forbidden props (such as `className` or `style`) in JSX, `React.createElement`, and `React.cloneElement`, and blocks intrinsic `<style>` elements outside `designSystem.path` when enabled in policy. |
 | `valid-component-props` | Checks named JSX props and statically known inline spread keys against extracted component prop contracts, and flags explicit `as any` casts on named prop values and spreads (when `tsc --noEmit` runs, it checks assignability for opaque `{...props}` spreads, though TypeScript may still accept extra keys). |
 | `no-hardcoded-colors` | Flags policy-configured color literals (`hex`, `rgb`, `rgba`, `hsl`, `hsla`, `named`, `hwb`, `lab`, `lch`, `oklab`, `oklch`, `color`) in static JSX/inline styles; suggest-only, never auto-fixed. |
 | `no-unknown-tokens` | Rejects `--_` private CSS variable references and checks static inline-style `var(--...)` references matching owned prefixes against CSS variables extracted from allowlisted `@gravity-ui/*` packages (unrelated app-local prefixes are left alone). |
-| `no-unsafe-overrides` | Blocks static `className` values in application code matching `forbiddenClassPrefixes` or extracted Gravity internal class prefixes, while allowing `allowedThemeRoots`. |
+| `no-unsafe-overrides` | Blocks static `className` values matching `forbiddenClassPrefixes` / extracted Gravity internal class prefixes (while allowing `allowedThemeRoots`), and rejects inline `style` custom-property declarations matching `forbiddenCustomPropertyPrefixes` (plus unanalysable computed style keys) outside `designSystem.path`. |
 | `no-raw-suppressions` | Unconditionally bans raw `eslint-disable*`, `@ts-ignore`, `@ts-expect-error`, and `@ts-nocheck` comments. |
 
 ### Stylelint Rules (`@pixelinfinito/gravity-ui-compliance/stylelint`)
@@ -177,7 +177,7 @@ In default mode, layered on top of optional peer `@gravity-ui/stylelint-config`;
 | --- | --- |
 | `no-hardcoded-colors` | Flags policy-configured raw color literals in stylesheets with semantic Gravity token suggestions (never auto-fixed). |
 | `no-unknown-tokens` | Rejects `var(--_...)` private variable references and validates owned-prefix `var(--...)` references against declared CSS variables from allowlisted `@gravity-ui/*` packages (other app-local prefixes are left alone). |
-| `no-unsafe-overrides` | Blocks selectors targeting `forbiddenClassPrefixes` and dynamically extracted internal Gravity kit class prefixes. |
+| `no-unsafe-overrides` | Blocks selectors targeting `forbiddenClassPrefixes` and dynamically extracted internal Gravity kit class prefixes, and outside `designSystem.path` rejects CSS custom-property declarations matching `forbiddenCustomPropertyPrefixes` and selectors containing `forbiddenCssTypeSelectors`. |
 | `no-raw-suppressions` | Unconditionally bans raw `stylelint-disable*` comments. |
 
 ### CLI & CI Checks

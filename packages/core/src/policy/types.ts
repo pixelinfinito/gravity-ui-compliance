@@ -103,6 +103,8 @@ export interface RawCompliancePolicy {
     forbiddenProps?: string[];
   };
   forbiddenClassPrefixes: string[];
+  forbiddenCustomPropertyPrefixes?: string[];
+  forbiddenCssTypeSelectors?: string[];
   allowedThemeRoots?: string[];
   forbiddenColorLiterals: ColorLiteralKind[];
   restrictedEntryPoints?: Array<{
@@ -149,6 +151,8 @@ export interface NormalizedPolicy {
     forbiddenProps: string[];
   };
   forbiddenClassPrefixes: string[];
+  forbiddenCustomPropertyPrefixes: string[];
+  forbiddenCssTypeSelectors: string[];
   allowedThemeRoots: string[];
   forbiddenColorLiterals: ColorLiteralKind[];
   restrictedEntryPoints: RestrictedEntryPointPolicy[];

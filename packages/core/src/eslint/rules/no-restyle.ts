@@ -1,9 +1,11 @@
-import type { Rule } from 'eslint';
+import type { Rule, Scope } from 'eslint';
 import {
   createReactFactoryTracker,
+  extractStaticStringExpression,
   isUnshadowedUndefined,
   resolveImportBinding,
   resolveObjectPropertyKey,
+  unwrapTsExpression,
 } from '../ast-helpers.js';
 import { getRelativeFilePath, getRuleSettings, isInsideDesignSystem } from '../context.js';
 
@@ -13,12 +15,22 @@ function matchesDesignSystemSpecifier(specifier: string, dsPackage: string): boo
   return specifier === dsPackage || specifier.startsWith(`${dsPackage}/`);
 }
 
+function findVariableInScope(scope: Scope.Scope | null, name: string): Scope.Variable | null {
+  let cur: Scope.Scope | null = scope;
+  while (cur) {
+    const found = cur.set.get(name);
+    if (found) return found;
+    cur = cur.upper;
+  }
+  return null;
+}
+
 export const noRestyleRule: Rule.RuleModule = {
   meta: {
     type: 'problem',
     docs: {
       description:
-        'Forbid passing className or style props to components imported from the configured design-system package.',
+        'Forbid passing className or style props to design-system components (including via React.createElement and React.cloneElement) and forbid intrinsic <style> elements outside designSystem.path.',
     },
     schema: [{ type: 'object', additionalProperties: true }],
   },
@@ -45,17 +57,19 @@ export const noRestyleRule: Rule.RuleModule = {
       return binding;
     }
 
-    function resolveDsComponentName(nameNode: AnyNode): string | null {
-      if (nameNode?.type === 'JSXIdentifier' || nameNode?.type === 'Identifier') {
+    function resolveDsComponentName(rawNode: AnyNode | null | undefined): string | null {
+      const nameNode = unwrapTsExpression(rawNode);
+      if (!nameNode) return null;
+      if (nameNode.type === 'JSXIdentifier' || nameNode.type === 'Identifier') {
         const binding = resolveDsBinding(nameNode);
         if (!binding || binding.kind === 'namespace') return null;
         return binding.kind === 'default' ? binding.localName : binding.importedName;
       }
       const isMember =
-        (nameNode?.type === 'JSXMemberExpression' &&
+        (nameNode.type === 'JSXMemberExpression' &&
           nameNode.object?.type === 'JSXIdentifier' &&
           nameNode.property?.type === 'JSXIdentifier') ||
-        (nameNode?.type === 'MemberExpression' &&
+        (nameNode.type === 'MemberExpression' &&
           !nameNode.computed &&
           nameNode.object?.type === 'Identifier' &&
           nameNode.property?.type === 'Identifier');
@@ -65,8 +79,129 @@ export const noRestyleRule: Rule.RuleModule = {
       return null;
     }
 
+    /**
+     * Resolves an element expression (passed as the first argument to `React.cloneElement` /
+     * `cloneElement`) to the underlying design-system component name when it statically
+     * originates from JSX (`<Button />`), `createElement(Button, ...)`, nested `cloneElement(...)`,
+     * single-def `const` aliases, or conditional/logical branches.
+     */
+    function resolveDsElementName(
+      rawNode: AnyNode | null | undefined,
+      visitedDeclarators: Set<AnyNode> = new Set(),
+    ): string | null {
+      const node = unwrapTsExpression(rawNode);
+      if (!node) return null;
+
+      if (node.type === 'JSXElement') {
+        return resolveDsComponentName(node.openingElement?.name);
+      }
+
+      if (node.type === 'CallExpression') {
+        if (reactTracker.isReactCreateElementCall(node, context)) {
+          return resolveDsComponentName(node.arguments?.[0]);
+        }
+        if (reactTracker.isReactCloneElementCall(node, context)) {
+          return resolveDsElementName(node.arguments?.[0], visitedDeclarators);
+        }
+        return null;
+      }
+
+      if (node.type === 'ConditionalExpression') {
+        return (
+          resolveDsElementName(node.consequent, visitedDeclarators) ??
+          resolveDsElementName(node.alternate, visitedDeclarators)
+        );
+      }
+
+      if (node.type === 'LogicalExpression') {
+        if (node.operator === '&&') {
+          return resolveDsElementName(node.right, visitedDeclarators);
+        }
+        return (
+          resolveDsElementName(node.left, visitedDeclarators) ??
+          resolveDsElementName(node.right, visitedDeclarators)
+        );
+      }
+
+      if (node.type === 'Identifier') {
+        let scope: Scope.Scope | null = null;
+        try {
+          scope = context.sourceCode.getScope(node as any);
+        } catch {
+          scope = null;
+        }
+        const variable = findVariableInScope(scope, node.name as string);
+        if (!variable || variable.defs.length !== 1) return null;
+        const def = variable.defs[0]!;
+        if (def.type !== 'Variable') return null;
+        const parentDecl = def.parent as AnyNode | undefined;
+        if (parentDecl?.kind !== 'const') return null;
+        const declarator = def.node as AnyNode | undefined;
+        if (
+          !declarator ||
+          declarator.type !== 'VariableDeclarator' ||
+          declarator.id?.type !== 'Identifier' ||
+          declarator.id.name !== node.name ||
+          visitedDeclarators.has(declarator)
+        ) {
+          return null;
+        }
+        visitedDeclarators.add(declarator);
+        return resolveDsElementName(declarator.init, visitedDeclarators);
+      }
+
+      return null;
+    }
+
+    function checkFactoryPropsArg(compName: string, rawPropsArg: AnyNode | null | undefined): void {
+      if (!rawPropsArg) return;
+      const propsArg = unwrapTsExpression(rawPropsArg);
+      if (!propsArg) return;
+      if (propsArg.type === 'Literal' && propsArg.value === null) return;
+      if (isUnshadowedUndefined(context, propsArg)) return;
+
+      if (propsArg.type !== 'ObjectExpression') {
+        context.report({
+          node: rawPropsArg as any,
+          message: `Unanalysable props object on design-system component <${compName}> bypasses no-restyle enforcement.`,
+        });
+        return;
+      }
+
+      for (const prop of propsArg.properties ?? []) {
+        if (prop.type === 'SpreadElement') {
+          context.report({
+            node: prop as any,
+            message: `Unanalysable spread props on design-system component <${compName}> bypass no-restyle enforcement.`,
+          });
+          continue;
+        }
+        if (prop.type !== 'Property') continue;
+        const propName = resolveObjectPropertyKey(context, prop);
+        if (propName === null) {
+          context.report({
+            node: prop as any,
+            message: `Unanalysable computed property key on design-system component <${compName}> bypasses no-restyle enforcement.`,
+          });
+        } else if (forbiddenProps.has(propName)) {
+          context.report({
+            node: prop as any,
+            message: `Restyling design-system component <${compName}> via "${propName}" is forbidden. Expose a supported variant or prop in "${policy.designSystem.package}" instead.`,
+          });
+        }
+      }
+    }
+
     return {
       JSXOpeningElement(node: AnyNode) {
+        if (node.name?.type === 'JSXIdentifier' && node.name.name === 'style') {
+          context.report({
+            node: node as any,
+            message: `Intrinsic <style> elements are forbidden outside "${policy.designSystem.path}" because inline stylesheets bypass Stylelint compliance rules.`,
+          });
+          return;
+        }
+
         const compName = resolveDsComponentName(node.name);
         if (!compName) return;
 
@@ -91,44 +226,25 @@ export const noRestyleRule: Rule.RuleModule = {
       },
 
       CallExpression(node: AnyNode) {
-        if (!reactTracker.isReactCreateElementCall(node, context)) return;
-        const compName = resolveDsComponentName(node.arguments?.[0]);
-        if (!compName) return;
-
-        const propsArg = node.arguments?.[1];
-        if (!propsArg) return;
-        if (propsArg.type === 'Literal' && propsArg.value === null) return;
-        if (isUnshadowedUndefined(context, propsArg)) return;
-
-        if (propsArg.type !== 'ObjectExpression') {
-          context.report({
-            node: propsArg as any,
-            message: `Unanalysable props object on design-system component <${compName}> bypasses no-restyle enforcement.`,
-          });
+        if (reactTracker.isReactCreateElementCall(node, context)) {
+          const firstArg = node.arguments?.[0];
+          if (extractStaticStringExpression(firstArg, context)?.toLowerCase() === 'style') {
+            context.report({
+              node: node as any,
+              message: `Intrinsic <style> elements via createElement("style", ...) are forbidden outside "${policy.designSystem.path}" because inline stylesheets bypass Stylelint compliance rules.`,
+            });
+            return;
+          }
+          const compName = resolveDsComponentName(firstArg);
+          if (!compName) return;
+          checkFactoryPropsArg(compName, node.arguments?.[1]);
           return;
         }
 
-        for (const prop of propsArg.properties ?? []) {
-          if (prop.type === 'SpreadElement') {
-            context.report({
-              node: prop as any,
-              message: `Unanalysable spread props on design-system component <${compName}> bypass no-restyle enforcement.`,
-            });
-            continue;
-          }
-          if (prop.type !== 'Property') continue;
-          const propName = resolveObjectPropertyKey(context, prop);
-          if (propName === null) {
-            context.report({
-              node: prop as any,
-              message: `Unanalysable computed property key on design-system component <${compName}> bypasses no-restyle enforcement.`,
-            });
-          } else if (forbiddenProps.has(propName)) {
-            context.report({
-              node: prop as any,
-              message: `Restyling design-system component <${compName}> via "${propName}" is forbidden. Expose a supported variant or prop in "${policy.designSystem.package}" instead.`,
-            });
-          }
+        if (reactTracker.isReactCloneElementCall(node, context)) {
+          const compName = resolveDsElementName(node.arguments?.[0]);
+          if (!compName) return;
+          checkFactoryPropsArg(compName, node.arguments?.[1]);
         }
       },
     };

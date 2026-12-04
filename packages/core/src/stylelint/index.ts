@@ -124,6 +124,10 @@ function buildStylelintConfig(
         {
           forbiddenClassPrefixes,
           allowedThemeRoots: policy.allowedThemeRoots,
+          forbiddenCustomPropertyPrefixes: policy.forbiddenCustomPropertyPrefixes,
+          forbiddenCssTypeSelectors: policy.forbiddenCssTypeSelectors,
+          designSystemPath: policy.designSystem.path,
+          cwd,
         },
       ],
       [NO_RAW_STYLELINT_SUPPRESSIONS_RULE]: true,
