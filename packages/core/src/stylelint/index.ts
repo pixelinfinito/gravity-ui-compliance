@@ -77,7 +77,10 @@ function buildStylelintConfig(
 
   const ignoreFiles = [...policy.sources.exclude];
   if (policy.truecanvas?.enabled && policy.truecanvas.routeDir) {
-    ignoreFiles.push(`${policy.truecanvas.routeDir}/**`);
+    const escapedRouteDir = policy.truecanvas.routeDir
+      .replace(/[\\*?[\]{}()!+@|"]/g, '\\$&')
+      .replace(/^#/, '\\#');
+    ignoreFiles.push(`${escapedRouteDir}/**`);
   }
 
   const extendGravity = gravityStylelintConfig !== null;

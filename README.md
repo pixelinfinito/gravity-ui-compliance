@@ -97,7 +97,7 @@ Create a policy file at your project root describing your design-system wrapper,
 }
 ```
 
-Additional supported policy fields include `noRestyle`, `allowedThemeRoots`, `restrictedEntryPoints` (with optional `allowedApps`, `deniedApps`, `loading: "route"`, and `package`), `deniedLibraries`, `deniedImportSpecifiers`, `accessibilityException` (file or directory path, pairable with `designSystem.enforceIntrinsicProps`), and `truecanvas` (`enabled`, `canvasGlobs`, `routeDir`). See [`packages/core/src/policy/types.ts`](./packages/core/src/policy/types.ts) for the full schema.
+Additional supported policy fields include `noRestyle`, `allowedThemeRoots`, `restrictedEntryPoints` (with optional `allowedApps`, `deniedApps`, `loading: "route"`, and `package`), `deniedLibraries`, `deniedImportSpecifiers`, `accessibilityException` (file or directory path, pairable with `designSystem.enforceIntrinsicProps`), and `truecanvas` (`enabled`, `canvasGlobs`, `routeDir`, and optional `acknowledgedExcludes` for partial wildcard intersections guarded by external checks). See [`packages/core/src/policy/types.ts`](./packages/core/src/policy/types.ts) for the full schema.
 
 ### 3. Run the CLI
 

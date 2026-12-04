@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import picomatch from 'picomatch';
 import { parseIntrinsicSelector } from './selector.js';
 import {
   COLOR_LITERAL_KINDS,
@@ -16,6 +17,7 @@ import {
   RestrictedEntryPointLoading,
   RestrictedEntryPointPolicy,
   SUPPORTED_POLICY_SCHEMA_VERSION,
+  TruecanvasAcknowledgedExcludePolicy,
 } from './types.js';
 
 export const EXACT_SEMVER_PATTERN =
@@ -28,6 +30,8 @@ const BARE_PACKAGE_NAME_RE = new RegExp(BARE_PACKAGE_NAME_PATTERN);
 const CLASS_PREFIX_RE = /^\.?[a-zA-Z_-][a-zA-Z0-9_-]*$/;
 const THEME_ROOT_RE = /^\.[a-zA-Z_][a-zA-Z0-9_-]*$/;
 const PROP_PATTERN_RE = /^[a-zA-Z_$][a-zA-Z0-9_$-]*\*?$/;
+const ACKNOWLEDGED_EXCLUDE_PATTERN = '^(?!\\s*(?:\\.[\\\\/])*!)(?=.*\\S).+$';
+const ACKNOWLEDGED_EXCLUDE_RE = new RegExp(ACKNOWLEDGED_EXCLUDE_PATTERN);
 const COLOR_KIND_SET = new Set<string>(COLOR_LITERAL_KINDS);
 
 const TOP_LEVEL_KEYS = new Set([
@@ -68,7 +72,8 @@ const A11Y_EXCEPTION_KEYS = new Set([
   'allowedIntrinsicProps',
   'reason',
 ]);
-const TRUECANVAS_KEYS = new Set(['enabled', 'canvasGlobs', 'routeDir']);
+const TRUECANVAS_KEYS = new Set(['enabled', 'canvasGlobs', 'routeDir', 'acknowledgedExcludes']);
+const TRUECANVAS_ACK_EXCLUDE_OBJ_KEYS = new Set(['pattern', 'reason']);
 
 export function isBarePackageName(name: string): boolean {
   if (!name || name.trim() !== name) return false;
@@ -174,6 +179,19 @@ function validateStringArray(
   return out;
 }
 
+const GLOB_META_CORE_RE = /[*?[\]{}()]/;
+
+/**
+ * Returns true when `input` contains actual glob syntax (`*`, `?`, `[...]`, `{...}`,
+ * extglob `(...)`, or a leading `!` negation). Bare `@`, `+`, or non-leading `!` without `(`
+ * are literal path characters (e.g. `apps/@team/start.canvas.tsx`).
+ */
+function hasGlobMeta(input: string, { allowLeadingBang = false } = {}): boolean {
+  if (GLOB_META_CORE_RE.test(input)) return true;
+  if (!allowLeadingBang && input.startsWith('!')) return true;
+  return false;
+}
+
 /**
  * Extracts the static leading directory prefix before the first glob metacharacter.
  */
@@ -181,44 +199,116 @@ function staticDirPrefix(glob: string): string {
   const norm = glob.replace(/\\/g, '/').replace(/^\.\//, '');
   const parts = norm.split('/');
   const prefix: string[] = [];
-  for (const part of parts) {
-    if (/[*?[\]{}()!+@]/.test(part)) break;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (hasGlobMeta(part, { allowLeadingBang: i > 0 })) break;
     prefix.push(part);
   }
-  return prefix.join('/');
+  return prefix.join('/').replace(/\/+$/, '');
 }
 
 const MAX_BRACE_EXPANSIONS = 64;
 
+function findInnermostBraceGroup(
+  str: string,
+  respectEscapes: boolean,
+): { start: number; end: number; commas: number[] } | null {
+  let inBracket = false;
+  let bracketStart = -1;
+  const stack: Array<{ start: number; commas: number[] }> = [];
+
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (respectEscapes && ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (inBracket) {
+      // POSIX bracket classes (`[:alpha:]`), equivalence classes (`[=a=]`), and collating
+      // symbols (`[.ch.]`) contain an inner `]` that does NOT close the outer `[...]`.
+      if (
+        ch === '[' &&
+        i + 1 < str.length &&
+        (str[i + 1] === ':' || str[i + 1] === '=' || str[i + 1] === '.')
+      ) {
+        const delim = str[i + 1]!;
+        const closeIdx = str.indexOf(`${delim}]`, i + 2);
+        if (closeIdx !== -1) {
+          i = closeIdx + 1;
+          continue;
+        }
+        // Unclosed POSIX bracket class consumes the rest of the pattern.
+        break;
+      }
+      const isFirstBracketChar =
+        i === bracketStart + 1 ||
+        (i === bracketStart + 2 && (str[bracketStart + 1] === '!' || str[bracketStart + 1] === '^'));
+      if (ch === ']' && !isFirstBracketChar) {
+        inBracket = false;
+      }
+      continue;
+    }
+    if (ch === '[') {
+      inBracket = true;
+      bracketStart = i;
+      continue;
+    }
+    if (ch === '{') {
+      stack.push({ start: i, commas: [] });
+      continue;
+    }
+    if (ch === ',' && stack.length > 0) {
+      stack[stack.length - 1]!.commas.push(i);
+      continue;
+    }
+    if (ch === '}' && stack.length > 0) {
+      const frame = stack.pop()!;
+      if (frame.commas.length > 0) {
+        return { start: frame.start, end: i, commas: frame.commas };
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Expands comma-separated brace alternations like `*.{ts,tsx}` with a bounded total budget.
- * Leaves non-alternation braces (such as `{canvas}`, which picomatch treats literally) intact,
- * and returns `null` if expansion would exceed `budget`. Iterative (no recursion), and the
- * budget counts pending branches, so many consecutive groups fail closed before doing work.
+ * Respects bracket character classes (`[{a,b}]` is not expanded), leaves non-alternation
+ * braces (such as `{canvas}`, which picomatch treats literally) intact, and returns `null`
+ * if expansion would exceed `budget`. Iterative (no recursion), and the budget counts
+ * pending branches so many consecutive groups fail closed before doing work.
  */
-function expandSupportedBraces(glob: string, budget = MAX_BRACE_EXPANSIONS): string[] | null {
+function expandSupportedBraces(
+  glob: string,
+  budget = MAX_BRACE_EXPANSIONS,
+  { respectEscapes = false } = {},
+): string[] | null {
   const done: string[] = [];
   const pending: string[] = [glob];
   while (pending.length > 0) {
     const current = pending.pop()!;
-    const match = /\{([^{}]+,[^{}]+)\}/.exec(current);
-    if (!match || !match[1]) {
+    const group = findInnermostBraceGroup(current, respectEscapes);
+    if (!group) {
       done.push(current);
       continue;
     }
-    const items = match[1].split(',');
+    const items: string[] = [];
+    let segStart = group.start + 1;
+    for (const commaIdx of group.commas) {
+      items.push(current.slice(segStart, commaIdx));
+      segStart = commaIdx + 1;
+    }
+    items.push(current.slice(segStart, group.end));
     // Every pending branch yields at least one result.
     if (done.length + pending.length + items.length > budget) return null;
-    const before = current.slice(0, match.index);
-    const after = current.slice(match.index + match[0].length);
+    const before = current.slice(0, group.start);
+    const after = current.slice(group.end + 1);
     for (let k = items.length - 1; k >= 0; k--) {
       pending.push(`${before}${items[k]}${after}`);
     }
   }
   return done;
 }
-
-const GLOB_META_RE = /[*?[\]{}()!+@]/;
 
 /**
  * Extracts a deterministic literal trailing suffix (e.g. `.canvas.tsx`, `.tsx`, `.test.ts`)
@@ -229,10 +319,10 @@ function fixedTrailingSuffix(glob: string): string | null {
   if (!base || base === '**' || base === '*') return null;
   const lastStar = base.lastIndexOf('*');
   if (lastStar === -1) {
-    return GLOB_META_RE.test(base) ? null : base;
+    return hasGlobMeta(base, { allowLeadingBang: glob.includes('/') }) ? null : base;
   }
   const suffix = base.slice(lastStar + 1);
-  if (!suffix || GLOB_META_RE.test(suffix)) return null;
+  if (!suffix || hasGlobMeta(suffix, { allowLeadingBang: true })) return null;
   return suffix;
 }
 
@@ -249,7 +339,7 @@ function dirsAreDisjoint(dirA: string, dirB: string): boolean {
 
 /** Directory that statically contains every path matched by a normalized glob. */
 function staticContainingDir(normGlob: string): string {
-  if (!GLOB_META_RE.test(normGlob)) {
+  if (!hasGlobMeta(normGlob)) {
     // A literal path: its static prefix would include the filename itself.
     const idx = normGlob.lastIndexOf('/');
     return idx === -1 ? '' : normGlob.slice(0, idx);
@@ -263,9 +353,17 @@ function staticContainingDir(normGlob: string): string {
  * Brace alternatives in the canvas glob must each be covered.
  */
 function isCanvasGlobCoveredByIncludes(canvasGlob: string, includeGlobs: string[]): boolean {
-  const normCanvas = canvasGlob.replace(/\\/g, '/').replace(/^\.\//, '');
-  const cleanedIncludes = includeGlobs.map((g) => g.replace(/\\/g, '/').replace(/^\.\//, ''));
-  // Identical patterns cover each other regardless of their syntax.
+  // Identical raw patterns cover each other regardless of their syntax.
+  if (includeGlobs.includes(canvasGlob)) return true;
+  // Backslashes are ambiguous between Windows separators and POSIX glob escapes — fail closed.
+  if (canvasGlob.includes('\\')) return false;
+
+  // Strip at most one leading `./` to match ESLint flat config (which does not strip `././`).
+  const normCanvas = canvasGlob.replace(/^\.\//, '');
+  const cleanedIncludes = includeGlobs
+    .filter((g) => !g.includes('\\'))
+    .map((g) => g.replace(/^\.\//, ''))
+    .filter((g) => !hasDotOrDotDotSegment(g));
   if (cleanedIncludes.includes(normCanvas)) return true;
   const canvasAlternatives = expandSupportedBraces(normCanvas);
   if (canvasAlternatives === null) return false;
@@ -273,6 +371,9 @@ function isCanvasGlobCoveredByIncludes(canvasGlob: string, includeGlobs: string[
 }
 
 function isSingleCanvasGlobCovered(normCanvas: string, cleanedIncludes: string[]): boolean {
+  if (hasDotOrDotDotSegment(normCanvas)) {
+    return cleanedIncludes.includes(normCanvas);
+  }
   const canvasDir = staticContainingDir(normCanvas);
   const canvasSuffix = fixedTrailingSuffix(normCanvas);
   const canvasRemainder = canvasDir ? normCanvas.slice(canvasDir.length + 1) : normCanvas;
@@ -287,7 +388,7 @@ function isSingleCanvasGlobCovered(normCanvas: string, cleanedIncludes: string[]
     for (const inc of expanded) {
       if (inc === normCanvas) return true;
       // Reject any remaining non-wildcard glob operators (including literal braces `{canvas}`, `?`, `[...]`)
-      if (/[?[\]{}()!+@]/.test(inc)) continue;
+      if (/[?[\]{}()]/.test(inc) || inc.startsWith('!')) continue;
 
       const incPrefix = staticDirPrefix(inc);
       if (!isDirPrefixOf(incPrefix, canvasDir)) continue;
@@ -302,7 +403,7 @@ function isSingleCanvasGlobCovered(normCanvas: string, cleanedIncludes: string[]
       // Recursive suffix form: `**/*<literalSuffix>` (single `*` after `**/`, no other `*`)
       if (incRemainder.startsWith('**/*')) {
         const litSuffix = incRemainder.slice(4);
-        if (!litSuffix.includes('*') && !litSuffix.includes('/') && !GLOB_META_RE.test(litSuffix)) {
+        if (!litSuffix.includes('*') && !litSuffix.includes('/') && !hasGlobMeta(litSuffix, { allowLeadingBang: true })) {
           if (canvasSuffix !== null && canvasSuffix.endsWith(litSuffix)) {
             return true;
           }
@@ -315,7 +416,7 @@ function isSingleCanvasGlobCovered(normCanvas: string, cleanedIncludes: string[]
         if (incRemainder === '*') return true;
         if (incRemainder.startsWith('*')) {
           const litSuffix = incRemainder.slice(1);
-          if (!litSuffix.includes('*') && !litSuffix.includes('/') && !GLOB_META_RE.test(litSuffix)) {
+          if (!litSuffix.includes('*') && !litSuffix.includes('/') && !hasGlobMeta(litSuffix, { allowLeadingBang: true })) {
             if (canvasSuffix !== null && canvasSuffix.endsWith(litSuffix)) {
               return true;
             }
@@ -327,67 +428,635 @@ function isSingleCanvasGlobCovered(normCanvas: string, cleanedIncludes: string[]
   return false;
 }
 
-/**
- * Fail-closed check proving whether an exclude pattern can intersect non-routeDir files
- * matched by `canvasGlob`. Returns true (rejects) whenever intersection cannot be ruled out
- * (including negated excludes `!foo` and unexpandable brace explosions).
- */
-function excludeCanIntersectCanvasGlob(
-  excludeGlob: string,
-  canvasGlob: string,
-  routeDir: string,
-): boolean {
-  const normCanvasGlob = canvasGlob.replace(/\\/g, '/').replace(/^\.\//, '');
-  const canvasAlternatives = expandSupportedBraces(normCanvasGlob);
-  if (canvasAlternatives === null) return true;
-  return canvasAlternatives.some((alt) => excludeCanIntersectSingleCanvasGlob(excludeGlob, alt, routeDir));
+function normalizeGlobForComparison(glob: string): string {
+  return glob.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
 }
 
-function excludeCanIntersectSingleCanvasGlob(
-  excludeGlob: string,
-  normCanvas: string,
-  routeDir: string,
-): boolean {
-  const canvasPrefix = staticDirPrefix(normCanvas);
-  const canvasSuffix = fixedTrailingSuffix(normCanvas);
-  const normRouteDir = routeDir.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+function hasDotOrDotDotSegment(p: string): boolean {
+  return /(?:^|\/)\.\.?(?:$|\/)/.test(p);
+}
 
-  const cleaned = excludeGlob.replace(/\\/g, '/').replace(/^\.\//, '');
+/**
+ * Returns true only when `normCanvas` is a clean, canonical relative literal file path
+ * with no glob metacharacters, no leading/trailing slashes, no drive prefix, and no
+ * `.`/`..`/`//` segments.
+ */
+function isLiteralCanvasFilePath(normCanvas: string): boolean {
+  if (!normCanvas || hasGlobMeta(normCanvas)) return false;
+  if (normCanvas.startsWith('/') || normCanvas.endsWith('/') || /^[A-Za-z]:/.test(normCanvas)) {
+    return false;
+  }
+  if (!isSafeRelativePath(normCanvas)) return false;
+  return normalizePosixRelativePath(normCanvas) === normCanvas;
+}
+
+// Builds the literal file path plus every ancestor directory (both bare and trailing-slash)
+// so literal-path matching catches both picomatch file rules and ESLint global `ignores`
+// directory rules (e.g. `apps/demo/canvas`, `apps/demo/canvas/`, `**/canvas`, or a pattern
+// like `**/*.test.*` matching an ancestor directory).
+function literalPathAndAncestorCandidates(literalPath: string): string[] {
+  const parts = literalPath.split('/');
+  const candidates: string[] = [literalPath];
+  for (let i = 1; i < parts.length; i++) {
+    const ancestor = parts.slice(0, i).join('/');
+    candidates.push(ancestor, `${ancestor}/`);
+  }
+  return candidates;
+}
+
+function dirAndAncestorCandidates(dirPath: string): string[] {
+  const parts = dirPath.split('/');
+  const candidates: string[] = [];
+  for (let i = 1; i <= parts.length; i++) {
+    const ancestor = parts.slice(0, i).join('/');
+    candidates.push(ancestor, `${ancestor}/`);
+  }
+  return candidates;
+}
+
+function addExcludeVariants(out: Set<string>, pattern: string): void {
+  out.add(pattern);
+  const collapsed = pattern.replace(/\/+/g, '/').replace(/^\/+/, '');
+  if (collapsed && collapsed !== pattern) {
+    out.add(collapsed);
+  }
+  for (const current of [...out]) {
+    if (current.includes('[!')) {
+      out.add(current.replace(/\[!/g, '[^'));
+    }
+  }
+}
+
+interface PreparedExcludeBranch {
+  ex: string;
+  exPrefix: string;
+  exHasNonCanonicalSlashes: boolean;
+  exSuffix: string | null;
+  /** True when the basename has a wildcard file-extension suffix (e.g. `*.test.ts`). */
+  hasWildcardExtensionSuffix: boolean;
+  /** Compiled matchers for this branch alone, or null if this branch is unanalysable. */
+  matchers: Array<(input: string) => boolean> | null;
+}
+
+type PreparedExclude =
+  | { kind: 'unanalysable'; raw: string }
+  | {
+      kind: 'ready';
+      raw: string;
+      rawHasBackslash: boolean;
+      branches: PreparedExcludeBranch[];
+      /** Compiled matchers for raw backslash-preserving branches when `rawHasBackslash`, or null if unanalysable. */
+      rawMatchers: Array<(input: string) => boolean> | null;
+    };
+
+/**
+ * Returns true if `pattern` contains `{` or `}` outside a valid `[...]` character class
+ * (including POSIX classes like `[:alpha:]`), or contains an unclosed `[...]`.
+ * Braces inside a character class are literal characters, whereas braces outside a class
+ * (e.g. `{a..z}` range expressions) are rejected as unanalysable.
+ */
+function hasBracesOutsideBrackets(pattern: string, respectEscapes = false): boolean {
+  let inBracket = false;
+  let bracketStart = -1;
+
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (respectEscapes && ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (inBracket) {
+      if (
+        ch === '[' &&
+        i + 1 < pattern.length &&
+        (pattern[i + 1] === ':' || pattern[i + 1] === '=' || pattern[i + 1] === '.')
+      ) {
+        const delim = pattern[i + 1]!;
+        const closeIdx = pattern.indexOf(`${delim}]`, i + 2);
+        if (closeIdx !== -1) {
+          i = closeIdx + 1;
+          continue;
+        }
+        // Unclosed POSIX bracket class — fail closed
+        return true;
+      }
+      const isFirstBracketChar =
+        i === bracketStart + 1 ||
+        (i === bracketStart + 2 &&
+          (pattern[bracketStart + 1] === '!' || pattern[bracketStart + 1] === '^'));
+      if (ch === ']' && !isFirstBracketChar) {
+        inBracket = false;
+      }
+      continue;
+    }
+    if (ch === '[') {
+      inBracket = true;
+      bracketStart = i;
+      continue;
+    }
+    if (ch === '{' || ch === '}') {
+      return true;
+    }
+  }
+  return inBracket;
+}
+
+function compilePatternVariants(
+  pattern: string,
+  { respectEscapes = false } = {},
+): Array<(input: string) => boolean> | null {
+  if (hasBracesOutsideBrackets(pattern, respectEscapes) || hasDotOrDotDotSegment(pattern)) {
+    return null;
+  }
+  const variants = new Set<string>();
+  addExcludeVariants(variants, pattern);
+  const compiled: Array<(input: string) => boolean> = [];
+  for (const variant of variants) {
+    try {
+      compiled.push(picomatch(variant, { dot: true }));
+    } catch {
+      return null;
+    }
+  }
+  return compiled;
+}
+
+function hasWildcardFileExtension(ex: string, exSuffix: string | null): boolean {
+  if (!exSuffix || !exSuffix.startsWith('.')) return false;
+  const base = ex.split('/').pop() ?? '';
+  return base.includes('*') && base.endsWith(exSuffix);
+}
+
+/**
+ * Expands and compiles a `sources.exclude` pattern once so it can be reused across all
+ * `canvasGlobs` and brace alternatives without repeated expansion or matcher compilation.
+ * Matcher validity is tracked per branch so an unsupported branch under a disjoint directory
+ * (e.g. `{docs/{1..3}/**,apps/canvas/*.test.tsx}`) does not poison unrelated branches.
+ */
+function prepareExclude(rawExcludeGlob: string): PreparedExclude {
+  const cleaned = normalizeGlobForComparison(rawExcludeGlob);
   if (cleaned.startsWith('!')) {
-    // Negated excludes match everything outside their target — fail closed
-    return true;
+    return { kind: 'unanalysable', raw: rawExcludeGlob };
   }
 
   const expanded = expandSupportedBraces(cleaned);
   if (expanded === null) {
-    // Unprovable expansion budget — fail closed
-    return true;
+    return { kind: 'unanalysable', raw: rawExcludeGlob };
   }
 
+  const branches: PreparedExcludeBranch[] = [];
   for (const ex of expanded) {
-    if (ex.startsWith('!')) return true;
-
-    const exPrefix = staticDirPrefix(ex);
-    if (normRouteDir && exPrefix && isDirPrefixOf(normRouteDir, exPrefix)) {
-      continue;
+    if (ex.startsWith('!')) {
+      return { kind: 'unanalysable', raw: rawExcludeGlob };
     }
-    if (exPrefix && canvasPrefix && dirsAreDisjoint(exPrefix, canvasPrefix)) {
-      continue;
-    }
-
     const exSuffix = fixedTrailingSuffix(ex);
+    branches.push({
+      ex,
+      exPrefix: staticDirPrefix(ex),
+      exHasNonCanonicalSlashes: ex.startsWith('/') || ex.includes('//'),
+      exSuffix,
+      hasWildcardExtensionSuffix: hasWildcardFileExtension(ex, exSuffix),
+      matchers: compilePatternVariants(ex),
+    });
+  }
+
+  const rawHasBackslash = rawExcludeGlob.includes('\\');
+  let rawMatchers: Array<(input: string) => boolean> | null = [];
+  if (rawHasBackslash) {
+    const rawTrimmed = rawExcludeGlob.replace(/^(?:\.\/)+/, '');
+    const rawExpanded = expandSupportedBraces(rawTrimmed, MAX_BRACE_EXPANSIONS, {
+      respectEscapes: true,
+    });
+    if (rawExpanded === null) {
+      rawMatchers = null;
+    } else {
+      const compiledRaw: Array<(input: string) => boolean> = [];
+      for (const rawEx of rawExpanded) {
+        if (rawEx.startsWith('!')) {
+          rawMatchers = null;
+          break;
+        }
+        const rawBranchMatchers = compilePatternVariants(rawEx, { respectEscapes: true });
+        if (rawBranchMatchers === null) {
+          rawMatchers = null;
+          break;
+        }
+        compiledRaw.push(...rawBranchMatchers);
+      }
+      if (rawMatchers !== null) {
+        rawMatchers = compiledRaw;
+      }
+    }
+  }
+
+  return {
+    kind: 'ready',
+    raw: rawExcludeGlob,
+    rawHasBackslash,
+    branches,
+    rawMatchers,
+  };
+}
+
+function collectCandidateMatchers(
+  preparedExclude: Extract<PreparedExclude, { kind: 'ready' }>,
+  candidateBranches: PreparedExcludeBranch[],
+): Array<(input: string) => boolean> | null {
+  if (preparedExclude.rawHasBackslash && preparedExclude.rawMatchers === null) {
+    return null;
+  }
+  const matchers: Array<(input: string) => boolean> = [];
+  for (const branch of candidateBranches) {
+    if (branch.matchers === null) {
+      return null;
+    }
+    matchers.push(...branch.matchers);
+  }
+  if (preparedExclude.rawHasBackslash && preparedExclude.rawMatchers) {
+    matchers.push(...preparedExclude.rawMatchers);
+  }
+  return matchers;
+}
+
+function matchersHitAny(
+  matchers: Array<(input: string) => boolean>,
+  candidates: string[],
+): boolean {
+  for (const matcher of matchers) {
+    if (candidates.some((c) => matcher(c))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function pickNeutralTokens(avoidA: string, avoidB: string, count: number): string[] {
+  const tokens: string[] = [];
+  let idx = 0;
+  while (tokens.length < count) {
+    const tok = `gucwitness${idx}`;
+    idx += 1;
+    if (!avoidA.includes(tok) && !avoidB.includes(tok)) {
+      tokens.push(tok);
+    }
+  }
+  return tokens;
+}
+
+function pickSingleCharWitnesses(avoid: string, count: number): string[] {
+  const alphabet = 'xyzabc0123456789defghijklmnopqrstuvw';
+  const picked: string[] = [];
+  for (const ch of alphabet) {
+    if (!avoid.includes(ch)) {
+      picked.push(ch);
+      if (picked.length >= count) return picked;
+    }
+  }
+  for (const ch of alphabet) {
+    if (!picked.includes(ch)) {
+      picked.push(ch);
+      if (picked.length >= count) return picked;
+    }
+  }
+  return picked;
+}
+
+/**
+ * Synthesizes verified concrete relative file paths matched by a simple wildcard `normCanvas`
+ * (using only `*`, `**`, `?`, and literal path characters) that lie outside `normRouteDir`.
+ * Each returned path is verified with `picomatch(normCanvas, { dot: true })`, so finding a
+ * witness not matched by an exclude constitutes a constructive proof that the exclude does
+ * not totally cover `normCanvas`.
+ */
+function synthesizeWildcardWitnesses(
+  normCanvas: string,
+  normRouteDir: string,
+  rawExclude: string,
+): string[] {
+  if (
+    !normCanvas ||
+    /[[\]{}()]/.test(normCanvas) ||
+    normCanvas.startsWith('!') ||
+    normCanvas.startsWith('/') ||
+    normCanvas.endsWith('/') ||
+    normCanvas.includes('//') ||
+    hasDotOrDotDotSegment(normCanvas)
+  ) {
+    return [];
+  }
+
+  let canvasMatcher: (input: string) => boolean;
+  try {
+    canvasMatcher = picomatch(normCanvas, { dot: true });
+  } catch {
+    return [];
+  }
+
+  const tokens = pickNeutralTokens(rawExclude, normRouteDir, 2);
+  const singleChars = pickSingleCharWitnesses(rawExclude, 4);
+  const witnesses = new Set<string>();
+
+  for (let i = 0; i < Math.max(tokens.length, singleChars.length); i++) {
+    const tok = tokens[i % tokens.length]!;
+    const ch = singleChars[i % singleChars.length]!;
+
+    const shallow = normCanvas
+      .replace(/\/\*\*\//g, '/')
+      .replace(/^\*\*\//, '')
+      .replace(/\/\*\*$/, `/${tok}`)
+      .replace(/\*\*/g, tok)
+      .replace(/\*/g, tok)
+      .replace(/\?/g, ch);
+
+    const nested = normCanvas
+      .replace(/\*\*/g, `${tok}dir`)
+      .replace(/\*/g, tok)
+      .replace(/\?/g, ch);
+
+    const deep = normCanvas
+      .replace(/\*\*/g, `${tok}dir/${tok}sub`)
+      .replace(/\*/g, tok)
+      .replace(/\?/g, ch);
+
+    for (const candidate of [shallow, nested, deep]) {
+      if (!isLiteralCanvasFilePath(candidate)) continue;
+      if (normRouteDir && isDirPrefixOf(normRouteDir, candidate)) continue;
+      if (canvasMatcher(candidate)) {
+        witnesses.add(candidate);
+      }
+    }
+  }
+
+  return [...witnesses];
+}
+
+type ExcludeCanvasIntersection = 'none' | 'partial' | 'total' | 'unanalysable';
+
+function mergeIntersection(
+  a: ExcludeCanvasIntersection,
+  b: ExcludeCanvasIntersection,
+): ExcludeCanvasIntersection {
+  const rank: Record<ExcludeCanvasIntersection, number> = {
+    none: 0,
+    partial: 1,
+    total: 2,
+    unanalysable: 3,
+  };
+  return rank[a] >= rank[b] ? a : b;
+}
+
+function branchIsInsideRouteDir(
+  branch: PreparedExcludeBranch,
+  rawHasBackslash: boolean,
+  normRouteDir: string,
+): boolean {
+  return (
+    !rawHasBackslash &&
+    !branch.exHasNonCanonicalSlashes &&
+    Boolean(normRouteDir) &&
+    Boolean(branch.exPrefix) &&
+    !hasDotOrDotDotSegment(branch.exPrefix) &&
+    isDirPrefixOf(normRouteDir, branch.exPrefix)
+  );
+}
+
+/**
+ * Fail-closed check classifying whether a prepared exclude pattern can intersect non-routeDir
+ * files matched by `canvasGlob`:
+ * - `'none'`: proven disjoint (literal canvas paths are tested directly against the exclude).
+ * - `'partial'`: wildcard canvas glob has a verified non-routeDir witness not excluded by `ex`
+ *   (acknowledgeable via `truecanvas.acknowledgedExcludes`).
+ * - `'total'`: exclude directly matches a literal canvas path or is formally proven to cover
+ *   the canvas glob or its static containing directory (cannot be acknowledged).
+ * - `'unanalysable'`: negated exclude, brace explosion, ambiguous escapes, unprovable syntax,
+ *   or no surviving witness found without a formal containment proof (fail closed; cannot be
+ *   acknowledged).
+ */
+function classifyExcludeCanvasIntersection(
+  preparedExclude: PreparedExclude,
+  canvasGlob: string,
+  routeDir: string,
+): ExcludeCanvasIntersection {
+  const normRouteDir = normalizeGlobForComparison(routeDir).replace(/\/+$/, '');
+
+  // Backslashes in a canvas glob are ambiguous between Windows separators and POSIX glob
+  // escapes (e.g. `apps/start\.canvas.tsx`). Never trust slash-normalized prefixes/suffixes.
+  if (canvasGlob.includes('\\')) {
     if (
-      exSuffix &&
-      canvasSuffix &&
-      !canvasSuffix.endsWith(exSuffix) &&
-      !exSuffix.endsWith(canvasSuffix)
+      preparedExclude.kind === 'ready' &&
+      preparedExclude.branches.every((b) =>
+        branchIsInsideRouteDir(b, preparedExclude.rawHasBackslash, normRouteDir),
+      )
+    ) {
+      return 'none';
+    }
+    return 'unanalysable';
+  }
+
+  // Strip at most one leading `./` to match ESLint flat config semantics.
+  const normCanvasGlob = canvasGlob.replace(/^\.\//, '');
+  const canvasAlternatives = expandSupportedBraces(normCanvasGlob);
+  if (canvasAlternatives === null) return 'unanalysable';
+
+  let result: ExcludeCanvasIntersection = 'none';
+  for (const alt of canvasAlternatives) {
+    const altPrefix = staticDirPrefix(alt);
+    if (
+      normRouteDir &&
+      altPrefix &&
+      !hasDotOrDotDotSegment(altPrefix) &&
+      isDirPrefixOf(normRouteDir, altPrefix)
     ) {
       continue;
     }
-
-    return true;
+    if (preparedExclude.kind === 'unanalysable') {
+      return 'unanalysable';
+    }
+    const single = classifyExcludeSingleCanvasGlob(preparedExclude, alt, normRouteDir);
+    result = mergeIntersection(result, single);
+    if (result === 'unanalysable') return result;
   }
-  return false;
+  return result;
+}
+
+// Verifies that every non-routeDir wildcard alternative of `canvasGlob` has at least one
+// common concrete non-routeDir witness file that survives ALL `acknowledgedExcludes` at once
+// (preventing complementary acknowledged excludes like `apps/*.tsx` + `apps/*/**/*.tsx` from
+// jointly excluding every file matched by `apps/**/*.tsx`).
+function hasCommonSurvivingWitness(
+  acknowledgedExcludes: Array<Extract<PreparedExclude, { kind: 'ready' }>>,
+  canvasGlob: string,
+  routeDir: string,
+): boolean {
+  if (canvasGlob.includes('\\')) return false;
+  const normRouteDir = normalizeGlobForComparison(routeDir).replace(/\/+$/, '');
+  const normCanvasGlob = canvasGlob.replace(/^\.\//, '');
+  const canvasAlternatives = expandSupportedBraces(normCanvasGlob);
+  if (canvasAlternatives === null) return false;
+
+  const combinedAvoid = acknowledgedExcludes.map((p) => p.raw).join(' ');
+
+  for (const alt of canvasAlternatives) {
+    const altPrefix = staticDirPrefix(alt);
+    if (
+      normRouteDir &&
+      altPrefix &&
+      !hasDotOrDotDotSegment(altPrefix) &&
+      isDirPrefixOf(normRouteDir, altPrefix)
+    ) {
+      continue;
+    }
+    if (isLiteralCanvasFilePath(alt)) continue;
+
+    // Collect matchers from acknowledged excludes that can actually affect `alt` BEFORE
+    // demanding a synthetic witness; if every exclude is disjoint from `alt` (e.g.
+    // `{docs/[ab]*.tsx,apps/*.tsx}` with `apps/first.tsx` + `apps/second.tsx`), `alt` is
+    // unaffected and needs no witness.
+    const combinedMatchers: Array<(input: string) => boolean> = [];
+    for (const prepared of acknowledgedExcludes) {
+      const nonRouteBranches = prepared.branches.filter(
+        (b) => !branchIsInsideRouteDir(b, prepared.rawHasBackslash, normRouteDir),
+      );
+      const candidateBranches = nonRouteBranches.filter(
+        (b) =>
+          !(
+            !prepared.rawHasBackslash &&
+            !b.exHasNonCanonicalSlashes &&
+            Boolean(b.exPrefix) &&
+            Boolean(altPrefix) &&
+            !hasDotOrDotDotSegment(b.exPrefix) &&
+            !hasDotOrDotDotSegment(altPrefix) &&
+            dirsAreDisjoint(b.exPrefix, altPrefix)
+          ),
+      );
+      if (candidateBranches.length === 0) continue;
+      const matchers = collectCandidateMatchers(prepared, candidateBranches);
+      if (matchers === null) return false;
+      combinedMatchers.push(...matchers);
+    }
+
+    if (combinedMatchers.length === 0) continue;
+
+    const witnesses = synthesizeWildcardWitnesses(alt, normRouteDir, combinedAvoid);
+    if (witnesses.length === 0) return false;
+
+    const surviving = witnesses.some(
+      (w) => !matchersHitAny(combinedMatchers, literalPathAndAncestorCandidates(w)),
+    );
+    if (!surviving) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function classifyExcludeSingleCanvasGlob(
+  preparedExclude: Extract<PreparedExclude, { kind: 'ready' }>,
+  normCanvas: string,
+  normRouteDir: string,
+): ExcludeCanvasIntersection {
+  const canvasPrefix = staticDirPrefix(normCanvas);
+  const canvasDir = staticContainingDir(normCanvas);
+  const canvasSuffix = fixedTrailingSuffix(normCanvas);
+  const isLiteral = isLiteralCanvasFilePath(normCanvas);
+
+  const nonRouteBranches = preparedExclude.branches.filter(
+    (b) => !branchIsInsideRouteDir(b, preparedExclude.rawHasBackslash, normRouteDir),
+  );
+  if (nonRouteBranches.length === 0) {
+    return 'none';
+  }
+
+  const branchDisjointByPrefix = (b: PreparedExcludeBranch): boolean =>
+    !preparedExclude.rawHasBackslash &&
+    !b.exHasNonCanonicalSlashes &&
+    Boolean(b.exPrefix) &&
+    Boolean(canvasPrefix) &&
+    !hasDotOrDotDotSegment(b.exPrefix) &&
+    !hasDotOrDotDotSegment(canvasPrefix) &&
+    dirsAreDisjoint(b.exPrefix, canvasPrefix);
+
+  const candidateBranches = nonRouteBranches.filter((b) => !branchDisjointByPrefix(b));
+  if (candidateBranches.length === 0) {
+    return 'none';
+  }
+
+  const candidateMatchers = collectCandidateMatchers(preparedExclude, candidateBranches);
+
+  if (isLiteral) {
+    if (candidateMatchers === null) {
+      return 'unanalysable';
+    }
+    const candidates = literalPathAndAncestorCandidates(normCanvas);
+    return matchersHitAny(candidateMatchers, candidates) ? 'total' : 'none';
+  }
+
+  // Wildcard canvas glob: synthesize verified concrete non-routeDir witnesses.
+  const witnesses = synthesizeWildcardWitnesses(normCanvas, normRouteDir, preparedExclude.raw);
+  const canvasRemainder = canvasDir ? normCanvas.slice(canvasDir.length + 1) : normCanvas;
+  const canvasIsSingleLevel = !canvasRemainder.includes('/') && !canvasRemainder.includes('**');
+
+  const staticDirHit =
+    candidateMatchers !== null &&
+    Boolean(canvasDir) &&
+    !hasDotOrDotDotSegment(canvasDir) &&
+    matchersHitAny(candidateMatchers, dirAndAncestorCandidates(canvasDir));
+
+  // Check whether every remaining branch is proven disjoint by an incompatible file extension
+  // suffix. When `canvasIsSingleLevel` is true, every possible parent directory is statically
+  // known in `canvasDir` and verified against `candidateMatchers` (no witness needed, so
+  // single-level patterns like `apps/[ab]*.tsx` + `**/*.css` are proven disjoint). When wildcard
+  // directory segments exist (`!canvasIsSingleLevel`), only allow the suffix shortcut for
+  // wildcard file-extension globs (e.g. `**/*.test.ts`, which cannot match a `.canvas.tsx` file
+  // under per-config ESLint/picomatch/micromatch ignores), never bare segment names like
+  // `**/cache.tmp` or `**/generated`.
+  if (
+    candidateMatchers !== null &&
+    (canvasIsSingleLevel || witnesses.length > 0) &&
+    !preparedExclude.rawHasBackslash &&
+    canvasSuffix !== null
+  ) {
+    const allSuffixDisjoint = candidateBranches.every(
+      (b) =>
+        !b.exHasNonCanonicalSlashes &&
+        b.exSuffix !== null &&
+        (canvasIsSingleLevel ? b.exSuffix.includes('.') : b.hasWildcardExtensionSuffix) &&
+        !canvasSuffix.endsWith(b.exSuffix) &&
+        !b.exSuffix.endsWith(canvasSuffix),
+    );
+    if (allSuffixDisjoint) {
+      const witnessAncestorHit = witnesses.some((w) => {
+        const ancestors = literalPathAndAncestorCandidates(w).slice(1);
+        return ancestors.length > 0 && matchersHitAny(candidateMatchers, ancestors);
+      });
+      if (!staticDirHit && !witnessAncestorHit) {
+        return 'none';
+      }
+    }
+  }
+
+  // Not proven disjoint. Check formal total-containment proofs first (`isSingleCanvasGlobCovered`
+  // or `staticDirHit`), then require a verified non-excluded witness to classify as acknowledgeable
+  // `'partial'`. If all sampled witnesses are excluded without a formal containment proof, return
+  // `'unanalysable'` rather than asserting `'total'`.
+  if (
+    isSingleCanvasGlobCovered(
+      normCanvas,
+      candidateBranches.map((b) => b.ex),
+    ) ||
+    staticDirHit
+  ) {
+    return 'total';
+  }
+
+  if (candidateMatchers === null || witnesses.length === 0) {
+    return 'unanalysable';
+  }
+
+  const hasNonExcludedWitness = witnesses.some(
+    (w) => !matchersHitAny(candidateMatchers, literalPathAndAncestorCandidates(w)),
+  );
+  return hasNonExcludedWitness ? 'partial' : 'unanalysable';
 }
 
 export function validatePolicy(input: unknown): NormalizedPolicy {
@@ -1060,11 +1729,95 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
               })
             : ['canvas/**/*.canvas.tsx'];
 
+        const acknowledgedExcludes: TruecanvasAcknowledgedExcludePolicy[] = [];
+        const acknowledgedExcludeSet = new Set<string>();
+        if (input.truecanvas.acknowledgedExcludes !== undefined) {
+          if (!Array.isArray(input.truecanvas.acknowledgedExcludes)) {
+            issues.push({
+              path: 'truecanvas.acknowledgedExcludes',
+              code: 'INVALID_TYPE',
+              message: 'Field "truecanvas.acknowledgedExcludes" must be an array.',
+            });
+          } else {
+            input.truecanvas.acknowledgedExcludes.forEach((item, idx) => {
+              const itemPath = `truecanvas.acknowledgedExcludes[${idx}]`;
+              if (typeof item === 'string') {
+                if (item.trim().length === 0) {
+                  issues.push({
+                    path: itemPath,
+                    code: 'INVALID_STRING',
+                    message: `Field "${itemPath}" must be a non-empty exclude pattern string.`,
+                  });
+                  return;
+                }
+                if (!ACKNOWLEDGED_EXCLUDE_RE.test(item)) {
+                  issues.push({
+                    path: itemPath,
+                    code: 'INVALID_PATTERN',
+                    message: `Field "${itemPath}" ("${item}") cannot acknowledge a negated or multiline exclude pattern.`,
+                  });
+                  return;
+                }
+                acknowledgedExcludes.push({ pattern: item });
+                acknowledgedExcludeSet.add(item);
+              } else if (isPlainObject(item)) {
+                checkUnknownKeys(item, TRUECANVAS_ACK_EXCLUDE_OBJ_KEYS, itemPath, issues);
+                if (typeof item.pattern !== 'string' || item.pattern.trim().length === 0) {
+                  issues.push({
+                    path: `${itemPath}.pattern`,
+                    code: 'INVALID_STRING',
+                    message: `Field "${itemPath}.pattern" must be a non-empty exclude pattern string.`,
+                  });
+                  return;
+                }
+                if (!ACKNOWLEDGED_EXCLUDE_RE.test(item.pattern)) {
+                  issues.push({
+                    path: `${itemPath}.pattern`,
+                    code: 'INVALID_PATTERN',
+                    message: `Field "${itemPath}.pattern" ("${item.pattern}") cannot acknowledge a negated or multiline exclude pattern.`,
+                  });
+                  return;
+                }
+                let reason: string | undefined;
+                if (item.reason !== undefined) {
+                  if (typeof item.reason !== 'string') {
+                    issues.push({
+                      path: `${itemPath}.reason`,
+                      code: 'INVALID_TYPE',
+                      message: `Field "${itemPath}.reason" must be a string.`,
+                    });
+                  } else {
+                    reason = item.reason;
+                  }
+                }
+                acknowledgedExcludes.push({
+                  pattern: item.pattern,
+                  ...(reason !== undefined ? { reason } : {}),
+                });
+                acknowledgedExcludeSet.add(item.pattern);
+              } else {
+                issues.push({
+                  path: itemPath,
+                  code: 'INVALID_TYPE',
+                  message: `Field "${itemPath}" must be an exclude pattern string or object.`,
+                });
+              }
+            });
+          }
+        }
+
         if (enabled && includeGlobs.length > 0 && canvasGlobs.length > 0) {
+          const preparedExcludes = excludeGlobs.map((ex) => prepareExclude(ex));
           for (const canvasGlob of canvasGlobs) {
             const canvasPrefix = staticDirPrefix(canvasGlob);
             // Skip inclusion/exclusion check for canvas globs wholly inside generated routeDir
-            if (routeDir && canvasPrefix && isDirPrefixOf(routeDir, canvasPrefix)) {
+            if (
+              !canvasGlob.includes('\\') &&
+              routeDir &&
+              canvasPrefix &&
+              !hasDotOrDotDotSegment(canvasPrefix) &&
+              isDirPrefixOf(routeDir, canvasPrefix)
+            ) {
               continue;
             }
             if (!isCanvasGlobCoveredByIncludes(canvasGlob, includeGlobs)) {
@@ -1075,14 +1828,45 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
               });
             }
 
-            for (const ex of excludeGlobs) {
-              if (excludeCanIntersectCanvasGlob(ex, canvasGlob, routeDir)) {
-                issues.push({
-                  path: 'sources.exclude',
-                  code: 'TRUECANVAS_EXCLUDED_CANVAS_GLOB',
-                  message: `Truecanvas is enabled, and "sources.exclude" entry "${ex}" may exclude non-routeDir canvas files matching "${canvasGlob}".`,
-                });
+            const acknowledgedPartials: Array<Extract<PreparedExclude, { kind: 'ready' }>> = [];
+            for (const prepared of preparedExcludes) {
+              const ex = prepared.raw;
+              const intersection = classifyExcludeCanvasIntersection(
+                prepared,
+                canvasGlob,
+                routeDir,
+              );
+              if (intersection === 'none') {
+                continue;
               }
+              const isAcknowledged = acknowledgedExcludeSet.has(ex);
+              if (intersection === 'partial' && isAcknowledged && prepared.kind === 'ready') {
+                acknowledgedPartials.push(prepared);
+                continue;
+              }
+              const detail =
+                isAcknowledged && intersection === 'total'
+                  ? ' This exclusion cannot be acknowledged because it excludes the entire canvas glob or literal canvas path.'
+                  : isAcknowledged && intersection === 'unanalysable'
+                    ? ' This exclusion cannot be acknowledged because it is negated or cannot be statically analysed.'
+                    : '';
+              issues.push({
+                path: 'sources.exclude',
+                code: 'TRUECANVAS_EXCLUDED_CANVAS_GLOB',
+                message: `Truecanvas is enabled, and "sources.exclude" entry "${ex}" may exclude non-routeDir canvas files matching "${canvasGlob}".${detail}`,
+              });
+            }
+
+            if (
+              acknowledgedPartials.length > 1 &&
+              !hasCommonSurvivingWitness(acknowledgedPartials, canvasGlob, routeDir)
+            ) {
+              const ackList = acknowledgedPartials.map((p) => `"${p.raw}"`).join(', ');
+              issues.push({
+                path: 'sources.exclude',
+                code: 'TRUECANVAS_EXCLUDED_CANVAS_GLOB',
+                message: `Truecanvas is enabled, and acknowledged "sources.exclude" entries (${ackList}) together cannot be proven to leave non-routeDir canvas files matching "${canvasGlob}" in scope.`,
+              });
             }
           }
         }
@@ -1091,6 +1875,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
           enabled,
           canvasGlobs,
           routeDir,
+          ...(acknowledgedExcludes.length > 0 ? { acknowledgedExcludes } : {}),
         };
       }
     }
@@ -1363,6 +2148,23 @@ export const POLICY_JSON_SCHEMA = {
         enabled: { type: 'boolean' },
         canvasGlobs: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 } },
         routeDir: { type: 'string', minLength: 1 },
+        acknowledgedExcludes: {
+          type: 'array',
+          items: {
+            oneOf: [
+              { type: 'string', minLength: 1, pattern: ACKNOWLEDGED_EXCLUDE_PATTERN },
+              {
+                type: 'object',
+                additionalProperties: false,
+                required: ['pattern'],
+                properties: {
+                  pattern: { type: 'string', minLength: 1, pattern: ACKNOWLEDGED_EXCLUDE_PATTERN },
+                  reason: { type: 'string' },
+                },
+              },
+            ],
+          },
+        },
       },
     },
   },

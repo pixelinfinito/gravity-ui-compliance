@@ -218,7 +218,7 @@ function resolveReactVersion(cwd: string): string {
 }
 
 function escapeGlobLiteral(segment: string): string {
-  return segment.replace(/[\\*?[\]{}()!+@]/g, '\\$&');
+  return segment.replace(/[\\*?[\]{}()!+@|"]/g, '\\$&').replace(/^#/, '\\#');
 }
 
 function toDesignSystemJsTsGlobs(includeGlobs: string[], dsPath: string): string[][] {
@@ -249,9 +249,13 @@ function buildEslintConfig(
   };
 
   const files = toJsTsGlobs(policy.sources.include);
+  const routeDirGlob =
+    policy.truecanvas?.enabled && policy.truecanvas.routeDir
+      ? `${escapeGlobLiteral(policy.truecanvas.routeDir)}/**`
+      : null;
   const ignores = [...policy.sources.exclude];
-  if (policy.truecanvas?.enabled && policy.truecanvas.routeDir) {
-    ignores.push(`${policy.truecanvas.routeDir}/**`);
+  if (routeDirGlob) {
+    ignores.push(routeDirGlob);
   }
 
   const hasDeniedSpecifiers = policy.deniedImportSpecifiers.length > 0;
@@ -266,7 +270,8 @@ function buildEslintConfig(
   // When deniedImportSpecifiers, restrictedEntryPoints[n].package, or designSystem.enforceIntrinsicProps
   // is configured, those rules apply to sources.include minus node_modules/.git independent of
   // sources.exclude, so sources.exclude is attached per-config on baseConfigs + complianceConfig
-  // rather than as a global ignore.
+  // rather than as a global ignore. Otherwise keep ignores in globalIgnores so direct `eslint .`
+  // runs skip excluded directories and JS files without parsing them with ESLint's default config.
   const baseConfigs: Linter.Config[] =
     needsExcludedScopeRules && ignores.length > 0
       ? rawBaseConfigs.map((cfg) =>
