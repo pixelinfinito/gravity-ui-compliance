@@ -28,6 +28,10 @@ const BARE_PACKAGE_NAME_PATTERN =
   '^(?:@(?:[a-zA-Z0-9-_~][a-zA-Z0-9-._~]*|\\.[a-zA-Z0-9-_~][a-zA-Z0-9-._~]*|\\.\\.[a-zA-Z0-9-._~]+)/[a-zA-Z0-9-_~][a-zA-Z0-9-._~]*|[a-zA-Z0-9-~][a-zA-Z0-9-._~]*)$';
 const BARE_PACKAGE_NAME_RE = new RegExp(BARE_PACKAGE_NAME_PATTERN);
 const CLASS_PREFIX_RE = /^\.?[a-zA-Z_-][a-zA-Z0-9_-]*$/;
+const CUSTOM_PROPERTY_PREFIX_PATTERN = '^--(?:[a-zA-Z0-9_-]|[^\\u0000-\\u007F\\s])+$';
+const CUSTOM_PROPERTY_PREFIX_RE = new RegExp(CUSTOM_PROPERTY_PREFIX_PATTERN);
+const CSS_TYPE_SELECTOR_PATTERN = '^[a-zA-Z](?:[a-zA-Z0-9_-]|[^\\u0000-\\u007F\\s])*$';
+const CSS_TYPE_SELECTOR_RE = new RegExp(CSS_TYPE_SELECTOR_PATTERN);
 const THEME_ROOT_RE = /^\.[a-zA-Z_][a-zA-Z0-9_-]*$/;
 const PROP_PATTERN_RE = /^[a-zA-Z_$][a-zA-Z0-9_$-]*\*?$/;
 const ACKNOWLEDGED_EXCLUDE_PATTERN = '^(?!\\s*(?:\\.[\\\\/])*!)(?=.*\\S).+$';
@@ -43,6 +47,8 @@ const TOP_LEVEL_KEYS = new Set([
   'forbiddenIntrinsicProps',
   'noRestyle',
   'forbiddenClassPrefixes',
+  'forbiddenCustomPropertyPrefixes',
+  'forbiddenCssTypeSelectors',
   'allowedThemeRoots',
   'forbiddenColorLiterals',
   'restrictedEntryPoints',
@@ -1365,6 +1371,69 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
     }
   });
 
+  const asciiLowerCase = (value: string): string =>
+    value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+  // forbiddenCustomPropertyPrefixes (preserve original input array indices in issues)
+  const forbiddenCustomPropertyPrefixes: string[] = [];
+  if (input.forbiddenCustomPropertyPrefixes !== undefined) {
+    if (!Array.isArray(input.forbiddenCustomPropertyPrefixes)) {
+      issues.push({
+        path: 'forbiddenCustomPropertyPrefixes',
+        code: 'INVALID_TYPE',
+        message: 'Field "forbiddenCustomPropertyPrefixes" must be an array of strings.',
+      });
+    } else {
+      input.forbiddenCustomPropertyPrefixes.forEach((item, idx) => {
+        if (typeof item !== 'string' || item.trim().length === 0) {
+          issues.push({
+            path: `forbiddenCustomPropertyPrefixes[${idx}]`,
+            code: 'INVALID_STRING',
+            message: `Field "forbiddenCustomPropertyPrefixes[${idx}]" must be a non-empty string.`,
+          });
+        } else if (!CUSTOM_PROPERTY_PREFIX_RE.test(item)) {
+          issues.push({
+            path: `forbiddenCustomPropertyPrefixes[${idx}]`,
+            code: 'INVALID_CUSTOM_PROPERTY_PREFIX',
+            message: `Invalid forbiddenCustomPropertyPrefixes entry "${item}". Expected a CSS custom-property prefix starting with "--" (for example "--g-").`,
+          });
+        } else {
+          forbiddenCustomPropertyPrefixes.push(item);
+        }
+      });
+    }
+  }
+
+  // forbiddenCssTypeSelectors (preserve original input array indices in issues)
+  const forbiddenCssTypeSelectors: string[] = [];
+  if (input.forbiddenCssTypeSelectors !== undefined) {
+    if (!Array.isArray(input.forbiddenCssTypeSelectors)) {
+      issues.push({
+        path: 'forbiddenCssTypeSelectors',
+        code: 'INVALID_TYPE',
+        message: 'Field "forbiddenCssTypeSelectors" must be an array of strings.',
+      });
+    } else {
+      input.forbiddenCssTypeSelectors.forEach((item, idx) => {
+        if (typeof item !== 'string' || item.trim().length === 0) {
+          issues.push({
+            path: `forbiddenCssTypeSelectors[${idx}]`,
+            code: 'INVALID_STRING',
+            message: `Field "forbiddenCssTypeSelectors[${idx}]" must be a non-empty string.`,
+          });
+        } else if (!CSS_TYPE_SELECTOR_RE.test(item)) {
+          issues.push({
+            path: `forbiddenCssTypeSelectors[${idx}]`,
+            code: 'INVALID_CSS_TYPE_SELECTOR',
+            message: `Invalid forbiddenCssTypeSelectors entry "${item}". Expected an HTML element tag name such as "button" or "input" (universal "*" is not allowed).`,
+          });
+        } else {
+          forbiddenCssTypeSelectors.push(asciiLowerCase(item));
+        }
+      });
+    }
+  }
+
   // allowedThemeRoots
   const rawThemeRoots = validateStringArray(input.allowedThemeRoots, 'allowedThemeRoots', issues, {
     required: false,
@@ -1906,6 +1975,8 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
       forbiddenProps: noRestyleProps,
     },
     forbiddenClassPrefixes,
+    forbiddenCustomPropertyPrefixes,
+    forbiddenCssTypeSelectors,
     allowedThemeRoots,
     forbiddenColorLiterals,
     restrictedEntryPoints,
@@ -2059,6 +2130,14 @@ export const POLICY_JSON_SCHEMA = {
     forbiddenClassPrefixes: {
       type: 'array',
       items: { type: 'string', pattern: '^\\.?[a-zA-Z_-][a-zA-Z0-9_-]*$' },
+    },
+    forbiddenCustomPropertyPrefixes: {
+      type: 'array',
+      items: { type: 'string', pattern: CUSTOM_PROPERTY_PREFIX_PATTERN },
+    },
+    forbiddenCssTypeSelectors: {
+      type: 'array',
+      items: { type: 'string', pattern: CSS_TYPE_SELECTOR_PATTERN },
     },
     allowedThemeRoots: {
       type: 'array',

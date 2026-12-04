@@ -4,6 +4,7 @@ type AnyNode = Record<string, any>;
 
 export interface ReactFactoryTracker {
   isReactCreateElementCall(node: AnyNode, context: Rule.RuleContext): boolean;
+  isReactCloneElementCall(node: AnyNode, context: Rule.RuleContext): boolean;
 }
 
 export function unwrapTsExpression(node: AnyNode | null | undefined): AnyNode | null | undefined {
@@ -253,14 +254,15 @@ export function isUnshadowedUndefined(
 }
 
 /**
- * Resolves a lexical `const` variable binding at `referenceNode` if and only if the binding
- * has a single simple-identifier `const` declarator initialized to a static string literal.
+ * Resolves a lexical single-definition simple-identifier `const` VariableDeclarator for
+ * `identName` at `referenceNode`. Returns `null` for non-const, destructured, multi-def,
+ * or unbound identifiers.
  */
-export function resolveConstStringBinding(
+export function resolveSingleConstDeclarator(
   context: Rule.RuleContext,
   referenceNode: AnyNode,
   identName: string,
-): string | null {
+): AnyNode | null {
   const scope = getScopeForNode(context, referenceNode);
   if (!scope) return null;
   const variable = findVariableInScope(scope, identName);
@@ -278,6 +280,22 @@ export function resolveConstStringBinding(
   ) {
     return null;
   }
+  return declarator;
+}
+
+/**
+ * Resolves a lexical `const` variable binding at `referenceNode` if and only if the binding
+ * has a single simple-identifier `const` declarator initialized to a statically resolvable
+ * string expression (literal, statically foldable template literal, string concatenation, or
+ * alias to another such `const` binding).
+ */
+export function resolveConstStringBinding(
+  context: Rule.RuleContext,
+  referenceNode: AnyNode,
+  identName: string,
+): string | null {
+  const declarator = resolveSingleConstDeclarator(context, referenceNode, identName);
+  if (!declarator) return null;
   // Follow constant aliases (`const a = 'x'; const b = a;`) with a guard against cyclic bindings.
   if (resolvingDeclarators.has(declarator)) return null;
   resolvingDeclarators.add(declarator);
@@ -432,10 +450,11 @@ function isUnshadowedReactRequireCall(context: Rule.RuleContext, expr: AnyNode |
   return getStaticString(expr.arguments?.[0], context) === 'react';
 }
 
-function isBindingToReactCreateElement(
+function isBindingToReactMember(
   context: Rule.RuleContext,
   identNode: AnyNode,
   useNode: AnyNode,
+  memberName: string,
 ): boolean {
   const scope = getScopeForNode(context, identNode);
   if (!scope) return false;
@@ -449,7 +468,7 @@ function isBindingToReactCreateElement(
     return (
       decl?.type === 'ImportDeclaration' &&
       decl.source?.value === 'react' &&
-      importedNameOf(spec) === 'createElement'
+      importedNameOf(spec) === memberName
     );
   }
 
@@ -462,7 +481,7 @@ function isBindingToReactCreateElement(
       for (const prop of declarator.id.properties ?? []) {
         if (prop.type !== 'Property') continue;
         const keyName = resolveObjectPropertyKey(context, prop);
-        if (keyName === 'createElement' && prop.value === def.name) {
+        if (keyName === memberName && prop.value === def.name) {
           return true;
         }
       }
@@ -516,8 +535,37 @@ function isBindingToReactNamespace(
   return false;
 }
 
+function isReactMemberCall(
+  node: AnyNode,
+  context: Rule.RuleContext,
+  memberName: string,
+): boolean {
+  const callee = unwrapTsExpression(node.callee);
+  if (!callee) return false;
+
+  if (callee.type === 'Identifier') {
+    return isBindingToReactMember(context, callee, node, memberName);
+  }
+
+  if (callee.type === 'MemberExpression') {
+    const obj = unwrapTsExpression(callee.object);
+    if (obj?.type === 'Identifier') {
+      const propName = callee.computed
+        ? getStaticString(callee.property, context)
+        : callee.property?.type === 'Identifier'
+          ? (callee.property.name as string)
+          : null;
+      if (propName === memberName) {
+        return isBindingToReactNamespace(context, obj, node);
+      }
+    }
+  }
+
+  return false;
+}
+
 /**
- * Scope-aware tracker for React's `createElement` factory.
+ * Scope-aware tracker for React's `createElement` and `cloneElement` factories.
  * Resolves the callee or receiver at the exact call site via ESLint's lexical scope,
  * handling hoisted calls before `import`, shadowing parameters, shadowed `require`,
  * and reassigned CommonJS bindings (`let R = require('react'); R = document;`).
@@ -525,24 +573,10 @@ function isBindingToReactNamespace(
 export function createReactFactoryTracker(): ReactFactoryTracker {
   return {
     isReactCreateElementCall(node: AnyNode, context: Rule.RuleContext): boolean {
-      const callee = node.callee;
-      if (!callee) return false;
-
-      if (callee.type === 'Identifier') {
-        return isBindingToReactCreateElement(context, callee, node);
-      }
-
-      if (
-        callee.type === 'MemberExpression' &&
-        !callee.computed &&
-        callee.object?.type === 'Identifier' &&
-        callee.property?.type === 'Identifier' &&
-        callee.property.name === 'createElement'
-      ) {
-        return isBindingToReactNamespace(context, callee.object, node);
-      }
-
-      return false;
+      return isReactMemberCall(node, context, 'createElement');
+    },
+    isReactCloneElementCall(node: AnyNode, context: Rule.RuleContext): boolean {
+      return isReactMemberCall(node, context, 'cloneElement');
     },
   };
 }
