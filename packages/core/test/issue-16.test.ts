@@ -949,10 +949,12 @@ describe('Issue #16: Rio round 2 & round 3 review regressions', () => {
     ).toBe(true);
     expect(report.violations.some((v) => v.file === 'apps/[demo]/routes/page.tsx')).toBe(false);
 
-    // Leading `#` and `|` in routeDir are also escaped across ESLint and CLI
-    for (const [specialRouteDir, insideFile, outsideFile] of [
-      ['#routes', '#routes/gen.tsx', 'apps/demo/canvas/start.canvas.tsx'],
-      ['apps/a|b', 'apps/a|b/gen.tsx', 'b/page.tsx'],
+    // Leading `#` runs on-disk on all platforms; `|` and `"` are illegal filename characters on
+    // Windows, so always test ESLint synthetic path matching and run on-disk CLI checks on POSIX.
+    for (const [specialRouteDir, insideFile, outsideFile, posixOnlyDisk] of [
+      ['#routes', '#routes/gen.tsx', 'apps/demo/canvas/start.canvas.tsx', false],
+      ['apps/a|b', 'apps/a|b/gen.tsx', 'b/page.tsx', true],
+      ['apps/a"b', 'apps/a"b/gen.tsx', 'apps/ab/page.tsx', true],
     ] as const) {
       const specialPolicy = makePolicy({
         sources: { include: ['**/*.tsx'], exclude: [] },
@@ -962,10 +964,16 @@ describe('Issue #16: Rio round 2 & round 3 review regressions', () => {
           routeDir: specialRouteDir,
         },
       });
-      const specialRoot = createFixtureProject(specialPolicy, {
-        [insideFile]: 'export function Gen() { return <button>Ignored</button>; }\n',
-        [outsideFile]: 'export function Real() { return <button>Bad</button>; }\n',
-      });
+      const canWriteOnDisk = !posixOnlyDisk || process.platform !== 'win32';
+      const specialRoot = createFixtureProject(
+        specialPolicy,
+        canWriteOnDisk
+          ? {
+              [insideFile]: 'export function Gen() { return <button>Ignored</button>; }\n',
+              [outsideFile]: 'export function Real() { return <button>Bad</button>; }\n',
+            }
+          : {},
+      );
       const specialEslint = new ESLint({
         cwd: specialRoot,
         overrideConfigFile: true,
@@ -978,24 +986,45 @@ describe('Issue #16: Rio round 2 & round 3 review regressions', () => {
       expect(await specialEslint.isPathIgnored(insideFile)).toBe(true);
       expect(await specialEslint.isPathIgnored(outsideFile)).toBe(false);
 
-      const specialBuf = createBufferIo();
-      const specialCode = await runCli(
-        ['check', '--cwd', specialRoot, '--boundary-only', '--no-typecheck', '--format', 'json'],
-        { io: specialBuf.io, skipCompanionDiscovery: true },
-      );
-      expect(specialCode).toBe(1);
-      const specialReport = JSON.parse(specialBuf.getStdout()) as {
-        violations: Array<{ file: string; ruleId: string }>;
-      };
-      expect(
-        specialReport.violations.some(
-          (v) =>
-            v.file === outsideFile &&
-            v.ruleId === 'gravity-compliance/no-forbidden-intrinsic-elements',
-        ),
-      ).toBe(true);
-      expect(specialReport.violations.some((v) => v.file === insideFile)).toBe(false);
+      if (canWriteOnDisk) {
+        const specialBuf = createBufferIo();
+        const specialCode = await runCli(
+          ['check', '--cwd', specialRoot, '--boundary-only', '--no-typecheck', '--format', 'json'],
+          { io: specialBuf.io, skipCompanionDiscovery: true },
+        );
+        expect(specialCode).toBe(1);
+        const specialReport = JSON.parse(specialBuf.getStdout()) as {
+          violations: Array<{ file: string; ruleId: string }>;
+        };
+        expect(
+          specialReport.violations.some(
+            (v) =>
+              v.file === outsideFile &&
+              v.ruleId === 'gravity-compliance/no-forbidden-intrinsic-elements',
+          ),
+        ).toBe(true);
+        expect(specialReport.violations.some((v) => v.file === insideFile)).toBe(false);
+      }
     }
+  });
+
+  it('487188bc: refuses complementary acknowledged excludes that leave no common surviving witness', () => {
+    expect(
+      issueCodes(
+        makePolicy({
+          sources: {
+            include: ['apps/**'],
+            exclude: ['apps/*.tsx', 'apps/*/**/*.tsx'],
+          },
+          truecanvas: {
+            enabled: true,
+            canvasGlobs: ['apps/**/*.tsx'],
+            routeDir: 'apps/demo/.truecanvas',
+            acknowledgedExcludes: ['apps/*.tsx', 'apps/*/**/*.tsx'],
+          },
+        }),
+      ),
+    ).toContain('TRUECANVAS_EXCLUDED_CANVAS_GLOB');
   });
 
   it('87e719bf: does not strip repeated leading ./ segments in include coverage proof', () => {

@@ -239,15 +239,15 @@ function collectCandidateFiles(
   stagedFiles?: Set<string>;
 } {
   const isIncluded = picomatch(policy.sources.include, { dot: true });
-  const excludePatterns = [...policy.sources.exclude];
-  if (policy.truecanvas?.enabled && policy.truecanvas.routeDir) {
-    const escapedRouteDir = policy.truecanvas.routeDir
-      .replace(/[\\*?[\]{}()!+@|]/g, '\\$&')
-      .replace(/^#/, '\\#');
-    excludePatterns.push(`${escapedRouteDir}/**`);
-  }
-  const isExcluded =
-    excludePatterns.length > 0 ? picomatch(excludePatterns, { dot: true }) : () => false;
+  const normRouteDir =
+    policy.truecanvas?.enabled && policy.truecanvas.routeDir
+      ? policy.truecanvas.routeDir.replace(/\\/g, '/').replace(/\/+$/, '')
+      : null;
+  const isInRouteDir = (rel: string): boolean =>
+    Boolean(normRouteDir && (rel === normRouteDir || rel.startsWith(`${normRouteDir}/`)));
+  const isExcludedByPatterns =
+    policy.sources.exclude.length > 0 ? picomatch(policy.sources.exclude, { dot: true }) : () => false;
+  const isExcluded = (rel: string): boolean => isInRouteDir(rel) || isExcludedByPatterns(rel);
 
   if (mode === 'staged') {
     const resolvedGitRoot = gitRoot ?? resolveGitRootStrict(absCwd);

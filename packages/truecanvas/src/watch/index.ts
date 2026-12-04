@@ -152,7 +152,7 @@ function withCanvasIncludes(policy: NormalizedPolicy): {
       ...(policy.truecanvas?.enabled && policy.truecanvas.routeDir
         ? [
             `${policy.truecanvas.routeDir
-              .replace(/[\\*?[\]{}()!+@|]/g, '\\$&')
+              .replace(/[\\*?[\]{}()!+@|"]/g, '\\$&')
               .replace(/^#/, '\\#')}/**`,
           ]
         : []),

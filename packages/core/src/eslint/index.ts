@@ -218,7 +218,7 @@ function resolveReactVersion(cwd: string): string {
 }
 
 function escapeGlobLiteral(segment: string): string {
-  return segment.replace(/[\\*?[\]{}()!+@|]/g, '\\$&').replace(/^#/, '\\#');
+  return segment.replace(/[\\*?[\]{}()!+@|"]/g, '\\$&').replace(/^#/, '\\#');
 }
 
 function toDesignSystemJsTsGlobs(includeGlobs: string[], dsPath: string): string[][] {

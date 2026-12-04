@@ -874,6 +874,71 @@ function classifyExcludeCanvasIntersection(
   return result;
 }
 
+// Verifies that every non-routeDir wildcard alternative of `canvasGlob` has at least one
+// common concrete non-routeDir witness file that survives ALL `acknowledgedExcludes` at once
+// (preventing complementary acknowledged excludes like `apps/*.tsx` + `apps/*/**/*.tsx` from
+// jointly excluding every file matched by `apps/**/*.tsx`).
+function hasCommonSurvivingWitness(
+  acknowledgedExcludes: Array<Extract<PreparedExclude, { kind: 'ready' }>>,
+  canvasGlob: string,
+  routeDir: string,
+): boolean {
+  if (canvasGlob.includes('\\')) return false;
+  const normRouteDir = normalizeGlobForComparison(routeDir).replace(/\/+$/, '');
+  const normCanvasGlob = canvasGlob.replace(/^\.\//, '');
+  const canvasAlternatives = expandSupportedBraces(normCanvasGlob);
+  if (canvasAlternatives === null) return false;
+
+  const combinedAvoid = acknowledgedExcludes.map((p) => p.raw).join(' ');
+
+  for (const alt of canvasAlternatives) {
+    const altPrefix = staticDirPrefix(alt);
+    if (
+      normRouteDir &&
+      altPrefix &&
+      !hasDotOrDotDotSegment(altPrefix) &&
+      isDirPrefixOf(normRouteDir, altPrefix)
+    ) {
+      continue;
+    }
+    if (isLiteralCanvasFilePath(alt)) continue;
+
+    const witnesses = synthesizeWildcardWitnesses(alt, normRouteDir, combinedAvoid);
+    if (witnesses.length === 0) return false;
+
+    const combinedMatchers: Array<(input: string) => boolean> = [];
+    for (const prepared of acknowledgedExcludes) {
+      const nonRouteBranches = prepared.branches.filter(
+        (b) => !branchIsInsideRouteDir(b, prepared.rawHasBackslash, normRouteDir),
+      );
+      const candidateBranches = nonRouteBranches.filter(
+        (b) =>
+          !(
+            !prepared.rawHasBackslash &&
+            !b.exHasNonCanonicalSlashes &&
+            Boolean(b.exPrefix) &&
+            Boolean(altPrefix) &&
+            !hasDotOrDotDotSegment(b.exPrefix) &&
+            !hasDotOrDotDotSegment(altPrefix) &&
+            dirsAreDisjoint(b.exPrefix, altPrefix)
+          ),
+      );
+      if (candidateBranches.length === 0) continue;
+      const matchers = collectCandidateMatchers(prepared, candidateBranches);
+      if (matchers === null) return false;
+      combinedMatchers.push(...matchers);
+    }
+
+    const surviving = witnesses.some(
+      (w) => !matchersHitAny(combinedMatchers, literalPathAndAncestorCandidates(w)),
+    );
+    if (!surviving) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function classifyExcludeSingleCanvasGlob(
   preparedExclude: Extract<PreparedExclude, { kind: 'ready' }>,
   normCanvas: string,
@@ -1752,6 +1817,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
               });
             }
 
+            const acknowledgedPartials: Array<Extract<PreparedExclude, { kind: 'ready' }>> = [];
             for (const prepared of preparedExcludes) {
               const ex = prepared.raw;
               const intersection = classifyExcludeCanvasIntersection(
@@ -1763,7 +1829,8 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
                 continue;
               }
               const isAcknowledged = acknowledgedExcludeSet.has(ex);
-              if (intersection === 'partial' && isAcknowledged) {
+              if (intersection === 'partial' && isAcknowledged && prepared.kind === 'ready') {
+                acknowledgedPartials.push(prepared);
                 continue;
               }
               const detail =
@@ -1776,6 +1843,18 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
                 path: 'sources.exclude',
                 code: 'TRUECANVAS_EXCLUDED_CANVAS_GLOB',
                 message: `Truecanvas is enabled, and "sources.exclude" entry "${ex}" may exclude non-routeDir canvas files matching "${canvasGlob}".${detail}`,
+              });
+            }
+
+            if (
+              acknowledgedPartials.length > 1 &&
+              !hasCommonSurvivingWitness(acknowledgedPartials, canvasGlob, routeDir)
+            ) {
+              const ackList = acknowledgedPartials.map((p) => `"${p.raw}"`).join(', ');
+              issues.push({
+                path: 'sources.exclude',
+                code: 'TRUECANVAS_EXCLUDED_CANVAS_GLOB',
+                message: `Truecanvas is enabled, and acknowledged "sources.exclude" entries (${ackList}) together cannot be proven to leave non-routeDir canvas files matching "${canvasGlob}" in scope.`,
               });
             }
           }
