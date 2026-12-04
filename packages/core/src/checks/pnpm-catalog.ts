@@ -195,7 +195,6 @@ export function createPnpmCatalogResolver(
   absRoot: string,
   stagedWorkspaceManifests?: ReadonlyMap<string, StagedWorkspaceManifestValue>,
 ): PnpmCatalogResolver {
-  const parsedCache = new Map<string, ParsedWorkspaceFile>();
   const dirOwnerCache = new Map<string, ParsedWorkspaceFile | null>();
   let realAbsRoot: string | null = null;
 
@@ -255,11 +254,6 @@ export function createPnpmCatalogResolver(
         }
         visitedDirs.push(curRelDir);
 
-        const cached = parsedCache.get(curRelDir);
-        if (cached) {
-          return cacheVisitedDirs(visitedDirs, cached);
-        }
-
         const hit = stagedByRelDir.get(curRelDir);
         if (hit) {
           const parsed: ParsedWorkspaceFile =
@@ -271,7 +265,6 @@ export function createPnpmCatalogResolver(
                   workspaceRelPath: hit.rel,
                   reason: hit.value.error,
                 };
-          parsedCache.set(curRelDir, parsed);
           return cacheVisitedDirs(visitedDirs, parsed);
         }
 
@@ -295,11 +288,6 @@ export function createPnpmCatalogResolver(
       visitedDirs.push(cur);
 
       const candidate = path.join(cur, PNPM_WORKSPACE_FILENAME);
-      const cached = parsedCache.get(candidate);
-      if (cached) {
-        return cacheVisitedDirs(visitedDirs, cached);
-      }
-
       let stat: fs.Stats | null = null;
       try {
         stat = fs.statSync(candidate);
@@ -314,7 +302,6 @@ export function createPnpmCatalogResolver(
             workspaceRelPath: rel,
             reason: `failed to read "${rel}": ${(err as Error).message}`,
           };
-          parsedCache.set(candidate, parsed);
           return cacheVisitedDirs(visitedDirs, parsed);
         }
       }
@@ -331,11 +318,9 @@ export function createPnpmCatalogResolver(
             workspaceRelPath: rel,
             reason: `failed to read "${rel}": ${(err as Error).message}`,
           };
-          parsedCache.set(candidate, parsed);
           return cacheVisitedDirs(visitedDirs, parsed);
         }
         const parsed = parseWorkspaceYamlText(rawText, rel);
-        parsedCache.set(candidate, parsed);
         return cacheVisitedDirs(visitedDirs, parsed);
       }
 

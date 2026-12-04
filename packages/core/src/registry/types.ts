@@ -83,6 +83,12 @@ export interface LoadRegistryOptions {
    * and cache hashing read the design-system manifest strictly from the Git index.
    */
   stagedManifests?: ReadonlyMap<string, string>;
+  /**
+   * Optional map of workspace-relative POSIX paths of Git-indexed `package.json` files
+   * that failed resolution (e.g. dangling or escaping symlinks), reported only if
+   * the design-system manifest itself is among them.
+   */
+  stagedManifestErrors?: ReadonlyMap<string, string>;
 }
 
 export interface LoadRegistryResult {

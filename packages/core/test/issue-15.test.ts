@@ -862,6 +862,104 @@ describe('Issue #15B: design-system manifest read from Git index under --staged'
                 v.ruleId === 'gravity-compliance/no-forbidden-intrinsic-elements',
             ),
           ).toBe(true);
+
+          // 5. Directory symlink followed by `..` expands the symlink before resolving `..`
+          writeFiles(symRepo, {
+            'workspace.yaml': "catalog:\n  '@gravity-ui/uikit': 9.9.9\n",
+            'configs/workspace.yaml': "catalog:\n  '@gravity-ui/uikit': 8.3.0\n",
+            'configs/nested/.keep': '',
+          });
+          fs.symlinkSync('configs/nested', path.join(symRepo, 'dir-link'));
+          fs.unlinkSync(path.join(symRepo, 'pnpm-workspace.yaml'));
+          fs.symlinkSync('dir-link/../workspace.yaml', path.join(symRepo, 'pnpm-workspace.yaml'));
+          git(symRepo, 'rm', '--cached', '-f', 'src/a\\b.tsx');
+          fs.unlinkSync(path.join(symRepo, 'src/a\\b.tsx'));
+          git(
+            symRepo,
+            'add',
+            'workspace.yaml',
+            'configs/workspace.yaml',
+            'configs/nested/.keep',
+            'dir-link',
+            'pnpm-workspace.yaml',
+          );
+          const resDirLinkParent = await runComplianceCheck({
+            cwd: symRepo,
+            mode: 'staged',
+            boundaryOnly: true,
+            typecheck: false,
+          });
+          expect(resDirLinkParent.ok).toBe(true);
+
+          // 6. Legal POSIX filename with colon (`a:workspace.yaml`) is not rejected as a Windows drive path
+          writeFiles(symRepo, {
+            'a:workspace.yaml': "catalog:\n  '@gravity-ui/uikit': 8.3.0\n",
+          });
+          fs.unlinkSync(path.join(symRepo, 'pnpm-workspace.yaml'));
+          fs.symlinkSync('a:workspace.yaml', path.join(symRepo, 'pnpm-workspace.yaml'));
+          git(symRepo, 'add', 'a:workspace.yaml', 'pnpm-workspace.yaml');
+          const resColonTarget = await runComplianceCheck({
+            cwd: symRepo,
+            mode: 'staged',
+            boundaryOnly: true,
+            typecheck: false,
+          });
+          expect(resColonTarget.ok).toBe(true);
+
+          // 7. Non-file packages/ui/package.json (symlink to directory) throws even after warming a no-manifest cache
+          const dirTarget = path.join(symRepo, 'manifest-dir');
+          fs.mkdirSync(dirTarget, { recursive: true });
+          fs.unlinkSync(path.join(symRepo, 'packages/ui/package.json'));
+          const warmedNoManifest = loadRegistry(symRepo, policy);
+          expect(warmedNoManifest.registry.designSystem.exports).toContain('DiskButton');
+          fs.symlinkSync('../../manifest-dir', path.join(symRepo, 'packages/ui/package.json'));
+          expect(() => loadRegistry(symRepo, policy)).toThrow(/expected a regular file/);
+          fs.unlinkSync(path.join(symRepo, 'packages/ui/package.json'));
+
+          // 8. POSIX literal backslash in DS source filename produces a distinct hash from nested path
+          const hashNested = computeDesignSystemHash(symRepo, 'packages/ui');
+          const idxContent = fs.readFileSync(path.join(symRepo, 'packages/ui/src/index.ts'), 'utf8');
+          fs.unlinkSync(path.join(symRepo, 'packages/ui/src/index.ts'));
+          fs.writeFileSync(path.join(symRepo, 'packages/ui/src\\index.ts'), idxContent);
+          const hashBackslash = computeDesignSystemHash(symRepo, 'packages/ui');
+          expect(hashBackslash).not.toBe(hashNested);
+          fs.unlinkSync(path.join(symRepo, 'packages/ui/src\\index.ts'));
+          fs.writeFileSync(path.join(symRepo, 'packages/ui/src/index.ts'), idxContent);
+
+          // 9. Dangling package.json symlink under truecanvas.routeDir does not abort staged check
+          const tcPolicy = {
+            ...BASE_POLICY,
+            sources: { include: ['src/**/*.{ts,tsx}'], exclude: ['src/__tc/**'] },
+            truecanvas: {
+              enabled: true,
+              canvasGlobs: ['src/Canvas.tsx'],
+              routeDir: 'src/__tc',
+              acknowledgedExcludes: [],
+            },
+          };
+          fs.writeFileSync(
+            path.join(symRepo, 'gravity-ui-compliance.policy.json'),
+            JSON.stringify(tcPolicy),
+          );
+          fs.mkdirSync(path.join(symRepo, 'src/__tc'), { recursive: true });
+          fs.symlinkSync('missing-target.json', path.join(symRepo, 'src/__tc/package.json'));
+          git(symRepo, 'add', 'gravity-ui-compliance.policy.json', 'src/__tc/package.json');
+          const resRouteDirLink = await runComplianceCheck({
+            cwd: symRepo,
+            mode: 'staged',
+            boundaryOnly: true,
+            typecheck: false,
+          });
+          expect(
+            resRouteDirLink.violations.some(
+              (v) => v.ruleId === 'gravity-compliance/manifest-read-error',
+            ),
+          ).toBe(false);
+          expect(
+            resRouteDirLink.violations.some(
+              (v) => v.ruleId === 'gravity-compliance/no-tracked-truecanvas-routedir',
+            ),
+          ).toBe(true);
         } finally {
           fs.rmSync(symRepo, { recursive: true, force: true });
         }

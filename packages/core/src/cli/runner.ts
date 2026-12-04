@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ESLint } from 'eslint';
@@ -231,147 +231,278 @@ function isExcludedJsTsFileNeeded(rel: string, policy: NormalizedPolicy): boolea
   return false;
 }
 
+function readGitBlobByOidStrict(gitRoot: string, oid: string, displayPath: string): string {
+  try {
+    return execFileSync('git', ['cat-file', 'blob', oid], {
+      cwd: gitRoot,
+      encoding: 'utf8',
+      maxBuffer: GIT_MAX_BUFFER,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (err) {
+    throw new Error(
+      `Failed to read Git index blob "${oid}" for "${displayPath}": ${(err as Error).message}`,
+    );
+  }
+}
+
+function streamGitNullListStrict(
+  cwd: string,
+  args: string[],
+  onEntry: (entry: string) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let settled = false;
+    const finishError = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    const stderrChunks: Buffer[] = [];
+    let stderrBytes = 0;
+    const MAX_STDERR = 64 * 1024;
+    let remainder: Buffer = Buffer.alloc(0);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      try {
+        const buf = remainder.length > 0 ? Buffer.concat([remainder, chunk]) : chunk;
+        let start = 0;
+        for (let i = 0; i < buf.length; i++) {
+          if (buf[i] === 0) {
+            if (i > start) {
+              onEntry(buf.subarray(start, i).toString('utf8'));
+            }
+            start = i + 1;
+          }
+        }
+        remainder = start < buf.length ? Buffer.from(buf.subarray(start)) : Buffer.alloc(0);
+      } catch (err) {
+        child.kill();
+        finishError(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderrBytes < MAX_STDERR) {
+        const take = chunk.subarray(0, MAX_STDERR - stderrBytes);
+        stderrChunks.push(take);
+        stderrBytes += take.length;
+      }
+    });
+
+    child.on('error', (err) => {
+      finishError(new Error(`Git command "git ${args.join(' ')}" failed in "${cwd}": ${err.message}`));
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+      if (code !== 0) {
+        const detail = Buffer.concat(stderrChunks).toString('utf8').trim();
+        finishError(
+          new Error(
+            `Git command "git ${args.join(' ')}" exited with code ${code ?? 'null'} in "${cwd}"${detail ? `: ${detail}` : ''}`,
+          ),
+        );
+        return;
+      }
+      if (remainder.length > 0) {
+        onEntry(remainder.toString('utf8'));
+      }
+      settled = true;
+      resolve();
+    });
+  });
+}
+
 function toPosixRel(nativeRel: string): string {
   return path.sep === '\\' ? nativeRel.replace(/\\/g, '/') : nativeRel;
 }
 
-function resolveRelativeIndexPath(
-  baseDir: string,
-  target: string,
-  allowDot = false,
-): string | null {
-  if (!target || target.startsWith('/') || /^[A-Za-z]:/.test(target)) {
-    return null;
+interface Stage0IndexEntry {
+  mode: string;
+  oid: string;
+}
+
+function isAbsoluteSymlinkTarget(target: string): boolean {
+  if (!target) return true;
+  if (target.startsWith('/')) return true;
+  if (process.platform === 'win32' && (/^[A-Za-z]:/.test(target) || target.startsWith('\\'))) {
+    return true;
   }
-  const joined = baseDir === '.' ? target : `${baseDir}/${target}`;
-  const normalized = path.posix.normalize(joined);
-  if (
-    !normalized ||
-    (!allowDot && normalized === '.') ||
-    normalized === '..' ||
-    normalized.startsWith('../') ||
-    normalized.startsWith('/')
-  ) {
-    return null;
+  return false;
+}
+
+function queryStage0EntryStrict(
+  gitRoot: string,
+  gitRel: string,
+): { entry: Stage0IndexEntry | null; conflicted: boolean } {
+  const rawEntries = runGitNullListStrict(gitRoot, [
+    '--literal-pathspecs',
+    'ls-files',
+    '--stage',
+    '-z',
+    '--',
+    gitRel,
+  ]);
+  let entry: Stage0IndexEntry | null = null;
+  let conflicted = false;
+  for (const raw of rawEntries) {
+    const m = /^(\d+) ([0-9a-f]+) (\d)\t(.*)$/s.exec(raw);
+    if (!m || m[4] !== gitRel) continue;
+    if (m[3] === '0') {
+      entry = { mode: m[1]!, oid: m[2]! };
+    } else {
+      conflicted = true;
+    }
   }
-  return normalized;
+  return { entry, conflicted };
 }
 
 /**
- * Resolves a Git-indexed file (including in-repository symlink chains) strictly from the Git index.
- * Rejects unresolved merge conflicts, non-regular target modes, out-of-repo symlinks, and cycles.
+ * Resolves a Git-indexed file (including in-repository symlink chains) component-by-component
+ * strictly from the Git index using immutable object IDs (`git cat-file blob <oid>`),
+ * expanding directory symlinks before processing subsequent `..` segments.
  */
 function resolveIndexedFileBlob(
   gitRoot: string,
   gitRel: string,
-  stage0Modes: ReadonlyMap<string, string>,
+  candidateEntries: ReadonlyMap<string, Stage0IndexEntry>,
+  indexedSymlinks: ReadonlyMap<string, Stage0IndexEntry>,
   conflictPaths: ReadonlySet<string>,
   label: string,
 ): { ok: true; content: string } | { ok: false; error: string } {
-  let cur = gitRel;
-  const visited = new Set<string>();
+  const direct = candidateEntries.get(gitRel);
+  if (
+    direct &&
+    !conflictPaths.has(gitRel) &&
+    (direct.mode === '100644' || direct.mode === '100755')
+  ) {
+    return { ok: true, content: readGitBlobByOidStrict(gitRoot, direct.oid, gitRel) };
+  }
 
-  for (let hop = 0; hop < 32; hop++) {
-    if (visited.has(cur)) {
-      return {
-        ok: false,
-        error: `${label} "${gitRel}" contains a symlink cycle in the Git index`,
-      };
-    }
-    visited.add(cur);
+  const MAX_SYMLINK_EXPANSIONS = 32;
+  let symlinkExpansions = 0;
+  const resolvedParts: string[] = [];
+  const pending: string[] = gitRel.split('/').filter((s) => s.length > 0);
 
-    // Expand any intermediate directory symlink present in the Git index
-    const segments = cur.split('/');
-    let expandedDirLink = false;
-    for (let i = 0; i < segments.length - 1; i++) {
-      const prefix = segments.slice(0, i + 1).join('/');
-      if (conflictPaths.has(prefix)) {
+  while (pending.length > 0) {
+    const comp = pending.shift()!;
+    if (comp === '.' || comp === '') continue;
+    if (comp === '..') {
+      if (resolvedParts.length === 0) {
         return {
           ok: false,
-          error: `${label} "${gitRel}" traverses conflicted path "${prefix}" in the Git index`,
+          error: `${label} "${gitRel}" symlink target escapes the Git repository and is not supported under --staged`,
         };
       }
-      if (stage0Modes.get(prefix) === '120000') {
-        const linkTarget = readStagedBlobStrict(gitRoot, prefix);
-        const resolvedPrefix = resolveRelativeIndexPath(
-          path.posix.dirname(prefix),
-          linkTarget,
-          true,
-        );
-        if (!resolvedPrefix) {
-          return {
-            ok: false,
-            error: `${label} "${gitRel}" symlink "${prefix}" -> "${linkTarget}" escapes the Git repository`,
-          };
-        }
-        const remainder = segments.slice(i + 1).join('/');
-        const nextPath = resolveRelativeIndexPath(resolvedPrefix, remainder);
-        if (!nextPath) {
-          return {
-            ok: false,
-            error: `${label} "${gitRel}" symlink target escapes the Git repository`,
-          };
-        }
-        cur = nextPath;
-        expandedDirLink = true;
-        break;
-      }
-    }
-    if (expandedDirLink) continue;
-
-    if (conflictPaths.has(cur)) {
-      return {
-        ok: false,
-        error: `${label} "${cur}" has unresolved merge conflicts in the Git index`,
-      };
-    }
-
-    const mode = stage0Modes.get(cur);
-    if (!mode) {
-      return {
-        ok: false,
-        error: `${label} "${gitRel}" symlink target "${cur}" is not in the Git index`,
-      };
-    }
-    if (mode === '100644' || mode === '100755') {
-      return { ok: true, content: readStagedBlobStrict(gitRoot, cur) };
-    }
-    if (mode === '120000') {
-      const linkTarget = readStagedBlobStrict(gitRoot, cur);
-      const nextPath = resolveRelativeIndexPath(path.posix.dirname(cur), linkTarget);
-      if (!nextPath) {
-        return {
-          ok: false,
-          error: `${label} "${gitRel}" symlink target "${linkTarget}" escapes the Git repository and is not supported under --staged`,
-        };
-      }
-      cur = nextPath;
+      resolvedParts.pop();
       continue;
     }
+
+    resolvedParts.push(comp);
+    const curPath = resolvedParts.join('/');
+
+    if (conflictPaths.has(curPath)) {
+      return {
+        ok: false,
+        error: `${label} "${curPath}" has unresolved merge conflicts in the Git index`,
+      };
+    }
+
+    const symEntry = indexedSymlinks.get(curPath);
+    if (symEntry) {
+      symlinkExpansions++;
+      if (symlinkExpansions > MAX_SYMLINK_EXPANSIONS) {
+        return {
+          ok: false,
+          error: `${label} "${gitRel}" exceeded maximum symlink depth (or contains a symlink cycle) in the Git index`,
+        };
+      }
+      const rawTarget = readGitBlobByOidStrict(gitRoot, symEntry.oid, curPath);
+      if (isAbsoluteSymlinkTarget(rawTarget)) {
+        return {
+          ok: false,
+          error: `${label} "${gitRel}" symlink target "${rawTarget}" escapes the Git repository and is not supported under --staged`,
+        };
+      }
+      const normalizedSepTarget =
+        process.platform === 'win32' ? rawTarget.replace(/\\/g, '/') : rawTarget;
+      if (normalizedSepTarget.endsWith('/') && pending.length === 0) {
+        return {
+          ok: false,
+          error: `${label} "${gitRel}" symlink target "${rawTarget}" points to a directory path rather than a file`,
+        };
+      }
+      resolvedParts.pop();
+      const targetParts = normalizedSepTarget.split('/').filter((s) => s.length > 0);
+      pending.unshift(...targetParts);
+      continue;
+    }
+  }
+
+  if (resolvedParts.length === 0) {
     return {
       ok: false,
-      error: `${label} "${cur}" is not a regular file in the Git index (mode ${mode})`,
+      error: `${label} "${gitRel}" resolves to the repository root directory instead of a file`,
     };
   }
 
-  return {
-    ok: false,
-    error: `${label} "${gitRel}" exceeded maximum symlink depth in the Git index`,
-  };
+  const finalPath = resolvedParts.join('/');
+  if (conflictPaths.has(finalPath)) {
+    return {
+      ok: false,
+      error: `${label} "${finalPath}" has unresolved merge conflicts in the Git index`,
+    };
+  }
+
+  let finalEntry = candidateEntries.get(finalPath) ?? null;
+  if (!finalEntry) {
+    const queried = queryStage0EntryStrict(gitRoot, finalPath);
+    if (queried.conflicted) {
+      return {
+        ok: false,
+        error: `${label} "${finalPath}" has unresolved merge conflicts in the Git index`,
+      };
+    }
+    finalEntry = queried.entry;
+  }
+
+  if (!finalEntry) {
+    return {
+      ok: false,
+      error: `${label} "${gitRel}" symlink target "${finalPath}" is not in the Git index`,
+    };
+  }
+  if (finalEntry.mode !== '100644' && finalEntry.mode !== '100755') {
+    return {
+      ok: false,
+      error: `${label} "${finalPath}" is not a regular file in the Git index (mode ${finalEntry.mode})`,
+    };
+  }
+
+  return { ok: true, content: readGitBlobByOidStrict(gitRoot, finalEntry.oid, finalPath) };
 }
 
-function collectCandidateFiles(
+async function collectCandidateFiles(
   absCwd: string,
   policy: NormalizedPolicy,
   mode: CheckMode,
   gitRoot: string | null,
-): {
+): Promise<{
   files: Array<{ rel: string; abs: string; stagedContent?: string }>;
   excludedScopeOnlyFiles: Array<{ rel: string; abs: string; stagedContent?: string }>;
   stagedManifests?: Map<string, string>;
+  stagedManifestErrors?: Map<string, string>;
   stagedWorkspaceManifests?: Map<string, StagedWorkspaceManifestValue>;
   stagedFiles?: Set<string>;
-} {
+}> {
   const isIncluded = picomatch(policy.sources.include, { dot: true });
   const normRouteDir =
     policy.truecanvas?.enabled && policy.truecanvas.routeDir
@@ -414,80 +545,100 @@ function collectCandidateFiles(
       }
     }
 
-    // Enumerate ALL indexed files, package.json manifests, and pnpm-workspace.yaml files
-    // strictly from the Git index (never working tree), capturing modes & conflict stages.
+    // Stream ALL indexed entries from the Git index (no maxBuffer ceiling), capturing
+    // staged files, manifest entries, symlinks, and conflict stages with their blob OIDs.
     const stagedManifests = new Map<string, string>();
+    const stagedManifestErrors = new Map<string, string>();
     const stagedWorkspaceManifests = new Map<string, StagedWorkspaceManifestValue>();
     const stagedFiles = new Set<string>();
     const ancestorWorkspaceRe = new RegExp(
       `^(?:\\.\\.\\/)+${PNPM_WORKSPACE_FILENAME.replace('.', '\\.')}$`,
     );
-    const rawStageEntries = runGitNullListStrict(resolvedGitRoot, ['ls-files', '--stage', '-z']);
-    const stage0Modes = new Map<string, string>();
+    const candidateEntries = new Map<string, Stage0IndexEntry>();
+    const indexedSymlinks = new Map<string, Stage0IndexEntry>();
     const conflictPaths = new Set<string>();
-    const uniqueIndexedPaths: string[] = [];
-    const seenIndexed = new Set<string>();
-    for (const entry of rawStageEntries) {
-      const m = /^(\d+) [0-9a-f]+ (\d)\t(.*)$/s.exec(entry);
-      if (!m) continue;
-      const entryMode = m[1]!;
-      const stage = m[2]!;
-      const gitRel = m[3]!;
-      if (stage === '0') {
-        stage0Modes.set(gitRel, entryMode);
-      } else {
-        conflictPaths.add(gitRel);
-      }
-      if (!seenIndexed.has(gitRel)) {
-        seenIndexed.add(gitRel);
-        uniqueIndexedPaths.push(gitRel);
-      }
-    }
+    const manifestTargets: Array<{ gitRel: string; rel: string; kind: 'package' | 'workspace' }> =
+      [];
+    const seenManifestTargets = new Set<string>();
 
-    for (const gitRel of uniqueIndexedPaths) {
+    await streamGitNullListStrict(resolvedGitRoot, ['ls-files', '--stage', '-z'], (entry) => {
+      const m = /^(\d+) ([0-9a-f]+) (\d)\t(.*)$/s.exec(entry);
+      if (!m) return;
+      const entryMode = m[1]!;
+      const oid = m[2]!;
+      const stage = m[3]!;
+      const gitRel = m[4]!;
+
+      if (stage !== '0') {
+        conflictPaths.add(gitRel);
+      } else if (entryMode === '120000') {
+        indexedSymlinks.set(gitRel, { mode: entryMode, oid });
+      }
+
       const realAbs = path.resolve(compareGitRoot, gitRel);
       const nativeRel = path.relative(compareCwd, realAbs);
       const rel = toPosixRel(nativeRel);
       const basename = path.posix.basename(gitRel);
+
       if (rel.startsWith('../') || rel === '..') {
         if (
           basename === PNPM_WORKSPACE_FILENAME &&
           ancestorWorkspaceRe.test(rel) &&
           !isInsideNodeModulesOrGit(gitRel)
         ) {
-          const resolved = resolveIndexedFileBlob(
-            resolvedGitRoot,
-            gitRel,
-            stage0Modes,
-            conflictPaths,
-            'Workspace manifest',
-          );
-          stagedWorkspaceManifests.set(rel, resolved.ok ? resolved.content : { error: resolved.error });
+          if (stage === '0') candidateEntries.set(gitRel, { mode: entryMode, oid });
+          if (!seenManifestTargets.has(gitRel)) {
+            seenManifestTargets.add(gitRel);
+            manifestTargets.push({ gitRel, rel, kind: 'workspace' });
+          }
         }
-        continue;
+        return;
       }
+
       stagedFiles.add(rel);
       if (basename === 'package.json') {
+        if (stage === '0') candidateEntries.set(gitRel, { mode: entryMode, oid });
+        if (!seenManifestTargets.has(gitRel)) {
+          seenManifestTargets.add(gitRel);
+          manifestTargets.push({ gitRel, rel, kind: 'package' });
+        }
+      } else if (basename === PNPM_WORKSPACE_FILENAME && !isInsideNodeModulesOrGit(rel)) {
+        if (stage === '0') candidateEntries.set(gitRel, { mode: entryMode, oid });
+        if (!seenManifestTargets.has(gitRel)) {
+          seenManifestTargets.add(gitRel);
+          manifestTargets.push({ gitRel, rel, kind: 'workspace' });
+        }
+      }
+    });
+
+    for (const target of manifestTargets) {
+      if (target.kind === 'package') {
         const resolved = resolveIndexedFileBlob(
           resolvedGitRoot,
-          gitRel,
-          stage0Modes,
+          target.gitRel,
+          candidateEntries,
+          indexedSymlinks,
           conflictPaths,
           'Package manifest',
         );
-        if (!resolved.ok) {
-          throw new Error(resolved.error);
+        if (resolved.ok) {
+          stagedManifests.set(target.rel, resolved.content);
+        } else {
+          stagedManifestErrors.set(target.rel, resolved.error);
         }
-        stagedManifests.set(rel, resolved.content);
-      } else if (basename === PNPM_WORKSPACE_FILENAME && !isInsideNodeModulesOrGit(rel)) {
+      } else {
         const resolved = resolveIndexedFileBlob(
           resolvedGitRoot,
-          gitRel,
-          stage0Modes,
+          target.gitRel,
+          candidateEntries,
+          indexedSymlinks,
           conflictPaths,
           'Workspace manifest',
         );
-        stagedWorkspaceManifests.set(rel, resolved.ok ? resolved.content : { error: resolved.error });
+        stagedWorkspaceManifests.set(
+          target.rel,
+          resolved.ok ? resolved.content : { error: resolved.error },
+        );
       }
     }
 
@@ -495,6 +646,7 @@ function collectCandidateFiles(
       files: files.sort((a, b) => a.rel.localeCompare(b.rel)),
       excludedScopeOnlyFiles: excludedScopeOnlyFiles.sort((a, b) => a.rel.localeCompare(b.rel)),
       stagedManifests,
+      stagedManifestErrors,
       stagedWorkspaceManifests,
       stagedFiles,
     };
@@ -603,10 +755,11 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
     files,
     excludedScopeOnlyFiles,
     stagedManifests,
+    stagedManifestErrors,
     stagedWorkspaceManifests,
     stagedFiles,
-  } = collectCandidateFiles(absCwd, policy, mode, gitRoot);
-  const { registry } = loadRegistry(absCwd, policy, { stagedManifests });
+  } = await collectCandidateFiles(absCwd, policy, mode, gitRoot);
+  const { registry } = loadRegistry(absCwd, policy, { stagedManifests, stagedManifestErrors });
   const jsFiles = files.filter((f) => JS_TS_EXT_RE.test(f.rel));
   const styleFiles = files.filter((f) => STYLE_EXT_RE.test(f.rel));
 
@@ -720,6 +873,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
   violations.push(
     ...checkDependencyPolicy(absCwd, policy, {
       stagedManifests,
+      stagedManifestErrors,
       stagedWorkspaceManifests,
       checkInstalledNodeModules: mode !== 'staged',
     }),

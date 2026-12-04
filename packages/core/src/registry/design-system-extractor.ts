@@ -76,6 +76,11 @@ export interface ExtractDesignSystemOptions {
    * manifest is read strictly from the Git index rather than the working tree.
    */
   stagedManifests?: ReadonlyMap<string, string>;
+  /**
+   * Optional map of unresolved Git-indexed `package.json` errors; throws if the local
+   * design-system manifest itself failed resolution.
+   */
+  stagedManifestErrors?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -94,8 +99,24 @@ export function findDesignSystemEntryFile(
   if (options.manifestContent !== undefined) {
     rawManifest = options.manifestContent;
     manifestSource = `staged ${pkgPath}`;
-  } else if (fs.existsSync(pkgPath)) {
-    rawManifest = fs.readFileSync(pkgPath, 'utf8');
+  } else {
+    let stat: fs.Stats | null = null;
+    try {
+      stat = fs.statSync(pkgPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        throw new Error(
+          `Failed to read design-system manifest "${pkgPath}": ${(err as Error).message}`,
+        );
+      }
+    }
+    if (stat !== null) {
+      if (!stat.isFile()) {
+        throw new Error(`Invalid design-system manifest "${pkgPath}": expected a regular file.`);
+      }
+      rawManifest = fs.readFileSync(pkgPath, 'utf8');
+    }
   }
 
   if (rawManifest !== null) {
@@ -443,9 +464,13 @@ export function extractDesignSystemMetadata(
 
   let entryOptions: FindDesignSystemEntryOptions | undefined;
   if (useLocalDir && options.stagedManifests !== undefined) {
-    const dsManifestRel = path
-      .relative(absRoot, path.join(localDir, 'package.json'))
-      .replace(/\\/g, '/');
+    const rawDsManifestRel = path.relative(absRoot, path.join(localDir, 'package.json'));
+    const dsManifestRel =
+      path.sep === '\\' ? rawDsManifestRel.replace(/\\/g, '/') : rawDsManifestRel;
+    const manifestError = options.stagedManifestErrors?.get(dsManifestRel);
+    if (manifestError) {
+      throw new Error(`Failed to read staged design-system manifest "${dsManifestRel}": ${manifestError}`);
+    }
     entryOptions = {
       manifestContent: options.stagedManifests.get(dsManifestRel) ?? null,
     };

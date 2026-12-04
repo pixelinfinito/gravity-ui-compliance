@@ -283,6 +283,12 @@ export interface CheckDependencyPolicyOptions {
    */
   stagedManifests?: Map<string, string>;
   /**
+   * Optional map of workspace-relative POSIX paths of Git-indexed `package.json` files
+   * that could not be resolved from the index (e.g. dangling or escaping symlinks),
+   * deferred so manifests under excluded directories like `truecanvas.routeDir` are skipped.
+   */
+  stagedManifestErrors?: ReadonlyMap<string, string>;
+  /**
    * When provided (or whenever `stagedManifests` is provided in `--staged` mode),
    * maps workspace-relative POSIX paths (including ancestor `../pnpm-workspace.yaml`
    * inside the same Git repo) to their Git-indexed `pnpm-workspace.yaml` contents.
@@ -319,6 +325,22 @@ export function checkDependencyPolicy(
     )) {
       if (routeDir && (rel === routeDir || rel.startsWith(`${routeDir}/`))) continue;
       targets.push({ rel, abs: path.resolve(absRoot, rel), content });
+    }
+    if (options.stagedManifestErrors) {
+      for (const [rel, errMessage] of [...options.stagedManifestErrors.entries()].sort(([a], [b]) =>
+        a.localeCompare(b),
+      )) {
+        if (routeDir && (rel === routeDir || rel.startsWith(`${routeDir}/`))) continue;
+        violations.push({
+          ruleId: 'gravity-compliance/manifest-read-error',
+          file: rel,
+          line: 1,
+          column: 1,
+          message: `Failed to read package.json: ${errMessage}`,
+          severity: 'error',
+          replacement: null,
+        });
+      }
     }
   } else {
     const manifestFiles = walkFilesSorted(absRoot, (fullPath, name) => {

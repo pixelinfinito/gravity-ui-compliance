@@ -23,6 +23,10 @@ function sha256Buffer(buf: Buffer | string): string {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+function toPosixRel(nativeRel: string): string {
+  return path.sep === '\\' ? nativeRel.replace(/\\/g, '/') : nativeRel;
+}
+
 function compareWalkPaths(a: string, b: string): number {
   const segA = a.split('/');
   const segB = b.split('/');
@@ -73,7 +77,7 @@ export function resolveLockfile(
   for (const dir of dirs) {
     const pkgPath = path.join(dir, 'package.json');
     if (stagedManifests !== undefined) {
-      const rel = path.relative(absRoot, pkgPath).replace(/\\/g, '/');
+      const rel = toPosixRel(path.relative(absRoot, pkgPath));
       if (!rel.startsWith('../') && rel !== '..') {
         const staged = stagedManifests.get(rel);
         if (staged !== undefined) {
@@ -130,7 +134,7 @@ export function computeDesignSystemHash(
     | { rel: string; kind: 'memory'; content: string };
 
   const entries: HashEntry[] = [];
-  const seenRels = new Set<string>();
+  let sawRootManifest = false;
 
   const diskFiles = walkFilesSorted(dsDir, (fullPath, name) => {
     if (stagedManifests === undefined && name === 'package.json') {
@@ -139,29 +143,38 @@ export function computeDesignSystemHash(
     return isDesignSystemSourceFile(fullPath, name);
   });
   for (const filePath of diskFiles) {
-    const rel = path.relative(dsDir, filePath).replace(/\\/g, '/');
-    seenRels.add(rel);
+    const rel = toPosixRel(path.relative(dsDir, filePath));
+    if (rel === 'package.json') sawRootManifest = true;
     entries.push({ rel, kind: 'disk', filePath });
   }
 
   if (stagedManifests === undefined) {
     // walkFilesSorted skips symlinks, whereas findDesignSystemEntryFile follows a symlinked
-    // top-level package.json; hash it explicitly so the cache key matches the extracted input.
+    // top-level package.json; validate and hash it explicitly so the cache key matches extraction.
     const rootPkgPath = path.join(dsDir, 'package.json');
-    if (!seenRels.has('package.json')) {
+    if (!sawRootManifest) {
+      let stat: fs.Stats | null = null;
       try {
-        if (fs.statSync(rootPkgPath).isFile()) {
-          seenRels.add('package.json');
-          entries.push({ rel: 'package.json', kind: 'disk', filePath: rootPkgPath });
+        stat = fs.statSync(rootPkgPath);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+          throw new Error(
+            `Failed to read design-system manifest "${rootPkgPath}": ${(err as Error).message}`,
+          );
         }
-      } catch {
-        // Absent or broken symlink: extraction also treats it as absent
+      }
+      if (stat !== null) {
+        if (!stat.isFile()) {
+          throw new Error(`Invalid design-system manifest "${rootPkgPath}": expected a regular file.`);
+        }
+        entries.push({ rel: 'package.json', kind: 'disk', filePath: rootPkgPath });
       }
     }
   } else {
     for (const [manifestRel, content] of stagedManifests.entries()) {
       const absManifest = path.resolve(absRoot, manifestRel);
-      const relFromDs = path.relative(dsDir, absManifest).replace(/\\/g, '/');
+      const relFromDs = toPosixRel(path.relative(dsDir, absManifest));
       if (relFromDs === '' || relFromDs === '..' || relFromDs.startsWith('../')) continue;
       const segments = relFromDs.split('/');
       if (
@@ -231,6 +244,18 @@ export function loadRegistry(
   options: LoadRegistryOptions = {},
 ): LoadRegistryResult {
   const absRoot = path.resolve(workspaceRoot);
+  if (options.stagedManifests !== undefined && options.stagedManifestErrors !== undefined) {
+    const localDir = path.resolve(absRoot, policy.designSystem.path);
+    if (fs.existsSync(localDir)) {
+      const dsManifestRel = toPosixRel(path.relative(absRoot, path.join(localDir, 'package.json')));
+      const manifestError = options.stagedManifestErrors.get(dsManifestRel);
+      if (manifestError) {
+        throw new Error(
+          `Failed to read staged design-system manifest "${dsManifestRel}": ${manifestError}`,
+        );
+      }
+    }
+  }
   const lock = resolveLockfile(absRoot, options.stagedManifests);
   const policyHash = hashPolicy(policy);
   const designSystemHash = computeDesignSystemHash(
@@ -283,7 +308,10 @@ export function loadRegistry(
     policy.designSystem.package,
     policy.designSystem.path,
     gravityPackages,
-    { stagedManifests: options.stagedManifests },
+    {
+      stagedManifests: options.stagedManifests,
+      stagedManifestErrors: options.stagedManifestErrors,
+    },
   );
 
   const allDeclaredCssVariables = [
