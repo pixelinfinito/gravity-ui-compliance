@@ -948,6 +948,54 @@ describe('Issue #16: Rio round 2 & round 3 review regressions', () => {
       ),
     ).toBe(true);
     expect(report.violations.some((v) => v.file === 'apps/[demo]/routes/page.tsx')).toBe(false);
+
+    // Leading `#` and `|` in routeDir are also escaped across ESLint and CLI
+    for (const [specialRouteDir, insideFile, outsideFile] of [
+      ['#routes', '#routes/gen.tsx', 'apps/demo/canvas/start.canvas.tsx'],
+      ['apps/a|b', 'apps/a|b/gen.tsx', 'b/page.tsx'],
+    ] as const) {
+      const specialPolicy = makePolicy({
+        sources: { include: ['**/*.tsx'], exclude: [] },
+        truecanvas: {
+          enabled: true,
+          canvasGlobs: [outsideFile],
+          routeDir: specialRouteDir,
+        },
+      });
+      const specialRoot = createFixtureProject(specialPolicy, {
+        [insideFile]: 'export function Gen() { return <button>Ignored</button>; }\n',
+        [outsideFile]: 'export function Real() { return <button>Bad</button>; }\n',
+      });
+      const specialEslint = new ESLint({
+        cwd: specialRoot,
+        overrideConfigFile: true,
+        overrideConfig: createEslintConfig({
+          cwd: specialRoot,
+          policy: validatePolicy(specialPolicy),
+          extendGravityConfig: false,
+        }),
+      });
+      expect(await specialEslint.isPathIgnored(insideFile)).toBe(true);
+      expect(await specialEslint.isPathIgnored(outsideFile)).toBe(false);
+
+      const specialBuf = createBufferIo();
+      const specialCode = await runCli(
+        ['check', '--cwd', specialRoot, '--boundary-only', '--no-typecheck', '--format', 'json'],
+        { io: specialBuf.io, skipCompanionDiscovery: true },
+      );
+      expect(specialCode).toBe(1);
+      const specialReport = JSON.parse(specialBuf.getStdout()) as {
+        violations: Array<{ file: string; ruleId: string }>;
+      };
+      expect(
+        specialReport.violations.some(
+          (v) =>
+            v.file === outsideFile &&
+            v.ruleId === 'gravity-compliance/no-forbidden-intrinsic-elements',
+        ),
+      ).toBe(true);
+      expect(specialReport.violations.some((v) => v.file === insideFile)).toBe(false);
+    }
   });
 
   it('87e719bf: does not strip repeated leading ./ segments in include coverage proof', () => {

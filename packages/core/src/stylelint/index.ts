@@ -77,7 +77,9 @@ function buildStylelintConfig(
 
   const ignoreFiles = [...policy.sources.exclude];
   if (policy.truecanvas?.enabled && policy.truecanvas.routeDir) {
-    const escapedRouteDir = policy.truecanvas.routeDir.replace(/[\\*?[\]{}()!+@]/g, '\\$&');
+    const escapedRouteDir = policy.truecanvas.routeDir
+      .replace(/[\\*?[\]{}()!+@|]/g, '\\$&')
+      .replace(/^#/, '\\#');
     ignoreFiles.push(`${escapedRouteDir}/**`);
   }
 
