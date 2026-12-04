@@ -1,5 +1,5 @@
 export const REGISTRY_SCHEMA_VERSION = '1.0.0' as const;
-export const REGISTRY_EXTRACTOR_VERSION = '1.1.0' as const;
+export const REGISTRY_EXTRACTOR_VERSION = '1.2.0' as const;
 
 export interface CssVariableClassification {
   publicSemanticTokens: string[];
@@ -77,6 +77,18 @@ export interface ComplianceRegistry {
 export interface LoadRegistryOptions {
   bypassCache?: boolean;
   writeCache?: boolean;
+  /**
+   * When provided (e.g. in `--staged` mode), maps workspace-relative POSIX paths of
+   * Git-indexed `package.json` files to their staged contents so registry extraction
+   * and cache hashing read the design-system manifest strictly from the Git index.
+   */
+  stagedManifests?: ReadonlyMap<string, string>;
+  /**
+   * Optional map of workspace-relative POSIX paths of Git-indexed `package.json` files
+   * that failed resolution (e.g. dangling or escaping symlinks), reported only if
+   * the design-system manifest itself is among them.
+   */
+  stagedManifestErrors?: ReadonlyMap<string, string>;
 }
 
 export interface LoadRegistryResult {

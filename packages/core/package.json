@@ -54,6 +54,7 @@
   },
   "dependencies": {
     "@typescript-eslint/parser": "^8.57.0",
+    "js-yaml": "^4.1.0",
     "picomatch": "^4.0.2",
     "postcss-scss": "^4.0.9",
     "postcss-selector-parser": "^7.1.0",

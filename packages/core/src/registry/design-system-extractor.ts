@@ -60,16 +60,80 @@ function resolveSourceFile(baseDir: string, specifier: string): string | null {
   return null;
 }
 
+export interface FindDesignSystemEntryOptions {
+  /**
+   * When provided (e.g. in `--staged` mode), uses this exact manifest text instead of
+   * reading `<dsDir>/package.json` from the working tree. `null` means the manifest is
+   * absent from the snapshot (do not fall back to disk).
+   */
+  manifestContent?: string | null;
+}
+
+export interface ExtractDesignSystemOptions {
+  /**
+   * When provided (e.g. in `--staged` mode), maps workspace-relative POSIX paths of
+   * Git-indexed `package.json` files to their staged contents so the local design-system
+   * manifest is read strictly from the Git index rather than the working tree.
+   */
+  stagedManifests?: ReadonlyMap<string, string>;
+  /**
+   * Optional map of unresolved Git-indexed `package.json` errors; throws if the local
+   * design-system manifest itself failed resolution.
+   */
+  stagedManifestErrors?: ReadonlyMap<string, string>;
+}
+
 /**
  * Resolves the design-system package's declared public entry point FIRST (package.json
  * `exports["."]` -> `types` -> `typings` -> `module` -> `main`), falling back to
  * conventional `src/index.*` / `index.*` only when the manifest does not declare an entry
  * and does not define a subpath-only `exports` map that omits `"."`.
  */
-export function findDesignSystemEntryFile(dsDir: string): string | null {
+export function findDesignSystemEntryFile(
+  dsDir: string,
+  options: FindDesignSystemEntryOptions = {},
+): string | null {
   const pkgPath = path.join(dsDir, 'package.json');
-  if (fs.existsSync(pkgPath)) {
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
+  let rawManifest: string | null = null;
+  let manifestSource = pkgPath;
+  if (options.manifestContent !== undefined) {
+    rawManifest = options.manifestContent;
+    manifestSource = `staged ${pkgPath}`;
+  } else {
+    let stat: fs.Stats | null = null;
+    try {
+      stat = fs.statSync(pkgPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        throw new Error(
+          `Failed to read design-system manifest "${pkgPath}": ${(err as Error).message}`,
+        );
+      }
+    }
+    if (stat !== null) {
+      if (!stat.isFile()) {
+        throw new Error(`Invalid design-system manifest "${pkgPath}": expected a regular file.`);
+      }
+      rawManifest = fs.readFileSync(pkgPath, 'utf8');
+    }
+  }
+
+  if (rawManifest !== null) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawManifest);
+    } catch (err) {
+      throw new Error(
+        `Failed to parse design-system manifest "${manifestSource}": ${(err as Error).message}`,
+      );
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(
+        `Invalid design-system manifest "${manifestSource}": expected a JSON object.`,
+      );
+    }
+    const pkg = parsed as {
       types?: string;
       typings?: string;
       main?: string;
@@ -381,11 +445,12 @@ export function extractDesignSystemMetadata(
   dsPackage: string,
   dsRelativePath: string,
   gravityPackages: Record<string, GravityPackageMetadata>,
+  options: ExtractDesignSystemOptions = {},
 ): DesignSystemMetadata {
-  const localDir = path.resolve(workspaceRoot, dsRelativePath);
-  const dsDir = fs.existsSync(localDir)
-    ? localDir
-    : path.join(workspaceRoot, 'node_modules', dsPackage);
+  const absRoot = path.resolve(workspaceRoot);
+  const localDir = path.resolve(absRoot, dsRelativePath);
+  const useLocalDir = fs.existsSync(localDir);
+  const dsDir = useLocalDir ? localDir : path.join(absRoot, 'node_modules', dsPackage);
 
   if (!fs.existsSync(dsDir)) {
     return {
@@ -397,7 +462,21 @@ export function extractDesignSystemMetadata(
     };
   }
 
-  const entryFile = findDesignSystemEntryFile(dsDir);
+  let entryOptions: FindDesignSystemEntryOptions | undefined;
+  if (useLocalDir && options.stagedManifests !== undefined) {
+    const rawDsManifestRel = path.relative(absRoot, path.join(localDir, 'package.json'));
+    const dsManifestRel =
+      path.sep === '\\' ? rawDsManifestRel.replace(/\\/g, '/') : rawDsManifestRel;
+    const manifestError = options.stagedManifestErrors?.get(dsManifestRel);
+    if (manifestError) {
+      throw new Error(`Failed to read staged design-system manifest "${dsManifestRel}": ${manifestError}`);
+    }
+    entryOptions = {
+      manifestContent: options.stagedManifests.get(dsManifestRel) ?? null,
+    };
+  }
+
+  const entryFile = findDesignSystemEntryFile(dsDir, entryOptions);
   if (!entryFile) {
     return {
       package: dsPackage,

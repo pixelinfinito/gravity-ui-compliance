@@ -23,18 +23,37 @@ function sha256Buffer(buf: Buffer | string): string {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+function toPosixRel(nativeRel: string): string {
+  return path.sep === '\\' ? nativeRel.replace(/\\/g, '/') : nativeRel;
+}
+
+function compareWalkPaths(a: string, b: string): number {
+  const segA = a.split('/');
+  const segB = b.split('/');
+  const len = Math.min(segA.length, segB.length);
+  for (let i = 0; i < len; i++) {
+    const cmp = segA[i]!.localeCompare(segB[i]!);
+    if (cmp !== 0) return cmp;
+  }
+  return segA.length - segB.length;
+}
+
 /**
  * Searches ancestors for a real lockfile (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`)
  * before falling back to the nearest `package.json`, so workspace packages inside a monorepo
  * track the shared parent lockfile instead of being shadowed by their own `package.json`.
  */
-export function resolveLockfile(workspaceRoot: string): {
+export function resolveLockfile(
+  workspaceRoot: string,
+  stagedManifests?: ReadonlyMap<string, string>,
+): {
   path: string;
   name: string;
   hash: string;
 } {
+  const absRoot = path.resolve(workspaceRoot);
   const dirs: string[] = [];
-  let cur = path.resolve(workspaceRoot);
+  let cur = absRoot;
   for (let i = 0; i < 10; i++) {
     dirs.push(cur);
     const parent = path.dirname(cur);
@@ -57,6 +76,20 @@ export function resolveLockfile(workspaceRoot: string): {
 
   for (const dir of dirs) {
     const pkgPath = path.join(dir, 'package.json');
+    if (stagedManifests !== undefined) {
+      const rel = toPosixRel(path.relative(absRoot, pkgPath));
+      if (!rel.startsWith('../') && rel !== '..') {
+        const staged = stagedManifests.get(rel);
+        if (staged !== undefined) {
+          return {
+            path: pkgPath,
+            name: 'package.json',
+            hash: sha256Buffer(staged),
+          };
+        }
+        continue;
+      }
+    }
     if (fs.existsSync(pkgPath) && fs.statSync(pkgPath).isFile()) {
       return {
         path: pkgPath,
@@ -73,30 +106,94 @@ export function resolveLockfile(workspaceRoot: string): {
   };
 }
 
+function isDesignSystemSourceFile(fullPath: string, name: string): boolean {
+  if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(name)) return false;
+  if (fullPath.includes(`${path.sep}__tests__${path.sep}`)) return false;
+  return /\.(ts|tsx|jsx|d\.ts|d\.mts|d\.cts|mts|cts|js|mjs|cjs)$/.test(name);
+}
+
 /**
  * Hashes ALL source, declaration, built-entry, and manifest files under the design-system package
  * (including `dist/` declarations/JS when present, with zero file-count truncation).
+ * When `stagedManifests` is provided (e.g. in `--staged` mode), `package.json` entries under the
+ * design-system directory are hashed strictly from `stagedManifests` rather than the working tree.
  */
-export function computeDesignSystemHash(workspaceRoot: string, dsRelativePath: string): string {
-  const dsDir = path.resolve(workspaceRoot, dsRelativePath);
+export function computeDesignSystemHash(
+  workspaceRoot: string,
+  dsRelativePath: string,
+  stagedManifests?: ReadonlyMap<string, string>,
+): string {
+  const absRoot = path.resolve(workspaceRoot);
+  const dsDir = path.resolve(absRoot, dsRelativePath);
   if (!fs.existsSync(dsDir)) {
     return sha256Buffer(`missing:${dsRelativePath}`);
   }
-  const files = walkFilesSorted(dsDir, (fullPath, name) => {
-    if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(name)) return false;
-    if (fullPath.includes(`${path.sep}__tests__${path.sep}`)) return false;
-    return (
-      name === 'package.json' ||
-      /\.(ts|tsx|jsx|d\.ts|d\.mts|d\.cts|mts|cts|js|mjs|cjs)$/.test(name)
-    );
-  });
 
+  type HashEntry =
+    | { rel: string; kind: 'disk'; filePath: string }
+    | { rel: string; kind: 'memory'; content: string };
+
+  const entries: HashEntry[] = [];
+  let sawRootManifest = false;
+
+  const diskFiles = walkFilesSorted(dsDir, (fullPath, name) => {
+    if (stagedManifests === undefined && name === 'package.json') {
+      return !fullPath.includes(`${path.sep}__tests__${path.sep}`);
+    }
+    return isDesignSystemSourceFile(fullPath, name);
+  });
+  for (const filePath of diskFiles) {
+    const rel = toPosixRel(path.relative(dsDir, filePath));
+    if (rel === 'package.json') sawRootManifest = true;
+    entries.push({ rel, kind: 'disk', filePath });
+  }
+
+  if (stagedManifests === undefined) {
+    // walkFilesSorted skips symlinks, whereas findDesignSystemEntryFile follows a symlinked
+    // top-level package.json; validate and hash it explicitly so the cache key matches extraction.
+    const rootPkgPath = path.join(dsDir, 'package.json');
+    if (!sawRootManifest) {
+      let stat: fs.Stats | null = null;
+      try {
+        stat = fs.statSync(rootPkgPath);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+          throw new Error(
+            `Failed to read design-system manifest "${rootPkgPath}": ${(err as Error).message}`,
+          );
+        }
+      }
+      if (stat !== null) {
+        if (!stat.isFile()) {
+          throw new Error(`Invalid design-system manifest "${rootPkgPath}": expected a regular file.`);
+        }
+        entries.push({ rel: 'package.json', kind: 'disk', filePath: rootPkgPath });
+      }
+    }
+  } else {
+    for (const [manifestRel, content] of stagedManifests.entries()) {
+      const absManifest = path.resolve(absRoot, manifestRel);
+      const relFromDs = toPosixRel(path.relative(dsDir, absManifest));
+      if (relFromDs === '' || relFromDs === '..' || relFromDs.startsWith('../')) continue;
+      const segments = relFromDs.split('/');
+      if (
+        segments.includes('node_modules') ||
+        segments.includes('.git') ||
+        segments.includes('__tests__')
+      ) {
+        continue;
+      }
+      entries.push({ rel: relFromDs, kind: 'memory', content });
+    }
+  }
+
+  entries.sort((a, b) => compareWalkPaths(a.rel, b.rel));
   const hash = crypto.createHash('sha256');
-  for (const file of files) {
-    const rel = path.relative(dsDir, file).replace(/\\/g, '/');
-    hash.update(rel);
+  for (const entry of entries) {
+    hash.update(entry.rel);
     hash.update('\0');
-    hash.update(fs.readFileSync(file));
+    hash.update(entry.kind === 'disk' ? fs.readFileSync(entry.filePath) : entry.content);
     hash.update('\0');
   }
   return hash.digest('hex');
@@ -147,9 +244,25 @@ export function loadRegistry(
   options: LoadRegistryOptions = {},
 ): LoadRegistryResult {
   const absRoot = path.resolve(workspaceRoot);
-  const lock = resolveLockfile(absRoot);
+  if (options.stagedManifests !== undefined && options.stagedManifestErrors !== undefined) {
+    const localDir = path.resolve(absRoot, policy.designSystem.path);
+    if (fs.existsSync(localDir)) {
+      const dsManifestRel = toPosixRel(path.relative(absRoot, path.join(localDir, 'package.json')));
+      const manifestError = options.stagedManifestErrors.get(dsManifestRel);
+      if (manifestError) {
+        throw new Error(
+          `Failed to read staged design-system manifest "${dsManifestRel}": ${manifestError}`,
+        );
+      }
+    }
+  }
+  const lock = resolveLockfile(absRoot, options.stagedManifests);
   const policyHash = hashPolicy(policy);
-  const designSystemHash = computeDesignSystemHash(absRoot, policy.designSystem.path);
+  const designSystemHash = computeDesignSystemHash(
+    absRoot,
+    policy.designSystem.path,
+    options.stagedManifests,
+  );
   const installedStateHash = computeInstalledStateHash(absRoot, policy);
   const cacheKey = computeRegistryCacheKey({
     lockfileName: lock.name,
@@ -195,6 +308,10 @@ export function loadRegistry(
     policy.designSystem.package,
     policy.designSystem.path,
     gravityPackages,
+    {
+      stagedManifests: options.stagedManifests,
+      stagedManifestErrors: options.stagedManifestErrors,
+    },
   );
 
   const allDeclaredCssVariables = [
@@ -225,7 +342,8 @@ export function loadRegistry(
     allInternalClassPrefixes,
   };
 
-  if (options.writeCache !== false) {
+  const shouldWriteCache = options.writeCache ?? options.stagedManifests === undefined;
+  if (shouldWriteCache) {
     fs.mkdirSync(cacheDir, { recursive: true });
     fs.writeFileSync(cachePath, JSON.stringify(registry, null, 2) + '\n', 'utf8');
   }
