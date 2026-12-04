@@ -664,7 +664,9 @@ describe('Issue #19: end-to-end CLI check integration', () => {
         const [res] = await eslint.lintText(code, {
           filePath: path.join(root, 'apps/app/src/Test.tsx'),
         });
-        return res?.messages ?? [];
+        const messages = res?.messages ?? [];
+        expect(messages.filter((m) => m.fatal)).toEqual([]);
+        return messages;
       };
       const lintCss = async (code: string) => {
         const res = await stylelint.lint({
@@ -673,7 +675,10 @@ describe('Issue #19: end-to-end CLI check integration', () => {
           config: slConfig,
           ignoreDisables: true,
         });
-        return (res.results[0]?.warnings ?? []).filter(
+        const first = res.results[0];
+        expect(first?.parseErrors ?? []).toEqual([]);
+        expect((first?.warnings ?? []).filter((w) => w.rule === 'CssSyntaxError')).toEqual([]);
+        return (first?.warnings ?? []).filter(
           (w) => w.rule === 'gravity-compliance/no-unsafe-overrides',
         );
       };

@@ -85,6 +85,18 @@ export const noRestyleRule: Rule.RuleModule = {
       return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
     }
 
+    function staticBooleanTest(rawNode: AnyNode | null | undefined): boolean | null {
+      const node = unwrapTsExpression(rawNode);
+      if (!node) return null;
+      if (node.type === 'Literal') return Boolean(node.value);
+      if (node.type === 'UnaryExpression' && node.operator === '!') {
+        const inner = staticBooleanTest(node.argument);
+        return inner === null ? null : !inner;
+      }
+      if (node.type === 'Identifier' && isUnshadowedUndefined(context, node)) return false;
+      return null;
+    }
+
     /**
      * Returns true when `rawNode` is statically guaranteed to evaluate to a truthy, non-nullish
      * value (e.g. a JSX element, `createElement`/`cloneElement` call, object/array literal, or a
@@ -92,7 +104,7 @@ export const noRestyleRule: Rule.RuleModule = {
      */
     function isStaticallyNonNullishTruthy(
       rawNode: AnyNode | null | undefined,
-      visited: Set<AnyNode> = new Set(),
+      memo: Map<AnyNode, boolean> = new Map(),
     ): boolean {
       const node = unwrapTsExpression(rawNode);
       if (!node) return false;
@@ -112,9 +124,12 @@ export const noRestyleRule: Rule.RuleModule = {
       }
       if (node.type === 'Identifier') {
         const declarator = resolveSingleConstDeclarator(context, node, node.name as string);
-        if (!declarator || visited.has(declarator)) return false;
-        visited.add(declarator);
-        return isStaticallyNonNullishTruthy(declarator.init, visited);
+        if (!declarator) return false;
+        if (memo.has(declarator)) return memo.get(declarator)!;
+        memo.set(declarator, false);
+        const result = isStaticallyNonNullishTruthy(declarator.init, memo);
+        memo.set(declarator, result);
+        return result;
       }
       return false;
     }
@@ -127,7 +142,7 @@ export const noRestyleRule: Rule.RuleModule = {
      */
     function resolveDsElementName(
       rawNode: AnyNode | null | undefined,
-      visitedDeclarators: Set<AnyNode> = new Set(),
+      memo: Map<AnyNode, string | null> = new Map(),
     ): string | null {
       const node = unwrapTsExpression(rawNode);
       if (!node) return null;
@@ -141,33 +156,40 @@ export const noRestyleRule: Rule.RuleModule = {
           return resolveDsComponentName(node.arguments?.[0]);
         }
         if (reactTracker.isReactCloneElementCall(node, context)) {
-          return resolveDsElementName(node.arguments?.[0], visitedDeclarators);
+          return resolveDsElementName(node.arguments?.[0], memo);
         }
         return null;
       }
 
       if (node.type === 'ConditionalExpression') {
+        const test = staticBooleanTest(node.test);
+        if (test === true) return resolveDsElementName(node.consequent, memo);
+        if (test === false) return resolveDsElementName(node.alternate, memo);
         return (
-          resolveDsElementName(node.consequent, new Set(visitedDeclarators)) ??
-          resolveDsElementName(node.alternate, new Set(visitedDeclarators))
+          resolveDsElementName(node.consequent, memo) ??
+          resolveDsElementName(node.alternate, memo)
         );
       }
 
       if (node.type === 'LogicalExpression') {
         if (node.operator === '&&') {
-          return resolveDsElementName(node.right, visitedDeclarators);
+          if (staticBooleanTest(node.left) === false) return null;
+          return resolveDsElementName(node.right, memo);
         }
-        const leftDs = resolveDsElementName(node.left, new Set(visitedDeclarators));
+        const leftDs = resolveDsElementName(node.left, memo);
         if (leftDs) return leftDs;
         if (isStaticallyNonNullishTruthy(node.left)) return null;
-        return resolveDsElementName(node.right, new Set(visitedDeclarators));
+        return resolveDsElementName(node.right, memo);
       }
 
       if (node.type === 'Identifier') {
         const declarator = resolveSingleConstDeclarator(context, node, node.name as string);
-        if (!declarator || visitedDeclarators.has(declarator)) return null;
-        visitedDeclarators.add(declarator);
-        return resolveDsElementName(declarator.init, visitedDeclarators);
+        if (!declarator) return null;
+        if (memo.has(declarator)) return memo.get(declarator) ?? null;
+        memo.set(declarator, null);
+        const result = resolveDsElementName(declarator.init, memo);
+        memo.set(declarator, result);
+        return result;
       }
 
       return null;
@@ -223,10 +245,10 @@ export const noRestyleRule: Rule.RuleModule = {
             });
             return;
           }
-          // In JSX, only identifiers starting with an ASCII lowercase letter (`a-z`) are intrinsic
-          // HTML tags; any other identifier (uppercase, `_`, `$`, or non-ASCII like `Ω`) is a value
-          // reference and may resolve to `'style'`.
-          if (!/^[a-z]/.test(tagName)) {
+          // In JSX, identifiers starting with ASCII lowercase (`a-z`) or containing `-` are
+          // intrinsic tags; other identifiers (uppercase, `_`, `$`, or non-ASCII like `Ω`) are
+          // value references that may resolve to `'style'`.
+          if (!/^[a-z]/.test(tagName) && !tagName.includes('-')) {
             const resolvedTag = resolveConstStringBinding(context, node.name, tagName);
             if (resolvedTag && asciiLowerCase(resolvedTag) === 'style') {
               context.report({

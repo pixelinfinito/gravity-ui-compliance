@@ -51,7 +51,7 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
         ...registry.allInternalClassPrefixes.map(normalizeClassToken),
       ]),
     ].sort();
-    const forbiddenCustomPropertyPrefixes = policy.forbiddenCustomPropertyPrefixes;
+    const forbiddenCustomPropertyPrefixes = policy.forbiddenCustomPropertyPrefixes ?? [];
 
     if (forbiddenPrefixes.length === 0 && forbiddenCustomPropertyPrefixes.length === 0) return {};
 
@@ -233,6 +233,16 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
       const node = unwrapTsExpression(rawNode);
       if (!node) return null;
       if (node.type === 'Literal') return Boolean(node.value);
+      if (node.type === 'TemplateLiteral') {
+        const quasis = (node.quasis ?? []) as AnyNode[];
+        if ((node.expressions ?? []).length === 0) {
+          return Boolean(quasis[0]?.value?.cooked ?? quasis[0]?.value?.raw ?? '');
+        }
+        if (quasis.some((q) => (q.value?.cooked ?? q.value?.raw ?? '').length > 0)) {
+          return true;
+        }
+        return null;
+      }
       if (
         node.type === 'ObjectExpression' ||
         node.type === 'ArrayExpression' ||
@@ -264,8 +274,17 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
       if (node.type === 'Identifier' && isUnshadowedUndefined(context, node)) {
         return true;
       }
-      if (node.type === 'UnaryExpression' && node.operator === 'void') {
-        return true;
+      if (node.type === 'UnaryExpression') {
+        if (node.operator === 'void') return true;
+        if (
+          node.operator === '!' ||
+          node.operator === 'typeof' ||
+          node.operator === '+' ||
+          node.operator === '-' ||
+          node.operator === '~'
+        ) {
+          return false;
+        }
       }
       if (
         node.type === 'ObjectExpression' ||
