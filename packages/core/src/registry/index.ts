@@ -23,18 +23,33 @@ function sha256Buffer(buf: Buffer | string): string {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+function compareWalkPaths(a: string, b: string): number {
+  const segA = a.split('/');
+  const segB = b.split('/');
+  const len = Math.min(segA.length, segB.length);
+  for (let i = 0; i < len; i++) {
+    const cmp = segA[i]!.localeCompare(segB[i]!);
+    if (cmp !== 0) return cmp;
+  }
+  return segA.length - segB.length;
+}
+
 /**
  * Searches ancestors for a real lockfile (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`)
  * before falling back to the nearest `package.json`, so workspace packages inside a monorepo
  * track the shared parent lockfile instead of being shadowed by their own `package.json`.
  */
-export function resolveLockfile(workspaceRoot: string): {
+export function resolveLockfile(
+  workspaceRoot: string,
+  stagedManifests?: ReadonlyMap<string, string>,
+): {
   path: string;
   name: string;
   hash: string;
 } {
+  const absRoot = path.resolve(workspaceRoot);
   const dirs: string[] = [];
-  let cur = path.resolve(workspaceRoot);
+  let cur = absRoot;
   for (let i = 0; i < 10; i++) {
     dirs.push(cur);
     const parent = path.dirname(cur);
@@ -57,6 +72,20 @@ export function resolveLockfile(workspaceRoot: string): {
 
   for (const dir of dirs) {
     const pkgPath = path.join(dir, 'package.json');
+    if (stagedManifests !== undefined) {
+      const rel = path.relative(absRoot, pkgPath).replace(/\\/g, '/');
+      if (!rel.startsWith('../') && rel !== '..') {
+        const staged = stagedManifests.get(rel);
+        if (staged !== undefined) {
+          return {
+            path: pkgPath,
+            name: 'package.json',
+            hash: sha256Buffer(staged),
+          };
+        }
+        continue;
+      }
+    }
     if (fs.existsSync(pkgPath) && fs.statSync(pkgPath).isFile()) {
       return {
         path: pkgPath,
@@ -76,27 +105,81 @@ export function resolveLockfile(workspaceRoot: string): {
 /**
  * Hashes ALL source, declaration, built-entry, and manifest files under the design-system package
  * (including `dist/` declarations/JS when present, with zero file-count truncation).
+ * When `stagedManifests` is provided (e.g. in `--staged` mode), `package.json` entries under the
+ * design-system directory are hashed strictly from `stagedManifests` rather than the working tree.
  */
-export function computeDesignSystemHash(workspaceRoot: string, dsRelativePath: string): string {
-  const dsDir = path.resolve(workspaceRoot, dsRelativePath);
-  if (!fs.existsSync(dsDir)) {
+export function computeDesignSystemHash(
+  workspaceRoot: string,
+  dsRelativePath: string,
+  stagedManifests?: ReadonlyMap<string, string>,
+): string {
+  const absRoot = path.resolve(workspaceRoot);
+  const dsDir = path.resolve(absRoot, dsRelativePath);
+  const dsDirExists = fs.existsSync(dsDir);
+
+  if (stagedManifests === undefined) {
+    if (!dsDirExists) {
+      return sha256Buffer(`missing:${dsRelativePath}`);
+    }
+    const files = walkFilesSorted(dsDir, (fullPath, name) => {
+      if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(name)) return false;
+      if (fullPath.includes(`${path.sep}__tests__${path.sep}`)) return false;
+      return (
+        name === 'package.json' ||
+        /\.(ts|tsx|jsx|d\.ts|d\.mts|d\.cts|mts|cts|js|mjs|cjs)$/.test(name)
+      );
+    });
+
+    const hash = crypto.createHash('sha256');
+    for (const file of files) {
+      const rel = path.relative(dsDir, file).replace(/\\/g, '/');
+      hash.update(rel);
+      hash.update('\0');
+      hash.update(fs.readFileSync(file));
+      hash.update('\0');
+    }
+    return hash.digest('hex');
+  }
+
+  const entries: Array<{ rel: string; content: Buffer | string }> = [];
+  if (dsDirExists) {
+    const files = walkFilesSorted(dsDir, (fullPath, name) => {
+      if (name === 'package.json') return false;
+      if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(name)) return false;
+      if (fullPath.includes(`${path.sep}__tests__${path.sep}`)) return false;
+      return /\.(ts|tsx|jsx|d\.ts|d\.mts|d\.cts|mts|cts|js|mjs|cjs)$/.test(name);
+    });
+    for (const file of files) {
+      const rel = path.relative(dsDir, file).replace(/\\/g, '/');
+      entries.push({ rel, content: fs.readFileSync(file) });
+    }
+  }
+
+  for (const [manifestRel, content] of stagedManifests.entries()) {
+    const absManifest = path.resolve(absRoot, manifestRel);
+    const relFromDs = path.relative(dsDir, absManifest).replace(/\\/g, '/');
+    if (relFromDs === '' || relFromDs === '..' || relFromDs.startsWith('../')) continue;
+    const segments = relFromDs.split('/');
+    if (
+      segments.includes('node_modules') ||
+      segments.includes('.git') ||
+      segments.includes('__tests__')
+    ) {
+      continue;
+    }
+    entries.push({ rel: relFromDs, content });
+  }
+
+  if (!dsDirExists && entries.length === 0) {
     return sha256Buffer(`missing:${dsRelativePath}`);
   }
-  const files = walkFilesSorted(dsDir, (fullPath, name) => {
-    if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(name)) return false;
-    if (fullPath.includes(`${path.sep}__tests__${path.sep}`)) return false;
-    return (
-      name === 'package.json' ||
-      /\.(ts|tsx|jsx|d\.ts|d\.mts|d\.cts|mts|cts|js|mjs|cjs)$/.test(name)
-    );
-  });
 
+  entries.sort((a, b) => compareWalkPaths(a.rel, b.rel));
   const hash = crypto.createHash('sha256');
-  for (const file of files) {
-    const rel = path.relative(dsDir, file).replace(/\\/g, '/');
-    hash.update(rel);
+  for (const entry of entries) {
+    hash.update(entry.rel);
     hash.update('\0');
-    hash.update(fs.readFileSync(file));
+    hash.update(entry.content);
     hash.update('\0');
   }
   return hash.digest('hex');
@@ -147,9 +230,13 @@ export function loadRegistry(
   options: LoadRegistryOptions = {},
 ): LoadRegistryResult {
   const absRoot = path.resolve(workspaceRoot);
-  const lock = resolveLockfile(absRoot);
+  const lock = resolveLockfile(absRoot, options.stagedManifests);
   const policyHash = hashPolicy(policy);
-  const designSystemHash = computeDesignSystemHash(absRoot, policy.designSystem.path);
+  const designSystemHash = computeDesignSystemHash(
+    absRoot,
+    policy.designSystem.path,
+    options.stagedManifests,
+  );
   const installedStateHash = computeInstalledStateHash(absRoot, policy);
   const cacheKey = computeRegistryCacheKey({
     lockfileName: lock.name,
@@ -195,6 +282,7 @@ export function loadRegistry(
     policy.designSystem.package,
     policy.designSystem.path,
     gravityPackages,
+    { stagedManifests: options.stagedManifests },
   );
 
   const allDeclaredCssVariables = [
@@ -225,7 +313,8 @@ export function loadRegistry(
     allInternalClassPrefixes,
   };
 
-  if (options.writeCache !== false) {
+  const shouldWriteCache = options.writeCache ?? options.stagedManifests === undefined;
+  if (shouldWriteCache) {
     fs.mkdirSync(cacheDir, { recursive: true });
     fs.writeFileSync(cachePath, JSON.stringify(registry, null, 2) + '\n', 'utf8');
   }

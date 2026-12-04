@@ -182,7 +182,7 @@ In default mode, layered on top of optional peer `@gravity-ui/stylelint-config`;
 
 ### CLI & CI Checks
 
-- **Dependency & version pin check:** Verifies installed `@gravity-ui/*` packages match `gravityAllowlist` exact versions and rejects `deniedLibraries`.
+- **Dependency & version pin check:** Verifies manifest and installed `@gravity-ui/*` packages match `gravityAllowlist` exact versions (including pnpm `catalog:` / `catalog:<name>` references resolved from `pnpm-workspace.yaml`) and rejects `deniedLibraries`.
 - **TypeScript check:** Runs `tsc --noEmit` against `tsconfig.json` in the working directory when present (enabled by default on full checks; skipped if `tsconfig.json` is absent; toggleable via `--typecheck` / `--no-typecheck`).
 - **Truecanvas `routeDir` check:** When `policy.truecanvas.enabled` is `true`, fails if any Git-indexed files exist under the configured `routeDir` (installing the companion alone does not enable this check).
 - **Truecanvas companion commands** (when `@pixelinfinito/gravity-ui-compliance-truecanvas` is installed):

@@ -77,6 +77,12 @@ export interface ComplianceRegistry {
 export interface LoadRegistryOptions {
   bypassCache?: boolean;
   writeCache?: boolean;
+  /**
+   * When provided (e.g. in `--staged` mode), maps workspace-relative POSIX paths of
+   * Git-indexed `package.json` files to their staged contents so registry extraction
+   * and cache hashing read the design-system manifest strictly from the Git index.
+   */
+  stagedManifests?: ReadonlyMap<string, string>;
 }
 
 export interface LoadRegistryResult {

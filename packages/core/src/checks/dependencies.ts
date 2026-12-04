@@ -5,6 +5,11 @@ import type { ComplianceViolation } from '../eslint/context.js';
 import type { NormalizedPolicy } from '../policy/index.js';
 import { walkFilesSorted } from '../registry/css-extractor.js';
 import { resolvePackageDir } from '../registry/gravity-extractor.js';
+import {
+  createPnpmCatalogResolver,
+  parseCatalogProtocol,
+  type PnpmCatalogResolution,
+} from './pnpm-catalog.js';
 
 type DepSection = 'dependencies' | 'devDependencies' | 'peerDependencies' | 'optionalDependencies';
 
@@ -277,6 +282,13 @@ export interface CheckDependencyPolicyOptions {
    */
   stagedManifests?: Map<string, string>;
   /**
+   * When provided (or whenever `stagedManifests` is provided in `--staged` mode),
+   * maps workspace-relative POSIX paths (including ancestor `../pnpm-workspace.yaml`
+   * inside the same Git repo) to their Git-indexed `pnpm-workspace.yaml` contents.
+   * Working-tree `pnpm-workspace.yaml` files are never read in staged mode.
+   */
+  stagedWorkspaceManifests?: ReadonlyMap<string, string>;
+  /**
    * Whether to also inspect installed `node_modules/@gravity-ui/*` packages on disk.
    * Defaults to true when not in staged-only mode.
    */
@@ -292,6 +304,11 @@ export function checkDependencyPolicy(
   const violations: ComplianceViolation[] = [];
   const routeDir = policy.truecanvas?.enabled ? policy.truecanvas.routeDir : null;
   const deniedMap = new Map(policy.deniedLibraries.map((d) => [d.package, d]));
+  const stagedWorkspaceMap =
+    options.stagedWorkspaceManifests ??
+    (options.stagedManifests !== undefined ? new Map<string, string>() : undefined);
+  const catalogResolver = createPnpmCatalogResolver(absRoot, stagedWorkspaceMap);
+  const reportedWorkspaceErrors = new Set<string>();
 
   const targets: Array<{ rel: string; abs: string; content?: string }> = [];
 
@@ -398,9 +415,19 @@ export function checkDependencyPolicy(
           continue;
         }
 
+        const catalogName = parseCatalogProtocol(rawVersion);
+        let effectiveSpec = rawVersion;
+        let catalogResolution: PnpmCatalogResolution | null = null;
+        if (catalogName !== null) {
+          catalogResolution = catalogResolver.resolve(target.abs, depKey, catalogName);
+          if (catalogResolution.ok) {
+            effectiveSpec = catalogResolution.version;
+          }
+        }
+
         const { targetPackage, targetVersion, isAlias } = resolveDependencyIdentity(
           depKey,
-          rawVersion,
+          effectiveSpec,
         );
 
         const denied = deniedMap.get(targetPackage) ?? deniedMap.get(depKey);
@@ -425,7 +452,32 @@ export function checkDependencyPolicy(
           : depKey.startsWith('@gravity-ui/')
             ? depKey
             : null;
-        if (!gravityPkg) continue;
+        if (!gravityPkg) {
+          if (
+            catalogResolution &&
+            !catalogResolution.ok &&
+            (catalogResolution.kind === 'parse-error' || catalogResolution.kind === 'read-error') &&
+            catalogResolution.workspaceRelPath
+          ) {
+            const errKey = `${catalogResolution.kind}\0${catalogResolution.workspaceRelPath}`;
+            if (!reportedWorkspaceErrors.has(errKey)) {
+              reportedWorkspaceErrors.add(errKey);
+              violations.push({
+                ruleId:
+                  catalogResolution.kind === 'read-error'
+                    ? 'gravity-compliance/manifest-read-error'
+                    : 'gravity-compliance/manifest-parse-error',
+                file: catalogResolution.workspaceRelPath,
+                line: 1,
+                column: 1,
+                message: `Failed to load pnpm workspace catalog (${catalogResolution.reason}).`,
+                severity: 'error',
+                replacement: null,
+              });
+            }
+          }
+          continue;
+        }
 
         const expectedPin = policy.gravityAllowlist[gravityPkg];
         if (!expectedPin) {
@@ -439,14 +491,32 @@ export function checkDependencyPolicy(
             severity: 'error',
             replacement: null,
           });
-        } else if (targetVersion !== expectedPin) {
+        } else if (catalogResolution && !catalogResolution.ok) {
           const loc = getLocation(section, depKey);
           violations.push({
             ruleId: 'gravity-compliance/gravity-version-pin',
             file: target.rel,
             line: loc.line,
             column: loc.column,
-            message: `Package "${gravityPkg}" in ${section} specifies "${rawVersion}", but policy.gravityAllowlist pins exact version "${expectedPin}".`,
+            message: `Package "${gravityPkg}" in ${section} specifies "${rawVersion}", which could not be resolved (${catalogResolution.reason}); policy.gravityAllowlist pins exact version "${expectedPin}".`,
+            severity: 'error',
+            replacement: null,
+          });
+        } else if (targetVersion !== expectedPin) {
+          const loc = getLocation(section, depKey);
+          const catalogDetail = catalogResolution?.ok
+            ? ` (resolved to "${catalogResolution.version}" via ${
+                catalogResolution.catalogName === 'default'
+                  ? 'default catalog'
+                  : `catalog "${catalogResolution.catalogName}"`
+              } in "${catalogResolution.workspaceRelPath}")`
+            : '';
+          violations.push({
+            ruleId: 'gravity-compliance/gravity-version-pin',
+            file: target.rel,
+            line: loc.line,
+            column: loc.column,
+            message: `Package "${gravityPkg}" in ${section} specifies "${rawVersion}"${catalogDetail}, but policy.gravityAllowlist pins exact version "${expectedPin}".`,
             severity: 'error',
             replacement: null,
           });

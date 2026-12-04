@@ -6,6 +6,7 @@ import picomatch from 'picomatch';
 import stylelint from 'stylelint';
 import { checkRouteLoadingBundleReport } from '../checks/bundle-report.js';
 import { checkDependencyPolicy } from '../checks/dependencies.js';
+import { PNPM_WORKSPACE_FILENAME } from '../checks/pnpm-catalog.js';
 import { checkUntrackedRouteDir } from '../checks/truecanvas.js';
 import {
   getProjectSourceFileSet,
@@ -236,6 +237,7 @@ function collectCandidateFiles(
   files: Array<{ rel: string; abs: string; stagedContent?: string }>;
   excludedScopeOnlyFiles: Array<{ rel: string; abs: string; stagedContent?: string }>;
   stagedManifests?: Map<string, string>;
+  stagedWorkspaceManifests?: Map<string, string>;
   stagedFiles?: Set<string>;
 } {
   const isIncluded = picomatch(policy.sources.include, { dot: true });
@@ -251,6 +253,8 @@ function collectCandidateFiles(
 
   if (mode === 'staged') {
     const resolvedGitRoot = gitRoot ?? resolveGitRootStrict(absCwd);
+    const compareCwd = realpathOfExistingPrefix(absCwd);
+    const compareGitRoot = realpathOfExistingPrefix(resolvedGitRoot);
     const stagedGitPaths = runGitNullListStrict(resolvedGitRoot, [
       'diff',
       '--cached',
@@ -262,10 +266,11 @@ function collectCandidateFiles(
     const files: Array<{ rel: string; abs: string; stagedContent?: string }> = [];
     const excludedScopeOnlyFiles: Array<{ rel: string; abs: string; stagedContent?: string }> = [];
     for (const gitRel of stagedGitPaths) {
-      const abs = path.resolve(resolvedGitRoot, gitRel);
-      const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
+      const realAbs = path.resolve(compareGitRoot, gitRel);
+      const rel = path.relative(compareCwd, realAbs).replace(/\\/g, '/');
       if (rel.startsWith('../') || rel === '..' || isInsideNodeModulesOrGit(rel)) continue;
       if (!isIncluded(rel)) continue;
+      const abs = path.resolve(absCwd, rel);
       // Filter for relevant sources BEFORE reading blobs
       if (!isExcluded(rel)) {
         const content = readStagedBlobStrict(resolvedGitRoot, gitRel);
@@ -276,17 +281,34 @@ function collectCandidateFiles(
       }
     }
 
-    // Enumerate ALL indexed files & package.json manifests strictly from the Git index (never working tree)
+    // Enumerate ALL indexed files, package.json manifests, and pnpm-workspace.yaml files
+    // strictly from the Git index (never working tree).
     const stagedManifests = new Map<string, string>();
+    const stagedWorkspaceManifests = new Map<string, string>();
     const stagedFiles = new Set<string>();
+    const ancestorWorkspaceRe = new RegExp(
+      `^(?:\\.\\.\\/)+${PNPM_WORKSPACE_FILENAME.replace('.', '\\.')}$`,
+    );
     const allIndexedPaths = runGitNullListStrict(resolvedGitRoot, ['ls-files', '-z']);
     for (const gitRel of allIndexedPaths) {
-      const abs = path.resolve(resolvedGitRoot, gitRel);
-      const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
-      if (rel.startsWith('../') || rel === '..') continue;
+      const realAbs = path.resolve(compareGitRoot, gitRel);
+      const rel = path.relative(compareCwd, realAbs).replace(/\\/g, '/');
+      const basename = path.posix.basename(gitRel);
+      if (rel.startsWith('../') || rel === '..') {
+        if (
+          basename === PNPM_WORKSPACE_FILENAME &&
+          ancestorWorkspaceRe.test(rel) &&
+          !isInsideNodeModulesOrGit(gitRel)
+        ) {
+          stagedWorkspaceManifests.set(rel, readStagedBlobStrict(resolvedGitRoot, gitRel));
+        }
+        continue;
+      }
       stagedFiles.add(rel);
-      if (path.posix.basename(gitRel) === 'package.json') {
+      if (basename === 'package.json') {
         stagedManifests.set(rel, readStagedBlobStrict(resolvedGitRoot, gitRel));
+      } else if (basename === PNPM_WORKSPACE_FILENAME && !isInsideNodeModulesOrGit(rel)) {
+        stagedWorkspaceManifests.set(rel, readStagedBlobStrict(resolvedGitRoot, gitRel));
       }
     }
 
@@ -294,12 +316,15 @@ function collectCandidateFiles(
       files: files.sort((a, b) => a.rel.localeCompare(b.rel)),
       excludedScopeOnlyFiles: excludedScopeOnlyFiles.sort((a, b) => a.rel.localeCompare(b.rel)),
       stagedManifests,
+      stagedWorkspaceManifests,
       stagedFiles,
     };
   }
 
   if (mode === 'changed') {
     const resolvedGitRoot = gitRoot ?? resolveGitRootStrict(absCwd);
+    const compareCwd = realpathOfExistingPrefix(absCwd);
+    const compareGitRoot = realpathOfExistingPrefix(resolvedGitRoot);
     const unstaged = runGitNullListStrict(resolvedGitRoot, [
       'diff',
       '--name-only',
@@ -325,11 +350,12 @@ function collectCandidateFiles(
     const files: Array<{ rel: string; abs: string }> = [];
     const excludedScopeOnlyFiles: Array<{ rel: string; abs: string }> = [];
     for (const gitRel of uniqueGitPaths) {
-      const abs = path.resolve(resolvedGitRoot, gitRel);
-      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
-      const rel = path.relative(absCwd, abs).replace(/\\/g, '/');
+      const realAbs = path.resolve(compareGitRoot, gitRel);
+      if (!fs.existsSync(realAbs) || !fs.statSync(realAbs).isFile()) continue;
+      const rel = path.relative(compareCwd, realAbs).replace(/\\/g, '/');
       if (rel.startsWith('../') || rel === '..' || isInsideNodeModulesOrGit(rel)) continue;
       if (!isIncluded(rel)) continue;
+      const abs = path.resolve(absCwd, rel);
       if (!isExcluded(rel)) {
         files.push({ rel, abs });
       } else if (isExcludedJsTsFileNeeded(rel, policy)) {
@@ -393,14 +419,14 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
   const mode: CheckMode = options.mode ?? 'all';
   const resolvedPolicyPath = resolvePolicyPath(absCwd, options.policyPath);
   const { policy, gitRoot } = loadPolicyForMode(absCwd, resolvedPolicyPath, mode);
-  const { registry } = loadRegistry(absCwd, policy);
-
-  const { files, excludedScopeOnlyFiles, stagedManifests, stagedFiles } = collectCandidateFiles(
-    absCwd,
-    policy,
-    mode,
-    gitRoot,
-  );
+  const {
+    files,
+    excludedScopeOnlyFiles,
+    stagedManifests,
+    stagedWorkspaceManifests,
+    stagedFiles,
+  } = collectCandidateFiles(absCwd, policy, mode, gitRoot);
+  const { registry } = loadRegistry(absCwd, policy, { stagedManifests });
   const jsFiles = files.filter((f) => JS_TS_EXT_RE.test(f.rel));
   const styleFiles = files.filter((f) => STYLE_EXT_RE.test(f.rel));
 
@@ -514,6 +540,7 @@ export async function runComplianceCheck(options: RunCheckOptions): Promise<RunC
   violations.push(
     ...checkDependencyPolicy(absCwd, policy, {
       stagedManifests,
+      stagedWorkspaceManifests,
       checkInstalledNodeModules: mode !== 'staged',
     }),
   );
