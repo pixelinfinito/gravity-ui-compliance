@@ -81,6 +81,44 @@ export const noRestyleRule: Rule.RuleModule = {
       return null;
     }
 
+    function asciiLowerCase(value: string): string {
+      return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    }
+
+    /**
+     * Returns true when `rawNode` is statically guaranteed to evaluate to a truthy, non-nullish
+     * value (e.g. a JSX element, `createElement`/`cloneElement` call, object/array literal, or a
+     * `const` alias to one), meaning the fallback branch of `||` / `??` is unreachable.
+     */
+    function isStaticallyNonNullishTruthy(
+      rawNode: AnyNode | null | undefined,
+      visited: Set<AnyNode> = new Set(),
+    ): boolean {
+      const node = unwrapTsExpression(rawNode);
+      if (!node) return false;
+      if (
+        node.type === 'JSXElement' ||
+        node.type === 'JSXFragment' ||
+        node.type === 'ObjectExpression' ||
+        node.type === 'ArrayExpression'
+      ) {
+        return true;
+      }
+      if (node.type === 'CallExpression') {
+        return (
+          reactTracker.isReactCreateElementCall(node, context) ||
+          reactTracker.isReactCloneElementCall(node, context)
+        );
+      }
+      if (node.type === 'Identifier') {
+        const declarator = resolveSingleConstDeclarator(context, node, node.name as string);
+        if (!declarator || visited.has(declarator)) return false;
+        visited.add(declarator);
+        return isStaticallyNonNullishTruthy(declarator.init, visited);
+      }
+      return false;
+    }
+
     /**
      * Resolves an element expression (passed as the first argument to `React.cloneElement` /
      * `cloneElement`) to the underlying design-system component name when it statically
@@ -110,8 +148,8 @@ export const noRestyleRule: Rule.RuleModule = {
 
       if (node.type === 'ConditionalExpression') {
         return (
-          resolveDsElementName(node.consequent, visitedDeclarators) ??
-          resolveDsElementName(node.alternate, visitedDeclarators)
+          resolveDsElementName(node.consequent, new Set(visitedDeclarators)) ??
+          resolveDsElementName(node.alternate, new Set(visitedDeclarators))
         );
       }
 
@@ -119,10 +157,10 @@ export const noRestyleRule: Rule.RuleModule = {
         if (node.operator === '&&') {
           return resolveDsElementName(node.right, visitedDeclarators);
         }
-        return (
-          resolveDsElementName(node.left, visitedDeclarators) ??
-          resolveDsElementName(node.right, visitedDeclarators)
-        );
+        const leftDs = resolveDsElementName(node.left, new Set(visitedDeclarators));
+        if (leftDs) return leftDs;
+        if (isStaticallyNonNullishTruthy(node.left)) return null;
+        return resolveDsElementName(node.right, new Set(visitedDeclarators));
       }
 
       if (node.type === 'Identifier') {
@@ -163,7 +201,7 @@ export const noRestyleRule: Rule.RuleModule = {
         if (propName === null) {
           context.report({
             node: prop as any,
-            message: `Unanalysable computed property key on design-system component <${compName}> bypass no-restyle enforcement.`,
+            message: `Unanalysable computed property key on design-system component <${compName}> bypasses no-restyle enforcement.`,
           });
         } else if (forbiddenProps.has(propName)) {
           context.report({
@@ -185,9 +223,12 @@ export const noRestyleRule: Rule.RuleModule = {
             });
             return;
           }
-          if (/^[A-Z_$]/.test(tagName)) {
+          // In JSX, only identifiers starting with an ASCII lowercase letter (`a-z`) are intrinsic
+          // HTML tags; any other identifier (uppercase, `_`, `$`, or non-ASCII like `Ω`) is a value
+          // reference and may resolve to `'style'`.
+          if (!/^[a-z]/.test(tagName)) {
             const resolvedTag = resolveConstStringBinding(context, node.name, tagName);
-            if (resolvedTag?.toLowerCase() === 'style') {
+            if (resolvedTag && asciiLowerCase(resolvedTag) === 'style') {
               context.report({
                 node: node as any,
                 message: `Intrinsic <style> elements (via "${tagName}") are forbidden outside "${policy.designSystem.path}" because inline stylesheets bypass Stylelint compliance rules.`,
@@ -223,7 +264,8 @@ export const noRestyleRule: Rule.RuleModule = {
       CallExpression(node: AnyNode) {
         if (reactTracker.isReactCreateElementCall(node, context)) {
           const firstArg = node.arguments?.[0];
-          if (extractStaticStringExpression(firstArg, context)?.toLowerCase() === 'style') {
+          const staticTag = extractStaticStringExpression(firstArg, context);
+          if (staticTag && asciiLowerCase(staticTag) === 'style') {
             context.report({
               node: node as any,
               message: `Intrinsic <style> elements via createElement("style", ...) are forbidden outside "${policy.designSystem.path}" because inline stylesheets bypass Stylelint compliance rules.`,

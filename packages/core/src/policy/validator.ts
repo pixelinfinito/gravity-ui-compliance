@@ -1371,6 +1371,9 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
     }
   });
 
+  const asciiLowerCase = (value: string): string =>
+    value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
   // forbiddenCustomPropertyPrefixes (preserve original input array indices in issues)
   const forbiddenCustomPropertyPrefixes: string[] = [];
   if (input.forbiddenCustomPropertyPrefixes !== undefined) {
@@ -1385,7 +1388,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
         if (typeof item !== 'string' || item.trim().length === 0) {
           issues.push({
             path: `forbiddenCustomPropertyPrefixes[${idx}]`,
-            code: 'INVALID_STRING_ITEM',
+            code: 'INVALID_STRING',
             message: `Field "forbiddenCustomPropertyPrefixes[${idx}]" must be a non-empty string.`,
           });
         } else if (!CUSTOM_PROPERTY_PREFIX_RE.test(item)) {
@@ -1415,7 +1418,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
         if (typeof item !== 'string' || item.trim().length === 0) {
           issues.push({
             path: `forbiddenCssTypeSelectors[${idx}]`,
-            code: 'INVALID_STRING_ITEM',
+            code: 'INVALID_STRING',
             message: `Field "forbiddenCssTypeSelectors[${idx}]" must be a non-empty string.`,
           });
         } else if (!CSS_TYPE_SELECTOR_RE.test(item)) {
@@ -1425,7 +1428,7 @@ export function validatePolicy(input: unknown): NormalizedPolicy {
             message: `Invalid forbiddenCssTypeSelectors entry "${item}". Expected an HTML element tag name such as "button" or "input" (universal "*" is not allowed).`,
           });
         } else {
-          forbiddenCssTypeSelectors.push(item.toLowerCase());
+          forbiddenCssTypeSelectors.push(asciiLowerCase(item));
         }
       });
     }

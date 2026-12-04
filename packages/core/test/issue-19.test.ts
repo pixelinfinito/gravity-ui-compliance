@@ -141,7 +141,7 @@ describe('Issue #19: policy schema & validation', () => {
         expect.arrayContaining([
           expect.objectContaining({
             path: 'forbiddenCustomPropertyPrefixes[0]',
-            code: 'INVALID_STRING_ITEM',
+            code: 'INVALID_STRING',
           }),
           expect.objectContaining({
             path: 'forbiddenCustomPropertyPrefixes[1]',
@@ -149,7 +149,7 @@ describe('Issue #19: policy schema & validation', () => {
           }),
           expect.objectContaining({
             path: 'forbiddenCssTypeSelectors[0]',
-            code: 'INVALID_STRING_ITEM',
+            code: 'INVALID_STRING',
           }),
           expect.objectContaining({
             path: 'forbiddenCssTypeSelectors[1]',
@@ -632,4 +632,107 @@ describe('Issue #19: end-to-end CLI check integration', () => {
       }
     },
   );
+
+  it('handles non-ASCII JSX <style> alias, ASCII-only tag folding, escaped literal #{, unreachable branches, and raw selector offsets', async () => {
+    const rawPolicy = makeRawPolicy({
+      forbiddenCustomPropertyPrefixes: ['--g-'],
+      forbiddenCssTypeSelectors: ['button', 'my-Ä'],
+    });
+    const root = createFixtureProject(rawPolicy);
+    try {
+      const policy = validatePolicy(rawPolicy);
+      const { registry } = loadRegistry(root, policy);
+      const eslintConfig = createEslintConfig({
+        policy,
+        registry,
+        cwd: root,
+        extendGravityConfig: false,
+      });
+      const eslint = new ESLint({
+        cwd: root,
+        overrideConfigFile: true,
+        overrideConfig: eslintConfig as any,
+      });
+      const slConfig = createStylelintConfig({
+        policy,
+        registry,
+        cwd: root,
+        extendGravityConfig: false,
+      });
+
+      const lintTsx = async (code: string) => {
+        const [res] = await eslint.lintText(code, {
+          filePath: path.join(root, 'apps/app/src/Test.tsx'),
+        });
+        return res?.messages ?? [];
+      };
+      const lintCss = async (code: string) => {
+        const res = await stylelint.lint({
+          code,
+          codeFilename: path.join(root, 'apps/app/src/Test.css'),
+          config: slConfig,
+          ignoreDisables: true,
+        });
+        return (res.results[0]?.warnings ?? []).filter(
+          (w) => w.rule === 'gravity-compliance/no-unsafe-overrides',
+        );
+      };
+
+      // 1. Non-ASCII JSX value reference (`const Ω = 'style' as const; <Ω />`) is caught
+      const omegaStyle = await lintTsx(`
+        export function Bad() {
+          const Ω = 'style' as const;
+          return <Ω>{'.x { color: red; }'}</Ω>;
+        }
+      `);
+      expect(omegaStyle.filter((m) => m.ruleId === 'gravity-compliance/no-restyle')).toHaveLength(1);
+
+      // 2. Unreachable fallback in `primary ?? <Button />` does not flag when `primary` is a plain JSX element
+      const unreachableClone = await lintTsx(`
+        import { cloneElement } from 'react';
+        import { Button } from '@example/ui';
+        export function Safe() {
+          const primary = <div />;
+          return cloneElement(primary ?? <Button />, { className: 'layout' });
+        }
+      `);
+      expect(
+        unreachableClone.filter((m) => m.ruleId === 'gravity-compliance/no-restyle'),
+      ).toEqual([]);
+
+      // 3. Statically unreachable conditional/logical spread branches do not produce false positives
+      const unreachableSpreads = await lintTsx(`
+        export function Safe() {
+          return (
+            <div>
+              <div {...(false ? { className: 'g-hidden' } : {})} />
+              <div {...({} || { className: 'g-hidden' })} />
+              <div {...(false && { className: 'g-hidden' })} />
+              <div {...({} ?? { className: 'g-hidden' })} />
+            </div>
+          );
+        }
+      `);
+      expect(
+        unreachableSpreads.filter((m) => m.ruleId === 'gravity-compliance/no-unsafe-overrides'),
+      ).toEqual([]);
+
+      // 4. HTML ASCII case-folding keeps `my-Ä` and `my-ä` distinct
+      const nonAsciiAllowed = await lintCss('my-ä { color: red; }\n');
+      expect(nonAsciiAllowed).toEqual([]);
+      const nonAsciiForbidden = await lintCss('MY-Ä { color: red; }\n');
+      expect(nonAsciiForbidden).toHaveLength(1);
+
+      // 5. Escaped literal `\#\{x` is not mistaken for Sass interpolation
+      const escapedPunct = await lintCss('.card { \\#\\{x: 1; }\n');
+      expect(escapedPunct).toEqual([]);
+
+      // 6. Comment before forbidden type selector preserves exact source column in raw selector
+      const commentedSel = await lintCss('.toolbar /* explanation */ button { margin: 0; }\n');
+      expect(commentedSel).toHaveLength(1);
+      expect(commentedSel[0]?.column).toBe('.toolbar /* explanation */ '.length + 1);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

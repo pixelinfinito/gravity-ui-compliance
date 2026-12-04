@@ -50,6 +50,10 @@ const SELECTOR_ARGUMENT_PSEUDOS = new Set([
 
 const NTH_OF_SELECTOR_PSEUDOS = new Set([':nth-child', ':nth-last-child']);
 
+function asciiLowerCase(value: string): string {
+  return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+
 function rawSelectorTokenValue(node: { value: string; raws?: { value?: string } }): string {
   return node.raws?.value ?? node.value;
 }
@@ -201,7 +205,7 @@ function walkSelectorTypeTags(
       return;
     }
     if (node.type === 'pseudo') {
-      const pseudoName = node.value.toLowerCase();
+      const pseudoName = asciiLowerCase(node.value);
       if (SELECTOR_ARGUMENT_PSEUDOS.has(pseudoName)) {
         for (const sub of node.nodes) {
           visitNode(sub);
@@ -210,7 +214,7 @@ function walkSelectorTypeTags(
         const firstSel = node.nodes[0]!;
         if (firstSel.type === 'selector') {
           const ofIdx = firstSel.nodes.findIndex(
-            (n) => n.type === 'tag' && n.value.toLowerCase() === 'of',
+            (n) => n.type === 'tag' && asciiLowerCase(n.value) === 'of',
           );
           if (ofIdx !== -1) {
             for (let i = ofIdx + 1; i < firstSel.nodes.length; i++) {
@@ -230,14 +234,42 @@ function walkSelectorTypeTags(
   }
 }
 
+/**
+ * Finds the index of the first unescaped Sass interpolation marker (`#{`) in a raw CSS/SCSS
+ * identifier, skipping CSS backslash escape sequences so escaped literal punctuation such as
+ * `\#\{x` is never misclassified as interpolation.
+ */
+function findUnescapedSassInterpolation(raw: string): number {
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '\\') {
+      let j = i + 1;
+      let hexCount = 0;
+      while (j < raw.length && hexCount < 6 && /[0-9a-fA-F]/.test(raw[j]!)) {
+        j++;
+        hexCount++;
+      }
+      if (hexCount > 0) {
+        if (j < raw.length && /[\t\n\f\r ]/.test(raw[j]!)) j++;
+        i = j - 1;
+      } else if (j < raw.length) {
+        i = j;
+      }
+      continue;
+    }
+    if (raw[i] === '#' && raw[i + 1] === '{') {
+      return i;
+    }
+  }
+  return -1;
+}
+
 function checkCustomPropertyName(
   rawPropName: string,
   forbiddenPrefixes: string[],
 ): { kind: 'forbidden'; prefix: string } | { kind: 'unanalysable' } | null {
-  const propName = decodeCssIdent(rawPropName);
-  const interpIdx = propName.indexOf('#{');
+  const interpIdx = findUnescapedSassInterpolation(rawPropName);
   if (interpIdx !== -1) {
-    const leading = propName.slice(0, interpIdx);
+    const leading = decodeCssIdent(rawPropName.slice(0, interpIdx));
     const matchedExact = forbiddenPrefixes.find((prefix) => leading.startsWith(prefix));
     if (matchedExact) {
       return { kind: 'forbidden', prefix: matchedExact };
@@ -248,6 +280,7 @@ function checkCustomPropertyName(
     return null;
   }
 
+  const propName = decodeCssIdent(rawPropName);
   if (!propName.startsWith('--')) return null;
   const matchedPrefix = forbiddenPrefixes.find((prefix) => propName.startsWith(prefix));
   if (matchedPrefix) {
@@ -264,7 +297,7 @@ const ruleFunction: stylelint.Rule = (primaryOption, secondaryOptions?: RuleOpti
     );
     const forbiddenCustomPropertyPrefixes = secondaryOptions?.forbiddenCustomPropertyPrefixes ?? [];
     const forbiddenTypeSelectors = new Set(
-      (secondaryOptions?.forbiddenCssTypeSelectors ?? []).map((t) => t.toLowerCase()),
+      (secondaryOptions?.forbiddenCssTypeSelectors ?? []).map(asciiLowerCase),
     );
 
     const hasAppOnlyChecks =
@@ -394,7 +427,7 @@ const ruleFunction: stylelint.Rule = (primaryOption, secondaryOptions?: RuleOpti
 
       if (checkTypeSelectors) {
         walkSelectorTypeTags(ast, (tagNode) => {
-          const normalized = tagNode.value.toLowerCase();
+          const normalized = asciiLowerCase(tagNode.value);
           if (forbiddenTypeSelectors.has(normalized)) {
             const rawTag = rawSelectorTokenValue(tagNode as { value: string; raws?: { value?: string } });
             const start = baseOffset + tagNode.sourceIndex;
@@ -413,11 +446,13 @@ const ruleFunction: stylelint.Rule = (primaryOption, secondaryOptions?: RuleOpti
 
     root.walkRules((ruleNode) => {
       if (isInsideKeyframes(ruleNode)) return;
-      checkSelectorText(ruleNode, ruleNode.selector, 0);
+      const rawSelector = ruleNode.raws.selector?.raw ?? ruleNode.selector;
+      checkSelectorText(ruleNode, rawSelector, 0);
     });
 
     root.walkAtRules(/^scope$/i, (atRule) => {
-      const clauses = extractScopePreludeSelectors(atRule.params);
+      const rawParams = atRule.raws.params?.raw ?? atRule.params;
+      const clauses = extractScopePreludeSelectors(rawParams);
       if (clauses.length === 0) return;
       const paramsOffset = 1 + atRule.name.length + (atRule.raws.afterName ?? ' ').length;
       for (const clause of clauses) {

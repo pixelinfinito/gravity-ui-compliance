@@ -2,6 +2,7 @@ import type { Rule } from 'eslint';
 import {
   createReactFactoryTracker,
   extractStaticStringExpression,
+  isUnshadowedUndefined,
   resolveObjectPropertyKey,
   unwrapTsExpression,
 } from '../ast-helpers.js';
@@ -228,6 +229,59 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
       target.styles = next.styles;
     }
 
+    function staticTruthiness(rawNode: AnyNode | null | undefined): boolean | null {
+      const node = unwrapTsExpression(rawNode);
+      if (!node) return null;
+      if (node.type === 'Literal') return Boolean(node.value);
+      if (
+        node.type === 'ObjectExpression' ||
+        node.type === 'ArrayExpression' ||
+        node.type === 'FunctionExpression' ||
+        node.type === 'ArrowFunctionExpression' ||
+        node.type === 'ClassExpression' ||
+        node.type === 'JSXElement' ||
+        node.type === 'JSXFragment'
+      ) {
+        return true;
+      }
+      if (node.type === 'Identifier' && isUnshadowedUndefined(context, node)) {
+        return false;
+      }
+      if (node.type === 'UnaryExpression') {
+        if (node.operator === '!') {
+          const inner = staticTruthiness(node.argument);
+          return inner === null ? null : !inner;
+        }
+        if (node.operator === 'void') return false;
+      }
+      return null;
+    }
+
+    function staticNullishness(rawNode: AnyNode | null | undefined): boolean | null {
+      const node = unwrapTsExpression(rawNode);
+      if (!node) return null;
+      if (node.type === 'Literal') return node.value === null;
+      if (node.type === 'Identifier' && isUnshadowedUndefined(context, node)) {
+        return true;
+      }
+      if (node.type === 'UnaryExpression' && node.operator === 'void') {
+        return true;
+      }
+      if (
+        node.type === 'ObjectExpression' ||
+        node.type === 'ArrayExpression' ||
+        node.type === 'FunctionExpression' ||
+        node.type === 'ArrowFunctionExpression' ||
+        node.type === 'ClassExpression' ||
+        node.type === 'JSXElement' ||
+        node.type === 'JSXFragment' ||
+        node.type === 'TemplateLiteral'
+      ) {
+        return false;
+      }
+      return null;
+    }
+
     /**
      * Applies statically known `className` / `class` / `style` writes from an inline props
      * expression (including nested spreads and conditional/logical branches) in source order
@@ -241,6 +295,15 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
       if (!objNode) return;
 
       if (objNode.type === 'ConditionalExpression') {
+        const testTruthy = staticTruthiness(objNode.test);
+        if (testTruthy === true) {
+          applyPropsObjectWrites(objNode.consequent, state);
+          return;
+        }
+        if (testTruthy === false) {
+          applyPropsObjectWrites(objNode.alternate, state);
+          return;
+        }
         const leftState = clonePropsState(state);
         const rightState = clonePropsState(state);
         applyPropsObjectWrites(objNode.consequent, leftState);
@@ -251,10 +314,40 @@ export const noUnsafeOverridesEslintRule: Rule.RuleModule = {
 
       if (objNode.type === 'LogicalExpression') {
         if (objNode.operator === '&&') {
+          const leftTruthy = staticTruthiness(objNode.left);
+          if (leftTruthy === false) return;
+          if (leftTruthy === true) {
+            applyPropsObjectWrites(objNode.right, state);
+            return;
+          }
           const truthyState = clonePropsState(state);
           applyPropsObjectWrites(objNode.right, truthyState);
           replaceState(state, mergePropsStates(state, truthyState));
+        } else if (objNode.operator === '||') {
+          const leftTruthy = staticTruthiness(objNode.left);
+          if (leftTruthy === true) {
+            applyPropsObjectWrites(objNode.left, state);
+            return;
+          }
+          if (leftTruthy === false) {
+            applyPropsObjectWrites(objNode.right, state);
+            return;
+          }
+          const leftState = clonePropsState(state);
+          const rightState = clonePropsState(state);
+          applyPropsObjectWrites(objNode.left, leftState);
+          applyPropsObjectWrites(objNode.right, rightState);
+          replaceState(state, mergePropsStates(leftState, rightState));
         } else {
+          const leftNullish = staticNullishness(objNode.left);
+          if (leftNullish === false) {
+            applyPropsObjectWrites(objNode.left, state);
+            return;
+          }
+          if (leftNullish === true) {
+            applyPropsObjectWrites(objNode.right, state);
+            return;
+          }
           const leftState = clonePropsState(state);
           const rightState = clonePropsState(state);
           applyPropsObjectWrites(objNode.left, leftState);

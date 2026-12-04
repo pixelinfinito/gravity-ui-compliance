@@ -285,7 +285,9 @@ export function resolveSingleConstDeclarator(
 
 /**
  * Resolves a lexical `const` variable binding at `referenceNode` if and only if the binding
- * has a single simple-identifier `const` declarator initialized to a static string literal.
+ * has a single simple-identifier `const` declarator initialized to a statically resolvable
+ * string expression (literal, template literal without expressions, string concatenation, or
+ * alias to another such `const` binding).
  */
 export function resolveConstStringBinding(
   context: Rule.RuleContext,
